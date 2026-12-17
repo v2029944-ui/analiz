@@ -6,7 +6,7 @@ const os = require('node:os');
 const {spawnSync} = require('node:child_process');
 const {verifyInstaller} = require('./publish.cjs');
 const config = require('./src-tauri/tauri.preview.conf.json');
-const base = 'https://github.com/v2029944-ui/HTML-test/releases/download/';
+const base = 'https://github.com/v2029944-ui/analiz/releases/download/';
 const manifestName = 'tauri-preview.json';
 const file = 'Analiz-rabot-Preview-Windows-x64-setup.exe';
 const tag = version => 'tauri-preview-v' + version;

@@ -77,8 +77,21 @@ jobs:
           if ($LASTEXITCODE) { throw 'Preview NSIS failed' }
           $setup = @(Get-ChildItem tauri/src-tauri/target/release/bundle/nsis/*.exe)
           if ($setup.Count -ne 1) { throw 'Expected one Preview installer' }
-          Move-Item -LiteralPath $setup[0].FullName -Destination "$env:RUNNER_TEMP/preview-unsigned.exe"
-          Get-FileHash "$env:RUNNER_TEMP/preview-unsigned.exe"
+          New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/preview-unsigned" | Out-Null
+          Move-Item -LiteralPath $setup[0].FullName -Destination "$env:RUNNER_TEMP/preview-unsigned/setup.exe"
+      - name: Install and restart the ordinary Preview on a disposable profile
+        shell: powershell
+        run: ./tauri/tests/preview_installer.ps1
+      - name: Retain only the verified unsigned installer for measurements
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Analiz-Preview-unsigned
+          path: |
+            ${{ runner.temp }}/preview-unsigned/setup.exe
+            ${{ runner.temp }}/preview-unsigned/SHA256SUMS
+            ${{ runner.temp }}/preview-unsigned/verification.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Build a separate test-only Preview installer
         working-directory: tauri
         run: |

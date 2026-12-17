@@ -437,12 +437,17 @@ try{
         if($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:EXPECTED_VERSION -notmatch '^\d+\.\d+\.\d+$'){
             throw 'The signed upgrade test requires a GitHub-hosted runner and an expected version'
         }
-        $baseline='1.13.23'
+        $published=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'published-windows.json') -Raw | ConvertFrom-Json
+        $baseline=$published.version
+        if($baseline -notmatch '^2\.\d+\.\d+$' -or $published.sha256 -notmatch '^[a-f0-9]{64}$' -or
+           [version]$baseline -ge [version]$env:EXPECTED_VERSION){
+            throw 'Pin a previously published 2.x installer and SHA-256 before signing an upgrade'
+        }
         $old=Join-Path $root 'published.exe'
-        $published="https://github.com/v2029944-ui/HTML-test/releases/download/tauri-v${baseline}/Analiz-rabot-Tauri-Windows-x64-setup.exe"
-        Invoke-WebRequest -UseBasicParsing -Uri $published -OutFile $old
+        $uri="https://github.com/v2029944-ui/analiz/releases/download/tauri-v$baseline/Analiz-rabot-Tauri-Windows-x64-setup.exe"
+        Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $old
         $oldDigest=(Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash
-        if($oldDigest -ne '00bd8a391126571f71461a0e339065ff5057cb79c3972221d56a75e8b97f0e7d'){
+        if($oldDigest -ne $published.sha256){
             throw "The published $baseline installer digest differs"
         }
         $exe=Run-Setup $old
@@ -498,10 +503,12 @@ try{
     Save-Result
     if($exe){Stop-Owned $exe}
     Uninstall-Owned
-    $old=Join-Path $root 'stable-1.10.0.exe'
-    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/v2029944-ui/HTML-test/releases/download/tauri-v1.10.0/Analiz-rabot-Tauri-Windows-x64-setup.exe' -OutFile $old
-    $oldHash=(Get-FileHash $old -Algorithm SHA256).Hash
-    if($oldHash -ne 'dcf1aeed22492007fe658795401d10a3730060699a88b2a903380bf5a1d67fd6'){throw 'Stable installer digest differs'}
+    $old=Join-Path $env:RUNNER_TEMP 'icon-fixture.exe'
+    $oldHash=(Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash
+    if($oldHash -ne $env:ICON_FIXTURE_SHA256 -or $oldHash -eq (Get-FileHash -LiteralPath $Candidate -Algorithm SHA256).Hash){
+        throw 'Missing, altered or identical 2.x icon fixture'
+    }
+    $result.upgrade.fixtureSha256=$oldHash
     $oldExe=Run-Setup $old
     $oldExeHash=(Get-FileHash $oldExe -Algorithm SHA256).Hash
     $null=Main-Window $oldExe
@@ -518,7 +525,7 @@ try{
     $otherHash=(Get-FileHash -LiteralPath $other).Hash
     $exe=Run-Setup $Candidate -Update
     if($exe -ne $oldExe -or (Get-FileHash $exe -Algorithm SHA256).Hash -eq $oldExeHash){throw 'Existing executable was not replaced in place'}
-    Check-Bitmap ([AnalizIcon]::FromFile($exe)) 'upgrade-exe';$result.upgrade.exe='verified in place over stable 1.10.0'
+    Check-Bitmap ([AnalizIcon]::FromFile($exe)) 'upgrade-exe';$result.upgrade.exe='verified in place over a synthetic 2.x installer'
     foreach($linkPath in @($renamed,$previous)){
         $resolved=[AnalizIcon]::ReadLink($linkPath)
         if($resolved.Target -ne $exe -or $resolved.Icon -ne (Join-Path $install 'analysis-reports.ico') -or $resolved.IconIndex -ne 0){

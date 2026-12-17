@@ -116,7 +116,7 @@ jobs:
           $setups = @(Get-ChildItem "tauri/src-tauri/target/release/bundle/nsis/*.exe")
           if ($setups.Count -ne 1) { throw "Expected exactly one unsigned CI installer." }
           New-Item -ItemType Directory -Force "tauri/test-artifacts" | Out-Null
-          Copy-Item $setups[0].FullName "tauri/test-artifacts/setup.exe"
+          Move-Item -LiteralPath $setups[0].FullName -Destination "tauri/test-artifacts/setup.exe"
       - name: Build signed preview without publishing a release
         if: github.ref == 'refs/heads/work/tauri-dropdown-updates-20261117'
         env:
@@ -131,8 +131,20 @@ jobs:
           $setups = @(Get-ChildItem "tauri/src-tauri/target/release/bundle/nsis/*.exe")
           if ($setups.Count -ne 1) { throw "Expected exactly one signed preview installer." }
           New-Item -ItemType Directory -Force "tauri/test-artifacts" | Out-Null
-          Copy-Item $setups[0].FullName "tauri/test-artifacts/setup.exe"
           Copy-Item ($setups[0].FullName + ".sig") "tauri/test-artifacts/setup.exe.sig"
+          Move-Item -LiteralPath $setups[0].FullName -Destination "tauri/test-artifacts/setup.exe"
+      - name: Build isolated 2.x installer fixture for in-place icon checks
+        working-directory: tauri
+        shell: pwsh
+        run: |
+          # The fixture has a distinct embedded version and is never distributed.
+          npx tauri build --config tests/icon-fixture.json --bundles nsis -- --locked
+          if ($LASTEXITCODE) { throw 'Icon fixture build failed' }
+          $setups = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe')
+          if ($setups.Count -ne 1) { throw 'Expected one fixture installer' }
+          $target = Join-Path $env:RUNNER_TEMP 'icon-fixture.exe'
+          Move-Item -LiteralPath $setups[0].FullName -Destination $target
+          "ICON_FIXTURE_SHA256=$((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash)" >> $env:GITHUB_ENV
       - name: Verify Windows icons on a clean install and an in-place upgrade
         id: windows_icons
         continue-on-error: true

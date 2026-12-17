@@ -67,6 +67,7 @@ def launch(pw, binary, root):
         assert state["parts_only"] and database.samefile(root / "reports.sqlite3"), (
             state
         )
+        assert page.evaluate("window.__TAURI__.core.invoke('updater_configured')") is False
         assert (
             page.evaluate("window.__TAURI__.app.getVersion()")
             == json.loads(CONFIG.read_text(encoding="utf-8"))["version"]

@@ -9,7 +9,7 @@
     "analiz": { "dataModel": "parts-only" },
     "updater": {
       "endpoints": [
-        "https://github.com/v2029944-ui/HTML-test/releases/download/tauri-preview-updates/tauri-preview.json"
+        "https://github.com/v2029944-ui/analiz/releases/download/tauri-preview-updates/tauri-preview.json"
       ]
     }
   },

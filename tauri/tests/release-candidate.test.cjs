@@ -22,17 +22,29 @@ test('current Tauri version is synchronized and has concrete versioned release n
  assert.ok(notes.length>400,'No generic placeholder is allowed for a release');
 });
 
-test('the signed upgrade starts at the currently published Windows release',()=>{
+test('signed upgrades require a pinned release from this project and never an icon fixture',()=>{
  const read=file=>fs.readFileSync(path.resolve(__dirname,file),'utf8');
  const candidate=JSON.parse(read('../package.json')).version;
  const script=read('windows_icon.ps1');
- const baseline=script.match(/\$baseline='(\d+\.\d+\.\d+)'/)?.[1];
- assert.ok(baseline && baseline!==candidate,'Pin a distinct published baseline for the upgrade test');
- assert.match(script,/\$oldDigest -ne '[a-f0-9]{64}'/);
+ const {version,sha256}=JSON.parse(read('published-windows.json'));
+ assert.match(script,/published-windows\.json/);
+ assert.match(script,/\$oldDigest -ne \$published\.sha256/);
+ assert.match(script,/\[version\]\$baseline -ge \[version\]\$env:EXPECTED_VERSION/);
+ assert.match(script,/github\.com\/v2029944-ui\/analiz\/releases\/download/);
+ assert.match(script,/\$oldHash -ne \$env:ICON_FIXTURE_SHA256/);
+ assert.notEqual(JSON.parse(read('icon-fixture.json')).version,candidate);
  for(const file of ['../../README.md','../README.md']){
   const published=read(file).match(/releases\/download\/tauri-v(\d+\.\d+\.\d+)\/Analiz-rabot-Tauri-Windows-x64-setup\.exe/)?.[1];
-  assert.ok(published,'Missing Windows installer in '+file);
-  // README switches to the candidate only once that version has shipped.
-  if(published!==candidate)assert.equal(baseline,published,'Update the signed upgrade baseline and installer hash');
+  if(version===null){
+   assert.equal(sha256,null);
+   assert.equal(published,undefined,'No published installer may be advertised without a pin');
+   assert.match(candidate,/^2\.\d+\.\d+-preview\.\d+$/);
+  }else{
+   assert.match(version,/^2\.\d+\.\d+$/);
+   assert.notEqual(version,candidate);
+   assert.match(sha256,/^[a-f0-9]{64}$/);
+   assert.ok(published,'Missing Windows installer in '+file);
+   if(published!==candidate)assert.equal(version,published,'Update the signed upgrade baseline and installer hash');
+  }
  }
 });

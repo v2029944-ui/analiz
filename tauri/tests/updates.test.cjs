@@ -69,7 +69,7 @@ test('release manifest points at a distinct HTTPS Tauri installer',()=>{
   const notes=fs.readFileSync(require.resolve('../release-notes/'+version+'.md'),'utf8').trim();
   assert.equal(m.notes,notes);
   assert.equal(m.platforms['windows-x86_64'].signature,'signed-value');
-  assert.equal(m.platforms['windows-x86_64'].url,'https://github.com/v2029944-ui/HTML-test/releases/download/'+tag+'/Analiz-rabot-Tauri-Windows-x64-setup.exe');
+  assert.equal(m.platforms['windows-x86_64'].url,'https://github.com/v2029944-ui/analiz/releases/download/'+tag+'/Analiz-rabot-Tauri-Windows-x64-setup.exe');
   assert.throws(()=>manifest('0.2.0','tauri-updates','sig'));assert.throws(()=>manifest('0.2.0','tag',''));
 });
 

@@ -11,7 +11,7 @@ test('the preview setup and updater use a dedicated binary, versioned asset and 
   assert.notEqual(config.productName, stable.productName);
   assert.equal(result.version, config.version);
   assert.deepEqual(result.platforms, {'windows-x86_64': {
-    url: 'https://github.com/v2029944-ui/HTML-test/releases/download/tauri-preview-v' + config.version + '/' + file,
+    url: 'https://github.com/v2029944-ui/analiz/releases/download/tauri-preview-v' + config.version + '/' + file,
     signature: 'test-signature',
   }});
   assert.equal(manifestName, 'tauri-preview.json');
@@ -24,4 +24,12 @@ test('the preview packager refuses stable metadata, mixed endpoints and missing 
     assert.throws(() => manifest({...config, ...changed}, 'test-signature'), /Preview/);
   }
   assert.throws(() => manifest(config, '   '), /подпись/);
+});
+
+test('both channels belong exclusively to the independent repository', () => {
+  const root = 'https://github.com/v2029944-ui/analiz/releases/download/';
+  assert.deepEqual(stable.plugins.updater.endpoints, [root + 'tauri-updates/tauri-latest.json']);
+  assert.deepEqual(config.plugins.updater.endpoints, [root + 'tauri-preview-updates/tauri-preview.json']);
+  const updater = {endpoints: [config.plugins.updater.endpoints[0].replace('/analiz/', '/other/')]};
+  assert.throws(() => manifest({...config, plugins: {...config.plugins, updater}}, 'test-signature'), /Preview/);
 });

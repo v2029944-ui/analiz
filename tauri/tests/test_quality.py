@@ -1,6 +1,11 @@
 """Negative controls for the visual and performance gates."""
 
 import base64
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import quality_pair
 import os
 import tempfile
 import unittest
@@ -21,6 +26,41 @@ class Measurements(unittest.TestCase):
         self.assertEqual(stats["cold_ms"], 600)
         with self.assertRaises(ValueError):
             summarize(rows[:-1])
+
+
+class InitialCapture(unittest.TestCase):
+    def test_no_invented_reference_and_no_empty_capture(self):
+        def capture(browser, web, out, delay):
+            out.mkdir()
+            for name in SHOTS:
+                (out / name).write_bytes(name.encode())
+            return {"metrics": {"summary": {"median_ms": 7}}}
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            quality_pair, "sync_playwright"
+        ) as pw, patch.object(quality_pair, "examine", side_effect=capture) as examine:
+            pw.return_value.__enter__.return_value.chromium.launch.return_value.version = "test"
+            args = SimpleNamespace(ipc_ms=0, initial=True, base_id=None, head_id="root",
+                                   before=None, after=Path(tmp), output=Path(tmp) / "initial")
+            quality_pair.run(args)
+            examine.assert_called_once()
+            report = json.loads((args.output / "performance.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["revisions"], ["root"])
+            self.assertEqual(report["comparison"], "no-parent")
+            self.assertEqual(set(report["screenshots"]), set(SHOTS))
+            self.assertEqual(report["after"]["metrics"]["summary"]["median_ms"], 7)
+            self.assertNotIn("before", report)
+            self.assertNotIn("median_delta_ms", report)
+            self.assertFalse((args.output / "pixels.json").exists())
+            args.output = Path(tmp) / "missing"
+            examine.side_effect = lambda *unused: {}
+            with self.assertRaises(FileNotFoundError):
+                quality_pair.run(args)
+            args.base_id = args.head_id
+            args.before = args.after
+            for args.initial in (True, False):
+                with self.assertRaises(ValueError):
+                    quality_pair.run(args)
 
 
 class VisualGate(unittest.TestCase):

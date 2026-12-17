@@ -7,7 +7,7 @@ const path = require('node:path');
 const {spawnSync} = require('node:child_process');
 const {advanceChannel, channelTag, compareVersions, manifestName, restoreChannel, sha256} = require('./release-channel.cjs');
 
-const repo = 'v2029944-ui/HTML-test';
+const repo = 'v2029944-ui/analiz';
 const apiRoot = `repos/${repo}`;
 const installer = 'Analiz-rabot-Tauri-Windows-x64-setup.exe';
 const signatureName = `${installer}.sig`;

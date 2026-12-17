@@ -70,7 +70,7 @@ jobs:
                         if missing else 'Existing signing secrets present. No values disclosed.\n')
           if missing:
               sys.exit('Signing secrets are missing; no release published')
-      - name: Confirm public key matches previous signed release 0.1.2
+      - name: Confirm public key matches pinned signed 2.x release
         if: steps.keys.outputs.configured == 'true'
         shell: bash
         env:
@@ -78,11 +78,14 @@ jobs:
           ANALIZ_UPDATER_PUBLIC_KEY: ${{ secrets.ANALIZ_UPDATER_PUBLIC_KEY }}
         run: |
           set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == "v2029944-ui/analiz" ]] || exit 1
+          version="$(jq -er '.version' tauri/tests/published-windows.json)"
+          [[ "$version" =~ ^2\.[0-9]+\.[0-9]+$ ]] || exit 1
           mkdir -p historical
-          gh release download tauri-v0.1.2 --repo "$GITHUB_REPOSITORY" \
+          gh release download "tauri-v$version" --repo "$GITHUB_REPOSITORY" \
             --pattern 'Analiz-rabot-Tauri-Windows-x64-setup.exe.sig' --dir historical
           node tauri/check-update-signing.cjs historical/Analiz-rabot-Tauri-Windows-x64-setup.exe.sig
-          echo 'Public key identity matches signed 0.1.2.' >> "$GITHUB_STEP_SUMMARY"
+          echo "Public key identity matches signed $version." >> "$GITHUB_STEP_SUMMARY"
       - name: Require exact version, release notes and successful main Windows CI
         if: (inputs.operation == 'publish' || inputs.operation == 'sign-only' || inputs.operation == 'resume-publish') && steps.keys.outputs.configured == 'true'
         shell: bash
@@ -102,7 +105,7 @@ jobs:
           const cargo=fs.readFileSync('tauri/src-tauri/Cargo.toml','utf8').match(/^version\s*=\s*"([^"]+)"/m);
           if(v!==config.version||v!==pkg.version||v!==cargo?.[1])throw Error('Versions differ');
           require('./tauri/publish.cjs').releaseNotesFile(v);
-          if(config.plugins.updater.endpoints[0]!=='https://github.com/v2029944-ui/HTML-test/releases/download/tauri-updates/tauri-latest.json')
+          if(config.plugins.updater.endpoints[0]!=='https://github.com/v2029944-ui/analiz/releases/download/tauri-updates/tauri-latest.json')
             throw Error('Unexpected updater channel');
           NODE
           tag="tauri-v$EXPECTED_VERSION"

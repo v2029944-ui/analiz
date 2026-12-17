@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const installer = 'Analiz-rabot-Tauri-Windows-x64-setup.exe';
-const repository = 'v2029944-ui/HTML-test';
+const repository = 'v2029944-ui/analiz';
 
 function signingFixture() {
   const pair = crypto.generateKeyPairSync('ed25519');

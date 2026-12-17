@@ -2,7 +2,7 @@
 name = "analiz-rabot-tauri"
 version = "2.0.0-preview.4"
 description = "Анализ выполненных работ — Tauri и SQLite"
-authors = ["HTML-test contributors"]
+authors = ["Analiz contributors"]
 edition = "2021"
 rust-version = "1.100"
 build = "build.rs"
