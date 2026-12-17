@@ -1,0 +1,149 @@
+/* Settings, 1440 px design. Let text and controls grow on narrow screens. */
+#refNative #storage {
+ --settings-inset:23px;
+ --settings-gap:24px;
+ --settings-radius:8px;
+ container-type:inline-size;
+ padding-block-start:16px;
+}
+#refNative #storage .panel[aria-labelledby="appearanceHeading"] {
+ padding:0;
+}
+#refNative #reportPartsNames > div > button {
+ display:block;
+ margin-block-start:var(--figma-gap-xs);
+}
+#refNative[data-panel="storage"] #storage.active {gap:var(--settings-gap)}
+#refNative #storage #appearanceHeading + p {
+ margin:0;
+ font-size:16px;
+ line-height:24px;
+ color:var(--muted);
+}
+#refNative #storage .appearance-categories {
+ gap:var(--settings-gap);
+ margin:20px 0 0;
+}
+#refNative #storage :is(.appearance-category,.placement-setting,.panel:has(> #organizationFields)) {
+ min-inline-size:0;
+ border:1px solid var(--desktop-panel-border);
+ border-radius:var(--settings-radius);
+ background:var(--surface);
+ box-shadow:none;
+}
+#refNative #storage .appearance-category {
+ display:block;
+ padding:18px var(--settings-inset);
+}
+#refNative #storage .appearance-category > legend {
+ float:inline-start;
+ width:100%;
+ padding:0;
+ margin:0 0 18px;
+ font-size:20px;
+ font-weight:600;
+ line-height:30px;
+}
+#refNative #storage .appearance-category .appearance-grid {
+ clear:both;
+ gap:var(--settings-gap);
+ margin:0;
+}
+#refNative #storage .appearance-grid > label,
+#refNative #storage .appearance-choices legend,
+#refNative #storage #organizationFields label {
+ display:block;
+ margin:0;
+ padding:0;
+ font-size:14px;
+ font-weight:400;
+ line-height:20px;
+ color:var(--muted);
+}
+#refNative #storage .appearance-grid select,
+#refNative #storage #organizationFields input {
+ display:block;
+ box-sizing:border-box;
+ width:100%;
+ height:44px;
+ min-height:44px;
+ margin:6px 0 0;
+ border:1px solid var(--desktop-panel-border);
+ border-radius:8px;
+ color:var(--text);
+ background-color:var(--field-bg);
+ font-size:14px;
+ font-weight:400;
+}
+@supports (appearance:base-select) {
+ #refNative #storage .appearance-grid select {
+  display:flex;align-items:center;line-height:20px;padding-block:11px;
+ }
+}
+#refNative #storage .appearance-grid > label:not([hidden]) {
+ display:grid;align-content:start;gap:var(--field-gap);
+}
+#refNative #storage .appearance-grid select {
+ height:var(--tool-control-height);min-height:var(--tool-control-height);margin:0;
+ border-radius:var(--tool-button-radius);
+}
+#refNative #storage .appearance-choices legend {margin-block-end:var(--field-gap)}
+#refNative #storage .placement-setting {
+ min-height:80px;
+ padding:12px 37px 12px var(--settings-inset);
+ gap:4px 24px;
+}
+#refNative #storage #filterPlacementLabel {font-size:16px;font-weight:500;line-height:24px}
+#refNative #storage #filterPlacementHint {font-size:14px;font-weight:400;line-height:20px}
+#storage .placement-setting:has(:checked) .when-unpinned,
+#storage .placement-setting:not(:has(:checked)) .when-pinned {display:none}
+#refNative #storage :is(.appearance-category > p,#appearanceDescription) {
+ position:absolute;
+ inline-size:1px;
+ block-size:1px;
+ padding:0;
+ margin:0;
+ overflow:hidden;
+ clip-path:inset(50%);
+}
+#refNative #storage .panel:has(> #organizationFields) {
+ min-height:212px;
+ padding:15px var(--settings-inset);
+ grid-template-columns:minmax(0,calc(100% - 246px)) minmax(164px,1fr);
+ align-content:start;
+ column-gap:24px;
+ row-gap:0;
+}
+#refNative #storage .panel:has(> #organizationFields) h2 {
+ margin:0;
+ font-size:20px;
+ font-weight:600;
+ line-height:30px;
+}
+#refNative #storage .panel:has(> #organizationFields) > p {
+ margin:6px 0 16px;
+ font-size:14px;
+ line-height:21px;
+}
+#refNative #storage #organizationFields {
+ display:grid;
+ grid-template-columns:repeat(4,minmax(0,1fr));
+ gap:24px;
+}
+#refNative #storage #saveOrganizations {justify-self:end;align-self:end;min-height:40px;margin:0 0 2px}
+#refNative #storage #organizationSaveStatus:not(:empty) {margin-top:8px}
+#refNative #storage #onlineUpdates .app-info-heading {gap:4px;color:var(--muted)}
+#refNative #storage #onlineUpdates .app-info-heading h2 {font-size:14px;font-weight:400;color:inherit}
+#refNative #storage #onlineUpdates .app-version:not(:empty)::before {content:"· "}
+@container (max-width:880px) {
+ #refNative #storage .panel:has(> #organizationFields) {grid-template-columns:minmax(0,1fr);gap:8px}
+ #refNative #storage #organizationFields {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+ #refNative #storage #saveOrganizations {justify-self:start}
+}
+@container (max-width:640px) {
+ #refNative #storage .appearance-categories {grid-template-columns:minmax(0,1fr)}
+ #refNative #storage .appearance-category,
+ #refNative #storage .placement-setting,
+ #refNative #storage .panel:has(> #organizationFields) {padding-inline:15px}
+ #refNative #storage #organizationFields {grid-template-columns:minmax(0,1fr)}
+}

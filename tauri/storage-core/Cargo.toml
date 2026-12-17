@@ -1,0 +1,28 @@
+[package]
+name = "analiz-storage-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Shared source files also build in the desktop crate, which alone owns this
+# feature. Recognize the cfg name without enabling it on the storage library.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("ci-webview2"))'] }
+
+[dependencies]
+tempfile = "3"
+fs2 = "0.4"
+analiz-import-core = { path = "../import-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint", "blob", "backup", "hooks", "collation", "functions"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+# ICU 1.5 accepts newer UTF iterators that require Rust 1.83.
+utf16_iter = "=1.0.5"
+utf8_iter = "=1.0.4"
+icu_collator = "1.5"
+icu_provider = { version = "1.5", features = ["sync"] }
+sha2 = "0.10"
+
+[dev-dependencies]
+zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }

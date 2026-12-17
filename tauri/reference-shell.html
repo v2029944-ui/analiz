@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Исходный шаблон «Анализа работ»</title>
+</head>
+<body style="margin:24px;font:16px/1.5 system-ui,sans-serif">
+<main>
+<h1>Исходный шаблон интерфейса</h1>
+<p>Этот файл используется при сборке. Для работы с отчётами запустите настольное приложение «Анализ работ».</p>
+</main>
+<template id="reference-shell-template">
+<div id="refRoot" hidden>
+<div class="screen" id="sharedHeader"><header class="app-header">
+<div class="brand"><span class="brand-mark"><span class="header-symbol mark-symbol" aria-hidden="true"></span></span><strong>Анализ работ</strong><span id="navigationPlace"></span></div>
+<div id="desktopNavigation">
+<div class="rail-brand"><span class="brand-mark"><span class="header-symbol mark-symbol" aria-hidden="true"></span></span><strong>Анализ работ</strong><span class="rail-version">2.0</span></div>
+<nav class="main-nav" aria-label="Разделы аналитики">
+<button type="button" class="btn workspace-link" data-page="s1" aria-label="Сводка" aria-current="page"></button>
+<button type="button" class="btn workspace-link" data-page="s2" aria-label="Анализ изменений"></button>
+</nav>
+<div class="rail-section" id="railAnalytics"><span>Аналитика</span></div>
+<div class="rail-section" id="railManagement"><span>Управление</span></div>
+</div>
+<div class="head-tools" id="headerTools"><button type="button" class="source-state" title="Открыть базы данных"><span aria-live="polite">Открытие SQLite…</span></button><button class="btn" id="refImport"><span class="header-symbol import-symbol" aria-hidden="true"></span>Импорт Excel</button><nav id="managementTabs" aria-label="Управление">
+<button type="button" class="btn workspace-link" data-page="upload" aria-label="Отчёты" data-section="upload" aria-pressed="false" aria-controls="toolsPage"></button>
+<button type="button" class="btn workspace-link" data-page="groups" aria-label="Группы работ" data-section="groups" aria-pressed="false" aria-controls="toolsPage"></button>
+<button type="button" class="btn workspace-link" data-page="databases" aria-label="Базы данных" data-section="databases" aria-pressed="false" aria-controls="toolsPage"></button>
+<button type="button" class="btn workspace-link" data-page="storage" data-section="storage" aria-pressed="false" aria-controls="toolsPage" id="refSettings" aria-expanded="false" aria-label="Настройки"></button>
+</nav></div></header></div>
+<div class="screen" id="reportShell"><section aria-label="Фильтры" class="card report-filter">
+<details class="filter-fold">
+<summary><strong>Периоды и фильтры</strong><span class="filter-current-period"></span><span class="filter-summary"></span><span class="filter-edit-label">Изменить фильтры</span><span class="filter-close-label">Свернуть ↑</span></summary>
+<div class="filter-content">
+<div class="filter-periods">
+<label class="lbl">Тип периода<select class="sel" data-period-selection>
+  <optgroup label="Один период">
+    <option value="day:single">День</option><option value="week:single">Неделя</option>
+    <option value="month:single">Месяц</option><option value="year:single">Год</option>
+  </optgroup>
+  <optgroup label="Диапазон периодов">
+    <option value="day:range">Диапазон дней</option><option value="week:range" selected>Диапазон недель</option>
+    <option value="month:range">Диапазон месяцев</option><option value="year:range">Диапазон лет</option>
+  </optgroup>
+</select></label>
+<div class="lbl"><label for="sum-base">Режим сравнения</label><select class="sel ref-baseline" data-compare="" id="sum-base"></select></div>
+<label class="lbl">Подразделения<button aria-haspopup="dialog" class="filter-picker" data-pick="orgs" type="button">Все подразделения</button></label>
+</div>
+<div class="filter-options">
+<label class="lbl" id="referenceDataLabel">Данные<button id="referenceData" class="filter-picker" type="button" aria-haspopup="dialog" aria-describedby="referencePeriodStatus">Общий итог</button></label><small id="referencePeriodStatus" data-period-status role="status" hidden></small>
+<label class="lbl" title="Применяется к сводке и анализу изменений. Подробные графики имеют собственный выбор показателей.">Показатель<select class="sel" data-measure="" aria-description="Подробные графики имеют собственный выбор показателей"><option value="amount">Сумма</option><option value="count">Количество</option></select></label>
+<label class="lbl">Работы<button aria-haspopup="dialog" class="filter-picker" data-pick="works" type="button">Все работы</button></label>
+</div>
+<div class="report-dates unified-date-scope">
+  <section class="report-date-card" aria-labelledby="sum-base-title" data-base-card>
+    <div class="report-date-heading">
+      <h3 class="date-group-title" id="sum-base-title">Период сравнения</h3>
+    </div>
+    <div class="report-date-values">
+      <div class="date-label-pair"><span class="date-section-label" data-base-start-label>С</span><button type="button" class="date-field-trigger date-field-baseline" data-base-start aria-haspopup="dialog" title="Изменить начало базового периода"></button></div>
+      <div class="date-label-pair" data-base-end-field><span class="date-section-label">По</span><button type="button" class="date-field-trigger date-field-baseline" data-base-end aria-haspopup="dialog" title="Изменить конец базового периода"></button></div>
+    </div>
+    <small class="date-range-caption" data-base-duration></small>
+  </section>
+  <section class="report-date-card" aria-labelledby="sum-current-title" data-current-card>
+    <div class="report-date-heading">
+      <h3 class="date-group-title" id="sum-current-title">Анализируемый период</h3>
+    </div>
+    <div class="report-date-values">
+      <div class="date-label-pair"><span class="date-section-label" data-start-label>С</span><button class="date-field-trigger" aria-haspopup="dialog" data-date="start" type="button"></button></div>
+      <div class="date-label-pair" data-end-field><span class="date-section-label">По</span><button class="date-field-trigger" aria-haspopup="dialog" data-date="end" type="button"></button></div>
+    </div>
+    <small class="date-range-caption period-duration" id="sum-duration"></small>
+  </section>
+</div>
+<div class="filter-shift-group"><span data-shift-caption></span>
+  <div class="date-shifts" role="group" aria-label="Сдвинуть анализируемый период">
+    <button type="button" class="filter-shift" data-shift="-1">← Назад</button>
+    <button type="button" class="filter-shift" data-shift="1">Вперёд →</button>
+  </div>
+</div>
+<small class="filter-shift-note"></small>
+<div class="filter-shortcuts"><button class="chip" data-retry-periods type="button" hidden>Повторить загрузку периодов</button><button class="filter-reset" type="button">Сбросить</button><button class="filter-confirm" type="button" data-apply-filters disabled>Применить</button></div>
+<p class="period-length-note" hidden></p>
+</div>
+</details>
+<small data-filter-draft-status role="status" hidden></small>
+</section></div>
+<section aria-label="Главный экран" class="screen" id="s1">
+<div class="analysis-page">
+
+<main style="width:100%;max-width:1200px;margin:0 auto;padding:28px 40px 48px;display:flex;flex-direction:column;gap:20px">
+<div class="title-row"><div>
+<h1><span class="summary-title-wide">Анализ выполненных работ</span><span class="summary-title-compact">Сводка</span></h1>
+<p class="report-range"></p>
+<p class="compact-report-range"></p>
+</div><div class="summary-actions"><button class="btn" hidden data-print-report title="Печать сводки (Ctrl+P)">Печать / PDF</button></div><button type="button" class="btn" id="summaryFilters">Изменить фильтры</button></div>
+<section class="card summary-empty" id="summaryEmpty" aria-labelledby="summaryEmptyTitle" hidden>
+<svg class="empty-workbook" viewBox="0 0 196 134" fill="none" aria-hidden="true" focusable="false">
+  <rect x="33" y="24" width="125" height="96" rx="10" fill="currentColor" opacity=".12" transform="rotate(-10 33 24)"/>
+  <rect x="27" y="26" width="128" height="92" rx="9" fill="var(--surface)" stroke="currentColor" stroke-width="2"/>
+  <path d="M28 44h126v12H28Z" fill="currentColor" opacity=".16"/>
+  <path d="M27 44h128M61 44v74M103 44v74M27 69h128M27 93h128" stroke="currentColor" opacity=".45"/>
+  <path d="M39 35h23M39 81h10M39 105h10M73 81h18M73 105h18M115 81h18" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="151" cy="103" r="24" fill="var(--accent-fill)" stroke="var(--surface)" stroke-width="4"/>
+  <path d="m142 103 6 6 12-13" stroke="var(--on-accent)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+<h2 id="summaryEmptyTitle">Отчёты ещё не загружены</h2>
+<p>Выберите файл Excel (.xlsx). Перед сохранением можно проверить листы и сверить итоги.</p>
+<button type="button" class="btn pri" id="summaryImport">Импортировать Excel</button>
+</section>
+<section aria-label="Итоги за период" class="metrics-grid">
+<div class="card metric-card" data-metric="amount" style="padding:20px"><div class="metric-name">Сумма выполненных работ</div>
+<div class="num metric-value">—</div>
+<div class="num metric-delta"></div></div>
+<div class="card metric-card" data-metric="count" style="padding:20px"><div class="metric-name">Количество</div>
+<div class="num metric-value">—</div>
+<div class="num metric-delta"></div></div>
+<div class="card metric-card" data-metric="average" style="padding:20px"><div class="metric-name">Сумма / количество</div>
+<div class="num metric-value">—</div>
+<div class="num metric-delta"></div></div>
+</section><div class="quality-notice" role="status" style="display:flex;align-items:center;gap:14px;padding:12px 16px;border-radius:12px;background:#33281a;border:1px solid #6b5326" hidden="">
+<svg aria-hidden="true" fill="none" height="20" stroke="#f5c542" stroke-width="2" viewBox="0 0 24 24" width="20"><path d="M12 3 2 21h20L12 3zM12 10v5M12 18v.5"></path></svg>
+<span style="flex:1;font-size:14px"></span>
+<button class="btn" style="min-height:36px">Проверить отчёты</button>
+</div>
+<p class="muted small" id="summaryWeeklyReports" hidden></p>
+
+<section class="card" id="selectedWorkSummary" aria-labelledby="selectedWorkSummaryTitle" hidden>
+<h2 id="selectedWorkSummaryTitle">По выбранным работам и группам</h2>
+<p class="mut" id="selectedWorkSummaryScope"></p>
+<dl id="selectedWorkSummaryMetrics"></dl>
+<p class="mut" id="selectedWorkSummaryStatus" role="status"></p>
+</section>
+
+<section class="result-grid">
+<div id="divisionChart"></div>
+<div class="card data-card" style="padding:20px 8px 12px">
+<div class="card-heading" style="display:flex;justify-content:space-between;align-items:center;padding:0 12px 8px"><h2 style="margin:0;font-size:18px">Подразделения</h2><button hidden class="btn ghost" style="min-height:36px">Скачать CSV</button></div>
+<div class="table-viewport"><table aria-label="Распределение по подразделениям">
+<thead><tr><th>Подразделение</th><th>Сумма</th><th>Количество</th><th style="width:150px">Доля</th><th>Сумма / количество</th><th>Изменение · Сумма</th></tr></thead>
+<tbody></tbody></table></div>
+</div>
+<div class="card insight-card">
+<header><h2>Изменения по работам</h2></header>
+<div class="leader-directions" role="group" aria-label="Направление изменения">
+<button class="btn" type="button" data-leader-direction="up" aria-pressed="true">Рост</button>
+<button class="btn" type="button" data-leader-direction="down" aria-pressed="false">Снижение</button>
+</div><div class="leader-list"></div>
+<button type="button" class="btn" id="referenceAllChanges">Все изменения →</button>
+</div>
+</section>
+<button type="button" class="btn" id="summaryLayout" aria-pressed="false">К полной сводке</button>
+
+</main>
+</div>
+</section>
+<section aria-label="Анализ изменений" class="screen" hidden="" id="s2">
+<div class="analysis-page">
+
+<main style="width:100%;max-width:1200px;margin:0 auto;padding:28px 40px 48px;display:flex;flex-direction:column;gap:20px">
+<div class="title-row">
+<div><h1 style="margin:0 0 4px;font-size:28px">Анализ изменений</h1>
+<p class="report-range"></p></div>
+<div class="changes-header-actions"><button type="button" class="btn secondary" id="referenceAdjacentHistory" title="Изменения каждой работы между последовательными периодами, с фильтрами и экспортом">История соседних периодов</button></div>
+</div><p id="changesWorkScope" hidden class="mut"></p><section aria-label="Сводка изменений" class="kind-grid">
+<button class="kpi"><div class="mut" style="font-size:13px;font-weight:600">Значительный рост</div><div class="num up" data-count="" style="font-size:36px;font-weight:700;margin:8px 0 4px">—</div><div class="mut" style="font-size:12px">работа × подразделение</div></button>
+<button class="kpi"><div class="mut" style="font-size:13px;font-weight:600">Значительное снижение</div><div class="num down" data-count="" style="font-size:36px;font-weight:700;margin:8px 0 4px">—</div><div class="mut" style="font-size:12px">работа × подразделение</div></button>
+<button class="kpi"><div class="mut" style="font-size:13px;font-weight:600">Новые работы</div><div class="num" data-count="" style="font-size:36px;font-weight:700;margin:8px 0 4px">—</div><div class="mut" style="font-size:12px">Появились в текущем периоде</div></button>
+<button class="kpi"><div class="mut" style="font-size:13px;font-weight:600">Только в периоде сравнения</div><div class="num" data-count="" style="font-size:36px;font-weight:700;margin:8px 0 4px">—</div><div class="mut" style="font-size:12px">по доступным отчётам</div></button>
+</section><div class="quality-notice" role="status" style="display:flex;align-items:center;gap:14px;padding:12px 16px;border-radius:12px;background:#33281a;border:1px solid #6b5326" hidden="">
+<svg aria-hidden="true" fill="none" height="20" stroke="#f5c542" stroke-width="2" viewBox="0 0 24 24" width="20"><path d="M12 3 2 21h20L12 3zM12 10v5M12 18v.5"></path></svg>
+<span style="flex:1;font-size:14px"></span>
+<button class="btn" style="min-height:36px">Проверить отчёты</button>
+</div>
+
+
+
+<section aria-label="Крупнейшие изменения" class="leaders" style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+<div class="card" style="padding:18px 20px"><div class="leader-name" style="font-size:13px;font-weight:600">Наибольшее изменение количества</div>
+<div class="leader-value num" style="font-size:30px;font-weight:700;margin:6px 0"></div>
+<div style="font-size:14px"></div></div>
+<div class="card" style="padding:18px 20px"><div class="leader-name" style="font-size:13px;font-weight:600">Наибольшее изменение суммы</div>
+<div class="leader-value num" style="font-size:30px;font-weight:700;margin:6px 0"></div>
+<div style="font-size:14px"></div></div>
+</section>
+<section class="card changes-card" style="padding:20px 8px 12px">
+<div class="card-heading" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px;padding:0 12px 12px">
+<div class="changes-heading"><h2 tabindex="-1">Значимые изменения</h2><p class="change-metric-context"><strong data-current-change-metric="">Сумма</strong></p><span class="excluded-orgs" hidden></span></div>
+<div class="change-controls"><div class="change-directions" role="group" aria-label="Направление изменения">
+<button type="button" class="btn" data-change-direction="up">Рост</button>
+<button type="button" class="btn" data-change-direction="down">Снижение</button>
+<button type="button" class="btn" data-change-direction="significant">Все</button>
+</div><div class="filter-shortcuts filter-sensitivity"><button aria-haspopup="dialog" class="filter-threshold" type="button">Чувствительность</button><span></span></div>
+</div>
+<div class="table-tools">
+<label class="lbl">Поиск работы<input class="sel" placeholder="Введите название"></label>
+<label class="lbl">Сортировка<select class="sel" data-sort=""><option value="delta">По величине изменения</option><option value="percent">По изменению, %</option><option value="name">По названию</option></select></label>
+</div></div>
+<div aria-label="Таблица изменений, доступна горизонтальная прокрутка" class="table-viewport" role="region" tabindex="0"><table aria-label="Изменения по работам и подразделениям" class="changes-table">
+<thead><tr><th scope="col">Работа</th><th scope="col">Подразделение</th><th scope="col">Было</th><th scope="col">Стало</th><th scope="col">Изменение</th><th scope="col">%</th></tr></thead>
+<tbody></tbody></table></div><div class="table-empty" hidden="">
+<div id="referenceChangesMessage"></div><button id="referenceChangesRetry" type="button" class="btn" hidden>Повторить запрос</button>
+</div>
+</section>
+<div class="table-footer"><span class="pager-footer"></span><p class="match-note" hidden=""></p><div hidden><button class="btn" data-export-changes="">Скачать CSV</button><button class="btn" hidden data-print-report>Печать / PDF</button></div></div>
+<button type="button" class="btn ghost" id="referenceChangesHelp">Как читать результаты?</button>
+</main>
+</div>
+</section>
+<div id="referenceChangesStatus" role="status" aria-atomic="true"></div>
+<dialog id="sheet"><div id="dialogBody"></div><form method="dialog"><button class="btn">Закрыть</button></form></dialog>
+<div class="screen tools-layout"><div class="tools-column"><section hidden="" id="toolsPage"><header id="toolsHeader"><nav id="analyticsTabs" aria-label="Подробная аналитика" class="tool-tabs">
+<button type="button" class="btn workspace-link" data-page="chartPanel" aria-label="Динамика" data-section="chartPanel" aria-pressed="false" aria-controls="toolsPage"></button>
+<button type="button" class="btn workspace-link" data-page="structurePanel" aria-label="Состав работ" data-section="structurePanel" aria-pressed="false" aria-controls="toolsPage"></button>
+<button type="button" class="btn workspace-link" data-page="comparison" aria-label="Сравнение" data-section="comparison" aria-pressed="false" aria-controls="toolsPage"></button>
+<button type="button" class="btn workspace-link" data-page="usualPanel" aria-label="Отклонения" data-section="usualPanel" aria-pressed="false" aria-controls="toolsPage"></button>
+<button type="button" class="btn workspace-link" data-page="regularityPanel" aria-label="Частота" data-section="regularityPanel" aria-pressed="false" aria-controls="toolsPage"></button>
+</nav><strong id="toolsTitle" tabindex="-1"></strong><button class="btn" id="backBtn">Назад</button></header><div id="refNative"><!-- @include native --></div></section></div></div>
+</div>
+</template>
+</body>
+</html>

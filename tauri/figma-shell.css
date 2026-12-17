@@ -1,0 +1,552 @@
+@font-face {
+  font-family: Inter;
+  src: url("assets/figma/Inter.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+#refRoot {
+  --desktop-shell-styles: ready;
+  --desktop-content-limit: calc(1720px / var(--desktop-ui-scale, 1));
+  --max: var(--desktop-content-limit);
+  --figma-line: 1.45;
+  --figma-title-line: 1.2;
+  --figma-body-size: 16px;
+  --figma-row-height: 56px;
+  --figma-kpi-height: 138px;
+  --figma-content-top: 28px;
+  --figma-screen-gap: 17px;
+  --figma-inline-control: 32px;
+  --figma-field-height: 44px;
+  --figma-filter-corner: 6px;
+  --figma-compact-inset: 20px;
+  --figma-compact-value: 22px;
+  --figma-compact-summary-action-width: 194px;
+  --figma-side-summary-action-width: 204px;
+  --figma-side-summary-top: 29px;
+  --figma-side-summary-gap: 25px;
+  --figma-side-results-height: 389px;
+  --figma-side-summary-action-gap: 72px;
+  --figma-side-table-row-height: 46px;
+  --figma-side-table-offset: 72px;
+  --figma-compact-metric-row-height: 62px;
+  --figma-compact-metric-last-height: 90px;
+  --figma-compact-metric-rule-inset: 17px;
+  --figma-compact-rule-height: 1px;
+  --figma-compact-filter-width: 188px;
+  --figma-compact-filter-top: 18px;
+  --figma-compact-filter-end: 10px;
+  --figma-compact-table-heading-height: 40px;
+  --figma-compact-table-offset: 70px;
+  --figma-metric-weight: 600;
+  --figma-compact-table-height: 484px;
+  --figma-management-nav-width: 532px;
+  --figma-management-nav-height: 48px;
+  --figma-management-top: 26px;
+}
+
+/* Use the available width on office displays while retaining the free
+   margin for independent side filters on wider windows. */
+@media screen and (max-width: 2000px) and (max-aspect-ratio: 2/1) {
+  #refRoot { --desktop-content-limit: calc(2000px / var(--desktop-ui-scale, 1)); }
+}
+@media screen and (min-width: 901px) and (max-aspect-ratio: 2/1) {
+  #refRoot:not([data-filter-placement="side"]) {
+    /* Preserve two thirds of the old side margins, including the page inset. */
+    --max: calc((100% + 2 * min(100%, var(--desktop-content-limit))) / 3);
+    --page-inset: calc(clamp(var(--figma-gap-sm), 3vw, var(--figma-page-inset)) / 1.5);
+  }
+}
+
+:root[data-theme="dark"][data-palette="neon"] {
+  --figma-compact-background: #131a26;
+  --figma-compact-table-header: #202e42;
+  --figma-compact-table-caption: #b0bfd4;
+  --figma-compact-separator: #35465d;
+}
+
+@media screen {
+  #refRoot[data-tools-open] :is(#s1,#s2),
+  #refRoot[data-management-open] #reportShell,
+  #refRoot .tools-layout:has(#toolsPage[hidden]) { display: none !important }
+  #refRoot .analysis-page { min-height: 0 !important }
+
+  #refRoot #sharedHeader .app-header {
+    gap: var(--figma-gap-sm) !important;
+    padding-inline: max(var(--gutter),calc((100% - var(--max)) / 2 + var(--gutter))) !important;
+  }
+  #refRoot #sharedHeader .head-tools > .btn {
+    border-radius: var(--radius-control);
+    font-size: var(--figma-small-size);
+  }
+  #refRoot #sharedHeader .brand { gap: 11px; }
+  #refRoot #sharedHeader .brand strong { font-weight: 700; }
+  #refRoot #sharedHeader .main-nav button { font-size: var(--figma-label-size) }
+  #refRoot #sharedHeader .header-symbol,
+  #refRoot #s1 .metric-info-icon {
+    display: inline-block;
+    flex: none;
+    inline-size: var(--figma-icon-size);
+    block-size: var(--figma-icon-size);
+    background: currentColor;
+    mask: var(--symbol) center / contain no-repeat;
+  }
+  #refRoot #sharedHeader .mark-symbol {
+    --symbol: url("assets/figma/header-mark.png");
+    inline-size: 23px;
+    block-size: 23px;
+  }
+  #refRoot #sharedHeader .import-symbol { --symbol: url("assets/figma/header-import.png") }
+  #refRoot #sharedHeader .settings-symbol { --symbol: url("assets/figma/header-settings.png") }
+
+  #refRoot :is(#s1,#s2) main {
+    padding-block-start: var(--figma-content-top) !important;
+    row-gap: var(--figma-screen-gap) !important;
+  }
+  #refRoot :is(#s1,#s2) .title-row h1 {
+    margin: 0 0 var(--figma-gap-xs) !important;
+    font-weight: 700;
+    line-height: var(--figma-title-line);
+  }
+  #refRoot :is(#s1,#s2) .report-range,
+  #refRoot #s1 .compact-report-range {
+    color: var(--muted);
+    font-size: var(--figma-body-size);
+    line-height: var(--figma-line);
+    margin: 0;
+  }
+  #refRoot #s1 .summary-actions { align-self: start; margin-top: var(--figma-gap-xs) }
+
+
+  #refRoot #s1 .metric-card {
+    padding: var(--figma-gap) var(--figma-filter-inset) !important;
+    min-height: var(--figma-metric-height);
+  }
+  #refRoot #s1 .metric-card :is(.metric-name,.metric-info,.metric-delta) { font-weight: 400; line-height: var(--figma-line) }
+  #refRoot #s1 .metric-card .metric-value {
+    margin: var(--figma-gap-xs) 0 var(--figma-gap-sm);
+    color: var(--text);
+    font-weight: var(--figma-metric-weight) !important;
+    line-height: var(--figma-title-line);
+  }
+  #refRoot #s1 .metric-info {
+    display: flex;
+    align-items: center;
+    gap: var(--figma-gap-xs);
+    margin: auto 0 0;
+    padding-top: var(--figma-gap-xs);
+    color: var(--muted);
+    font-size: var(--figma-small-size);
+  }
+  #refRoot #s1 .metric-average-details {max-width:100%;text-align:start;}
+  #refRoot #s1 .metric-average-details summary {cursor:pointer;color:var(--accent);}
+  #refRoot #s1 .metric-average-details p {margin:var(--figma-gap-xs) 0 0;}
+  #refRoot #s1 .metric-delta .metric-base { color: var(--muted); font-weight: 400 }
+  #refRoot #s1 [data-metric-variant="compact"] { display: none; }
+  #refRoot #s1 .metric-info-icon {
+    --symbol: url("assets/figma/metric-info.png");
+    inline-size: var(--figma-gap);
+    block-size: var(--figma-gap);
+  }
+
+  #refRoot #s1 .result-grid {
+    grid-template-columns: minmax(0, 896fr) minmax(0, 456fr) !important;
+    gap: var(--figma-section-gap) !important;
+    margin-top: calc(var(--figma-section-gap) - var(--figma-screen-gap));
+  }
+  #refRoot #s1 .data-card { padding: var(--figma-gap) !important }
+  #refRoot #s1 .data-card .card-heading { padding: 0 var(--figma-gap-xs) !important; margin: 0 0 var(--figma-gap-xs) }
+  #refRoot #s1 .data-card .table-viewport { border: 0; border-radius: var(--radius-control); max-height: none }
+  #refRoot #s1 .data-card table { min-width: 0 }
+  #refRoot #s1 .data-card :is(th,td) { border: 0; padding-inline: var(--figma-gap-xs) }
+  #refRoot #s1 .data-card :is(th,td):first-child { text-align: left !important }
+  #refRoot #s1 .data-card :is(th,td):not(:first-child) { text-align: right !important }
+  #refRoot #s1 .data-card th { font-size: var(--figma-small-size); font-weight: 400 }
+  #refRoot #s1 .data-card td { height: var(--figma-row-height); font-size: var(--figma-label-size); font-weight: 400 }
+  #refRoot #s1 .data-card tfoot td { height: 52px; font-weight: 600 }
+  #refRoot #s1 .division-sort { padding-inline: 0 }
+  #refRoot #s1 .data-card .bar { display: none }
+
+  #refRoot #s1 .insight-card {
+    container: work-leaders / inline-size;
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
+    gap: var(--figma-gap-sm) !important;
+    padding: var(--figma-filter-inset) var(--figma-panel-inset) !important;
+    align-items: stretch;
+  }
+  #refRoot #s1 :is(.insight-card,.data-card,#selectedWorkSummary) h2 {
+    margin: 0;
+    color: var(--text);
+    font-size: var(--figma-heading-size) !important;
+    font-weight: 600;
+    line-height: var(--figma-line);
+  }
+  #refRoot #s1 .leader-directions .btn {
+    min-height: var(--figma-inline-control);
+    padding-inline: var(--figma-gap-sm);
+    border-radius: var(--figma-filter-corner);
+  }
+  #refRoot #s1 .leader-list { flex: 1 }
+  #refRoot #s1 .insight-row {
+    grid-template-columns: minmax(0,1fr) fit-content(50%);
+    min-height: 0;
+    padding-block: var(--figma-gap-xs);
+    gap: var(--figma-gap-xs);
+    font-size: var(--figma-label-size);
+  }
+  #refRoot #s1 .insight-row strong {
+    font-size: inherit;
+    font-weight: 600;
+    white-space: normal;
+    text-align: end;
+  }
+  @container work-leaders (width < 22rem) {
+    #refRoot #s1 .insight-row { grid-template-columns: minmax(0,1fr); row-gap: 0 }
+    #refRoot #s1 .insight-row strong { text-align: start }
+  }
+  #refRoot :is(#s1,#s2) .quality-notice.coverage-confirmed {background:var(--subtle)!important;border-color:var(--border)!important}
+  #refRoot .quality-notice.coverage-confirmed :is(span,button) {color:var(--text)}
+  #refRoot .quality-notice.coverage-confirmed > svg {display:none}
+  #refRoot .quality-notice.coverage-confirmed > span {grid-column:1/-1}
+  #refRoot .quality-notice.coverage-confirmed .coverage-issues {color:var(--warning)!important}
+  #refRoot #s1 #referenceAllChanges,
+  #refRoot #s1 #summaryFilters,
+  #refRoot #s2 #referenceChangesHelp {
+    align-self: start;
+    min-height: var(--figma-inline-control);
+    padding: 0 var(--figma-gap-xs);
+    border-color: transparent;
+    background: transparent;
+    color: var(--accent);
+    font-size: var(--figma-label-size);
+    font-weight: 500;
+  }
+  #refRoot :is(#referenceAllChanges,#referenceChangesHelp,#summaryFilters):hover { text-decoration: underline }
+
+  #refRoot #s2 .kind-grid .kpi {
+    min-height: var(--figma-kpi-height);
+    padding: var(--figma-gap) var(--figma-filter-inset);
+    font-weight: 400;
+    gap: var(--figma-gap-xs);
+    overflow-wrap: anywhere;
+  }
+  #refRoot #s2 .kind-grid .kpi [data-count] { font-size: var(--figma-value-size) !important; font-weight: 600 !important }
+  #refRoot #s2 .leaders { align-self: stretch; margin-top: 3px; }
+  #refRoot #s2 .leaders .card { padding: 10px var(--figma-filter-inset) !important }
+  #refRoot #s2 .leaders :is(.leader-name,.leader-value) { display: inline; font-size: 18px !important; font-weight: 600 !important }
+  #refRoot #s2 .leaders .card:has(.leader-value.up) .leader-name { color: var(--desktop-rise) !important; }
+  #refRoot #s2 .leaders .card:has(.leader-value.down) .leader-name { color: var(--desktop-fall) !important; }
+  #refRoot #s2 .leaders .card > :last-child { margin-top: var(--figma-gap-xs); color: var(--muted); }
+  #refRoot #s2 .changes-card { padding: var(--figma-filter-inset) var(--figma-panel-inset) !important; margin-top: 7px; }
+  #refRoot #s2 .card-heading {
+    display: grid !important;
+    grid-template-columns: minmax(0,1fr);
+    padding: 0 !important;
+    gap: var(--figma-gap);
+  }
+  #refRoot #s2 .changes-heading { display: flex; flex-flow: row wrap; align-items: baseline; gap: var(--figma-gap-xs) }
+  #refRoot #s2 .changes-heading :is(h2,.change-metric-context) { margin: 0; color: var(--text); font-size: var(--figma-heading-size); font-weight: 600; }
+  #refRoot #s2 .change-metric-context::before { content: "· "; }
+  #refRoot #s2 .change-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--figma-gap-xs);
+  }
+  #refRoot #s2 .change-controls { column-gap: var(--figma-panel-inset) }
+  #refRoot #s2 .change-controls .filter-sensitivity { margin: 0; color: var(--muted) }
+  #refRoot #s2 .change-controls .filter-threshold {
+    min-height: var(--figma-inline-control);
+    padding: 0 var(--figma-gap-sm);
+    border: 0;
+    border-radius: var(--figma-filter-corner);
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--figma-label-size);
+  }
+  #refRoot #sheet #dialogBody .change-threshold-range > input[type=range] {
+    appearance: auto;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    accent-color: var(--accent);
+  }
+  #refRoot #sheet #dialogBody .change-threshold-range > input[type=range]:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  @media (forced-colors: active) {
+    #refRoot #sheet #dialogBody .change-threshold-range > input[type=range] { accent-color: auto; }
+    #refRoot #sheet #dialogBody .change-threshold-range > input[type=range]:focus-visible { outline-color: Highlight; }
+  }
+  #refRoot #s2 .table-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 570fr) minmax(0, 734fr);
+    width: 100%;
+    gap: var(--figma-section-gap);
+  }
+  #refRoot #s2 .table-tools .sel { width: 100%; min-width: 0; min-height: var(--figma-field-height); background: var(--field-bg) }
+  #refRoot #s2 .changes-table { margin-top: var(--figma-gap-sm) }
+  #refRoot #s2 .changes-table :is(th,td) { border: 0; }
+  #refRoot #s2 .changes-table :is(th,td):nth-child(-n+2) { text-align: left !important; }
+  #refRoot #s2 .changes-table :is(th,td):first-child { width: 32%; }
+  #refRoot #s2 .changes-table td:first-child { font-weight: 400; }
+  #refRoot #s2 .changes-table :is(th,td) { height:var(--figma-field-height);padding-block:var(--figma-gap-xs); }
+  #refRoot #s2 .changes-table th { font-size: var(--figma-small-size); font-weight: 400; }
+  #refRoot #s2 .changes-card:has(.table-empty:not([hidden])) .table-viewport { display: none; }
+  #refRoot #s2 .table-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--figma-gap-sm);
+    padding: 0 !important;
+    border: 0;
+    color: var(--muted);
+    font-size: var(--figma-small-size);
+  }
+  #refRoot #s2 .table-footer .match-note { margin: 0; padding: 0; }
+  #refRoot #s2 #referenceChangesHelp { text-decoration: underline; }
+
+  #refRoot #toolsPage[data-kind="analytics"] > header { padding-top: var(--figma-content-top) }
+  #refRoot[data-summary-analytics] #toolsPage > header {padding-top:0}
+  #refRoot[data-summary-analytics] .tools-layout {padding-bottom:var(--figma-section-gap)}
+  #refRoot #toolsPage[data-kind="analytics"] > header #toolsTitle {
+    font-size: var(--figma-title-size);
+    font-weight: 700;
+    line-height: var(--figma-title-line);
+  }
+  #refRoot #toolsPage[data-kind="analytics"] > header .tool-tabs {
+    border-bottom: 1px solid var(--border);
+    margin-top: var(--figma-gap-xs);
+    gap: var(--figma-gap-sm);
+  }
+  #refRoot #toolsPage[data-kind="analytics"] .tool-tabs button {
+    min-height: var(--figma-field-height);
+    padding-inline: var(--figma-filter-inset);
+  }
+  #refRoot #toolsPage[data-kind="analytics"] .tool-tabs button[aria-pressed="true"] { color: var(--text) }
+  @media (min-width:741px) {
+    #refRoot #toolsPage[data-kind="analytics"] .tool-tabs button {
+      inline-size: var(--figma-analytics-tab-width);
+      padding-inline: var(--figma-gap-sm);
+    }
+    #refRoot .tool-tabs [data-section="chartPanel"] { --figma-analytics-tab-width: 110px; }
+    #refRoot .tool-tabs [data-section="structurePanel"] { --figma-analytics-tab-width: 146px; }
+    #refRoot .tool-tabs [data-section="comparison"] { --figma-analytics-tab-width: 130px; }
+    #refRoot .tool-tabs [data-section="usualPanel"] { --figma-analytics-tab-width: 136px; }
+    #refRoot .tool-tabs [data-section="regularityPanel"] { --figma-analytics-tab-width: 102px; }
+  }
+
+  #refRoot #toolsPage[data-kind="management"] > header {
+    padding-top: var(--figma-management-top);
+    row-gap: var(--figma-section-gap);
+  }
+  #refRoot #toolsPage[data-kind="management"] > header .tool-tabs {
+    width: min(var(--figma-management-nav-width), 100%);
+    min-height: var(--figma-management-nav-height);
+    gap: 0;
+  }
+  #refRoot #toolsPage[data-kind="management"] .tool-tabs button {
+    flex: 1 0 auto;
+    font-weight: 500;
+  }
+
+  #refRoot #s1 :is(#summaryFilters,#summaryLayout),
+  #refRoot #s1 :is(.compact-report-range,.summary-title-compact) { display: none }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) {
+    --figma-content-top: var(--figma-side-summary-top);
+    --figma-screen-gap: var(--figma-side-summary-gap);
+    --ui-bg: var(--figma-compact-background, var(--bg));
+  }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) #summaryLayout {
+    inline-size: var(--figma-side-summary-action-width);
+    margin-inline-start: auto;
+    margin-block-start: calc(var(--figma-side-summary-action-gap) - var(--figma-screen-gap));
+  }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .report-range { display: none }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .compact-report-range { display: block }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]):not(:has(.summary-empty:not([hidden]))) .metrics-grid,
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]):not(:has(.summary-empty:not([hidden]))) .result-grid { grid-template-columns: minmax(0,1fr) !important }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .insight-card { display: none }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .metrics-grid { gap: 0 !important }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .data-card {
+    --figma-division-table-layout: fixed;
+    --figma-division-name-width: calc(392 / 1368 * 100%);
+    --figma-division-amount-width: calc(293 / 1368 * 100%);
+    --figma-division-count-width: calc(253 / 1368 * 100%);
+    min-height: var(--figma-side-results-height);
+    padding-block: calc(var(--figma-section-gap) - var(--figma-rule)) !important;
+    padding-inline: calc(var(--figma-section-gap) - var(--figma-compact-rule-height)) !important;
+  }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .data-card .card-heading {
+    padding-inline: 0 !important;
+    min-height: calc(var(--figma-side-table-offset) - var(--figma-section-gap) - var(--figma-gap-xs));
+  }
+  #refRoot #s1 .data-card table {
+    table-layout: var(--figma-division-table-layout, auto);
+  }
+  #refRoot #s1 .data-card thead th:nth-child(1) { width: var(--figma-division-name-width, auto) }
+  #refRoot #s1 .data-card thead th:nth-child(2) { width: var(--figma-division-amount-width, auto) }
+  #refRoot #s1 .data-card thead th:nth-child(3) { width: var(--figma-division-count-width, auto) }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .data-card thead th {
+    height: var(--figma-compact-table-heading-height);
+    padding-block: 0;
+    background: var(--figma-compact-table-header, var(--subtle)) !important;
+    color: var(--figma-compact-table-caption, var(--muted));
+    font-weight: 600;
+  }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .data-card tbody td {
+    height: var(--figma-side-table-row-height);
+    box-shadow: inset 0 calc(-1 * var(--figma-compact-rule-height)) var(--figma-compact-separator, var(--border));
+  }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .data-card :is(th,td) {
+    padding-inline: var(--figma-gap-sm);
+    overflow-wrap: anywhere;
+  }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .data-card tfoot { display: none }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .metric-card {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) max-content minmax(88px,auto);
+    align-items: center;
+    gap: var(--figma-gap-sm);
+    min-height: var(--figma-compact-metric-row-height);
+    border-radius: 0;
+  }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .metric-card:first-child {
+    border-start-start-radius: var(--radius-panel);
+    border-start-end-radius: var(--radius-panel);
+  }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .metric-card:last-child {
+    min-height: var(--figma-compact-metric-last-height);
+    align-content: start;
+    border-end-start-radius: var(--radius-panel);
+    border-end-end-radius: var(--radius-panel);
+  }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .metric-card + .metric-card { border-block-start: 0; }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .metric-card:not(:last-child) {
+    position: relative;
+    border-block-end-color: transparent;
+  }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .metric-card:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    inset: auto var(--figma-compact-metric-rule-inset) 0;
+    block-size: var(--figma-compact-rule-height);
+    background: var(--figma-compact-separator, var(--border));
+    pointer-events: none;
+  }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .metric-card .metric-value {
+    font-size: var(--figma-compact-value) !important;
+    margin: 0 !important;
+  }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .metric-card .metric-delta { justify-self: end; }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .metric-card :is(.metric-info,.metric-base,[data-metric-variant="full"],.metric-sample) { display: none; }
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) [data-metric-variant="compact"] { display: inline; }
+
+  @media (max-width:920px) {
+    #refRoot {
+      --page-inset: clamp(var(--figma-gap-sm), 2.5vw, var(--figma-compact-inset));
+    }
+    #refRoot #s1 .result-grid { grid-template-columns: minmax(0,1fr) !important }
+    #refRoot:not([data-tools-open]):has(#s1:not([hidden],[data-full-summary])) {
+      background-color: var(--figma-compact-background, var(--bg));
+    }
+    #refRoot #s1:not([data-full-summary]) { --ui-bg: var(--figma-compact-background, var(--bg)); }
+    #refRoot #s1:not([data-full-summary]) #summaryLayout { inline-size: var(--figma-compact-summary-action-width); }
+    #refRoot #s1:not([data-full-summary]) .metrics-grid { grid-template-columns: minmax(0,1fr); gap: 0 !important }
+    #refRoot #s1:not([data-full-summary]) .insight-card { display: none }
+    #refRoot #s1:not([data-full-summary]) :is(.report-range,.summary-title-wide) { display: none }
+    #refRoot #s1:not([data-full-summary]) :is(#summaryFilters,.compact-report-range,.summary-title-compact) { display: block }
+    #refRoot:not([data-tools-open]):has(#s1:not([hidden],[data-full-summary])) #reportShell:has(.filter-fold:not([open])) { display: none !important }
+    #refRoot #s1:not([data-full-summary]) .data-card { min-height: var(--figma-compact-table-height) }
+    #refRoot #s1:not([data-full-summary]) .metric-card {
+      grid-template-columns: minmax(0,1fr) max-content minmax(88px,auto);
+      min-height: var(--figma-compact-metric-row-height);
+      padding-inline: var(--figma-compact-inset) !important;
+    }
+    #refRoot #s1:not([data-full-summary]) .metric-card .metric-value { font-size: var(--figma-compact-value) !important; }
+    #refRoot #s1:not([data-full-summary]) .metric-card .metric-delta { grid-column: auto; justify-self: end; }
+    #refRoot #s1:not([data-full-summary]) .metric-card :is(.metric-info,.metric-base,[data-metric-variant="full"],.metric-sample) { display: none; }
+    #refRoot #s1:not([data-full-summary]) [data-metric-variant="compact"] { display: inline; }
+    #refRoot #s1:not([data-full-summary]) .data-card thead th { background: var(--subtle) !important; }
+    #refRoot #s1:not([data-full-summary]) .division-change-measure { display: none }
+    #refRoot #s1:not([data-full-summary]) .data-card tbody tr { border-bottom: 1px solid var(--border); }
+    #refRoot #s1:not([data-full-summary]) .data-card tbody tr:nth-child(even) { background: var(--field-bg); }
+    #refRoot #s2 .table-tools { grid-template-columns: minmax(0,1fr); gap: var(--figma-gap-sm) }
+  }
+  @media (max-width:560px) {
+    #refRoot #s1 .title-row { flex-wrap: wrap }
+    #refRoot #s1 .summary-actions { margin-top: 0 }
+    #refRoot #s1 :is(.data-card,.insight-card) { min-height: 0 }
+    #refRoot #s1:not([data-full-summary]) .metric-card { grid-template-columns: minmax(0,1fr) auto; }
+    #refRoot #s1:not([data-full-summary]) .metric-card .metric-delta { grid-column: 1/-1; }
+  }
+  @media (681px <= width <= 920px) {
+    #refRoot:not([data-tools-open]):has(#s1:not([hidden],[data-full-summary])) #sharedHeader .app-header {
+      min-height: 62px;
+    }
+    #refRoot:not([data-tools-open]):has(#s1:not([hidden],[data-full-summary])) #sharedHeader :is(.brand-mark,.header-symbol) {
+      display: none;
+    }
+    #refRoot #s1:not([data-full-summary]) {
+      --figma-content-top: 22px;
+      --figma-title-size: 24px;
+      --figma-screen-gap: 26px;
+    }
+    #refRoot #s1:not([data-full-summary]) .metric-card:last-child {
+      min-height: var(--figma-compact-metric-last-height);
+      align-content: start;
+    }
+    #refRoot #s1:not([data-full-summary]) .metric-card:not(:last-child) {
+      position: relative;
+      border-block-end-color: transparent;
+    }
+    #refRoot #s1:not([data-full-summary]) .metric-card:not(:last-child)::after {
+      content: "";
+      position: absolute;
+      inset: auto var(--figma-compact-metric-rule-inset) 0;
+      block-size: var(--figma-compact-rule-height);
+      background: var(--figma-compact-separator, var(--border));
+      pointer-events: none;
+    }
+    #refRoot #s1:not([data-full-summary]) .result-grid { margin-block-start: -4px; }
+    #refRoot #s1:not([data-full-summary]) .data-card tfoot { display: none; }
+    #refRoot #s1:not([data-full-summary]) .title-row { position: relative; padding-inline-end: var(--figma-compact-filter-width); }
+    #refRoot #s1:not([data-full-summary]) #summaryFilters {
+      position: absolute;
+      inset: var(--figma-compact-filter-top) var(--figma-compact-filter-end) auto auto;
+      inline-size: var(--figma-compact-filter-width);
+      min-height: var(--figma-field-height);
+      text-decoration: underline;
+      font-weight: 400;
+    }
+    #refRoot #s1:not([data-full-summary]) .data-card .card-heading {
+      min-height: calc(var(--figma-compact-table-offset) - var(--figma-gap) - var(--figma-gap-xs) - 1px);
+    }
+    #refRoot #s1:not([data-full-summary]) .data-card {
+      --figma-division-table-layout: fixed;
+      --figma-division-name-width: calc(218 / 728 * 100%);
+      --figma-division-amount-width: calc(176 / 728 * 100%);
+      --figma-division-count-width: calc(148 / 728 * 100%);
+    }
+    #refRoot #s1:not([data-full-summary]) .data-card thead th {
+      height: var(--figma-compact-table-heading-height);
+      padding-block: 0;
+      background: var(--figma-compact-table-header, var(--subtle)) !important;
+      color: var(--figma-compact-table-caption, var(--muted));
+      font-weight: 600;
+    }
+    #refRoot #s1:not([data-full-summary]) .data-card :is(th,td) {
+      padding-inline: var(--figma-gap-sm);
+      overflow-wrap: anywhere;
+    }
+    #refRoot #s1:not([data-full-summary]) .data-card tbody td { height: var(--figma-side-table-row-height) }
+  }
+}

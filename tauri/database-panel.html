@@ -1,0 +1,110 @@
+<section id="databases" class="view" aria-label="Базы данных">
+  <div class="database-location">
+    <div class="database-sources">
+      <section class="database-source" id="personalDatabaseCard">
+        <h3>Личная база</h3>
+        <p id="personalDatabaseSelection" class="database-selection"></p>
+        <p>Отчёты доступны только на этом компьютере.</p>
+        <button id="personalDatabasePath" class="database-path" type="button" title="Открыть папку личной базы в Проводнике" hidden></button>
+        <button id="sharedWorkspaceDisconnect" type="button" class="button secondary" hidden>Перейти в личную базу</button>
+      </section>
+      <section class="database-source" id="sharedDatabaseCard">
+        <h3>Общая база</h3>
+        <p id="sharedDatabaseSelection" class="database-selection"></p>
+        <p id="sharedWorkspaceStatus" role="status" aria-live="polite">Проверка подключения…</p>
+        <button id="sharedDatabasePath" class="database-path" type="button" title="Открыть папку общей базы в Проводнике" hidden></button>
+        <p id="sharedDatabaseHelp" class="database-connect-help">Выберите одну сетевую папку на рабочих компьютерах. Отчёты появятся у коллег после синхронизации.</p>
+        <div class="actions">
+          <button type="button" class="button secondary" id="sharedWorkspaceConnect">Подключить общую папку</button>
+          <button type="button" class="button secondary" id="sharedWorkspaceRetry" hidden>Повторить подключение</button>
+          <button type="button" class="button secondary" id="sharedWorkspaceDiscard" hidden>Отменить неподтверждённые изменения</button>
+          <button type="button" class="button secondary" id="sharedSnapshotRetention" hidden>Включить очистку снимков</button>
+          <button type="button" class="button secondary" id="sharedWorkspaceActivateParts" hidden>Включить источники отчётов</button>
+          <button type="button" class="button secondary" id="sharedWorkspaceReturnToV4" hidden>Восстановить v4 в новой общей папке…</button>
+          <button type="button" class="button danger-button" id="sharedWorkspaceReset" hidden>Сбросить общую базу</button>
+        </div>
+        <p id="sharedSnapshotRetentionStatus" class="muted small" role="status" hidden></p>
+        <p id="sharedPartsActivationUnavailable" class="muted small" hidden>Для включения A/B нужна доступная общая база с опубликованным снимком. Обновите все клиенты этой папки и проверьте отдельный путь возврата. После включения A/B папочный автоимпорт будет недоступен, а его правила сохранятся.</p>
+        <p id="sharedPartsReturnUnavailable" class="muted small" hidden>Сброс создаёт пустую базу A/B. Для возврата к v4 нужна отдельная общая папка. Штатный возврат пока недоступен.</p>
+        <p id="sharedPartsActivationBackup" class="muted small" role="status" hidden></p>
+        <p id="sharedWorkspaceMessage" role="status" hidden></p>
+      </section>
+    </div>
+    <p class="database-switch-note muted">При переключении базы отчёты остаются в исходной базе.</p>
+  </div>
+  <section class="panel" id="personalTransferPanel" hidden aria-labelledby="personalTransferHeading">
+    <h2 id="personalTransferHeading">Перенос отчётов между базами</h2>
+    <p class="muted">Отчёты копируются в выбранную базу. Перед записью создаётся проверенная резервная копия базы назначения.</p>
+    <div class="transfer-fields">
+      <label>Направление <select id="reportTransferDirection">
+        <option value="toShared">Из личной в общую</option>
+        <option value="toPersonal">Из общей в личную</option>
+      </select></label>
+      <label>С даты <input id="reportTransferFrom" type="date"></label>
+      <label>По дату <input id="reportTransferTo" type="date"></label>
+    </div>
+    <p class="muted small">Если задать обе даты, список покажет отчёты, полностью входящие в период.</p>
+    <div class="actions transfer-actions">
+      <button id="personalTransferPreview" type="button" class="button secondary">Проверить личные отчёты</button>
+      <button id="personalTransferSelectAll" type="button" class="button secondary" hidden>Выбрать новые на странице</button>
+      <button id="personalTransferApply" type="button" class="button primary" hidden disabled>Перенести выбранные</button>
+    </div>
+    <p id="personalTransferSummary" role="status" aria-live="polite"></p>
+    <div id="personalTransferList" class="personal-transfer-list" aria-label="Доступные отчёты для переноса"></div>
+    <div id="personalTransferPager" class="actions" hidden></div>
+    <p id="personalTransferResult" role="status" aria-live="polite" class="muted"></p>
+  </section>
+  <div class="database-backup-cards">
+  <section class="panel"><h2>Резервная копия</h2>
+    <p id="storageModeInfo" class="muted">Копия SQLite включает отчёты, группы, справочник и настройки выбранной базы.</p>
+    <div class="actions"><button id="exportBackup" type="button" class="button secondary">Сохранить копию активной базы</button>
+      <button id="openBackupFolder" type="button" class="button secondary" hidden>Открыть папку с копией</button></div>
+    <p id="databaseBackupStatus" role="status" hidden></p>
+    <label id="scheduledBackupControl" class="checkline" hidden><input id="scheduledBackupEnabled" type="checkbox" role="switch" class="desktop-switch" aria-describedby="scheduledBackupStatus"> Ежедневная копия выбранной базы</label>
+    <p id="scheduledBackupStatus" role="status" hidden></p>
+  </section>
+  <section class="panel"><h2 id="databaseRestoreTitle">Восстановление личной базы</h2>
+    <p id="databaseRestoreHelp" class="muted">Проверьте файл .sqlite3 и число отчётов. После подтверждения база заменится при следующем запуске. Приложение создаст страховочную копию.</p>
+    <div class="actions"><button id="importBackup" type="button" class="button secondary">Проверить файл копии…</button>
+      <button id="databaseRestoreReviewed" type="button" class="button secondary" hidden>Открыть проверенную копию…</button>
+      <button id="preparePersonalSwitch" type="button" class="button secondary" hidden></button>
+      <button id="reopenPersonalV6" type="button" class="button secondary" hidden>Открыть сохранённую v6…</button>
+      <button id="cancelDatabaseRestore" type="button" class="button secondary" hidden>Отменить запланированное восстановление</button></div>
+    <p id="databaseRestoreStatus" role="status"></p>
+    <p id="personalPartsActivationUnavailable" class="muted small" hidden></p>
+  </section>
+  </div>
+  <section class="panel danger"><h2>Массовое удаление отчётов</h2>
+    <p id="databaseDeleteScope" role="status">Число отчётов уточняется…</p>
+    <p class="muted">Группы, справочник, настройки и исходные файлы Excel сохранятся.</p>
+    <button id="clearReports" type="button" class="button danger-button">Удалить все отчёты…</button>
+  </section>
+  <section class="database-secondary" aria-label="Параметры базы">
+    <details class="database-help"><summary>Кто может добавлять отчёты и когда их увидят коллеги?</summary>
+      <p>Пустая общая папка начнёт работу без отчётов. Доступ к общей папке назначает администратор файлового сервера. Для сохранения нужны права записи. Отдельных ролей сотрудников в приложении нет.</p>
+      <p id="databaseImportHelp">При включённом автоимпорте новые проверенные отчёты сохраняются в выбранную базу. Замены и файлы с замечаниями требуют ручной проверки.</p>
+    </details>
+  </section>
+  <dialog id="databaseRestoreDialog" aria-labelledby="databaseRestoreHeading" aria-describedby="databaseRestoreIntro">
+    <h2 id="databaseRestoreHeading"></h2>
+    <p id="databaseRestoreIntro" class="muted"></p>
+    <div id="databaseRestorePreview" hidden>
+      <p class="database-file-label">Файл</p>
+      <p id="databaseRestoreFile"></p>
+      <p id="databaseRestoreCounts"></p>
+      <p id="databaseRestoreContents" class="muted">Группы, справочник и настройки будут взяты из копии.</p>
+    </div>
+    <div id="databaseRestoreConfirm" hidden>
+      <p id="databaseRestoreDifference"></p>
+      <p class="muted">Текущие данные будут сохранены в страховочной копии.</p>
+    </div>
+    <p id="databaseRestoreComplete" hidden>Закройте приложение и запустите его снова.</p>
+    <p id="databaseRestoreError" role="alert" hidden></p>
+    <div class="actions database-dialog-actions">
+      <button id="databaseRestoreDismiss" type="button" class="button secondary">Отмена</button>
+      <button id="databaseRestoreNext" type="button" class="button primary">К подтверждению</button>
+      <button id="scheduleDatabaseRestore" type="button" class="button danger-button" hidden>Запланировать</button>
+      <button id="databaseRestoreDone" type="button" class="button primary" hidden>Готово</button>
+    </div>
+  </dialog>
+</section>

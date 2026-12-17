@@ -1,0 +1,444 @@
+/* Report pages share the management header. Only the individual sections have a surface. */
+:root[data-theme="dark"][data-palette="neon"] {
+  --figma-report-checkbox-border:#7588a5;
+}
+#refNative[data-panel="upload"] #upload :is(.panel:has(> #uploadHeading),#reportPeriods) {
+  padding:0;border:0;background:transparent;box-shadow:none;
+}
+#refNative[data-panel="upload"] #upload .upload-layout {
+  display:flex;flex-direction:column;gap:var(--figma-section-gap);margin:0;
+}
+#refNative[data-panel="upload"] .upload-layout > :is(section,.upload-step) {
+  align-self:stretch;margin:0;padding:24px;border-radius:8px;
+}
+#refNative[data-panel="upload"] #uploadStep {
+  display:grid;padding:14px max(16px,9vw) 16px;min-height:92px;align-items:center;
+}
+#refNative[data-panel="upload"] #uploadStep li {gap:8px;font-weight:550}
+#refNative[data-panel="upload"] #uploadStep li>span:first-child {
+  width:28px;height:28px;display:grid;place-items:center;line-height:1;
+}
+#refNative[data-panel="upload"] #uploadStep li+li::before {top:14px}
+#refNative[data-panel="upload"] .upload-layout h3 {font-size:1.375rem;line-height:1.3;margin:0}
+#refNative[data-panel="upload"] #uploadEntryCard {display:grid;gap:16px}
+#refNative[data-panel="upload"] #uploadEntryCard {min-height:var(--figma-upload-entry-height,0)}
+#refNative[data-panel="upload"] #uploadEntryCard .upload-source-intro {
+  color:var(--muted);font-size:1rem;line-height:1.5;margin:0;
+}
+#refNative[data-panel="upload"] .upload-file-actions {display:flex;align-items:end;justify-content:space-between;gap:16px;flex-wrap:wrap}
+#refNative[data-panel="upload"] .upload-file-actions p {margin:0;color:var(--muted)}
+#refNative[data-panel="upload"] .upload-file-actions .import-grid {margin:0;display:block}
+#refNative[data-panel="upload"] .upload-file-actions .import-file-field>label {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#refNative[data-panel="upload"] #uploadEntryCard #sharedWorkspacePanel {
+  padding:0;margin:4px 0 0;gap:4px 12px;background:transparent;border:0;color:var(--muted);font-size:.85rem;
+}
+#refNative[data-panel="upload"] #sharedWorkspacePanel strong {display:inline;font-weight:inherit}
+#refNative[data-panel="upload"] #sharedWorkspaceShortcut {
+  color:var(--muted);padding:0;min-height:24px;background:transparent;border:0;font:inherit;column-gap:.25em;
+}
+#refNative[data-panel="upload"] #sharedWorkspaceShortcut:hover {color:var(--accent);text-decoration:underline}
+#refNative[data-panel="upload"] #uploadStructureExamples>p {margin:6px 0 16px}
+#refNative[data-panel="upload"] #uploadStructureExamples {display:grid;gap:var(--figma-gap-sm)}
+#refNative[data-panel="upload"] #uploadStructureExamples .upload-layout-cards {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:var(--figma-gap-sm);margin:0;
+}
+#refNative[data-panel="upload"] .upload-structure-example {padding:12px 16px;background:var(--field-bg);border-radius:6px}
+#refNative[data-panel="upload"] .upload-structure-example .upload-layout-diagram {
+  overflow:hidden;border:1px solid var(--border);border-radius:var(--figma-filter-corner);
+}
+#refNative[data-panel="upload"] .upload-structure-example .upload-layout-diagram > span > span {
+  min-inline-size:0;border:0;overflow-wrap:anywhere;
+}
+#refNative[data-panel="upload"] .upload-structure-example .upload-layout-diagram > span + span {border-block-start:1px solid var(--border)}
+#refNative[data-panel="upload"] .upload-structure-example .upload-layout-diagram > span > span + span {border-inline-start:1px solid var(--border)}
+#refNative[data-panel="upload"] .upload-layout-diagram {margin-top:10px;font-size:.85rem}
+#refNative[data-panel="upload"] .upload-layout-diagram>span>span {padding:4px 8px;text-align:start}
+#refNative[data-panel="upload"] .upload-layout-diagram>span:first-child {background:var(--subtle)}
+#refNative #importLayoutChoices {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));
+  gap:var(--figma-gap-xs) var(--figma-gap-sm);
+  margin:var(--figma-gap-sm) 0 0;
+}
+#refNative #importLayoutChoices button {
+  grid-row:span 2;grid-template-rows:subgrid;
+  justify-items:start;justify-content:stretch;min-inline-size:0;
+  padding:var(--figma-gap-sm);
+  color:var(--text);
+}
+#refNative #importLayoutChoices button[aria-pressed="true"] {background:var(--selected)}
+#refNative #importLayoutChoices .upload-layout-diagram {
+  inline-size:min(100%,26rem);margin:0;
+}
+#refNative #importLayoutChoices .upload-layout-diagram > span > span {
+  min-inline-size:0;overflow-wrap:anywhere;
+}
+#refNative #importLayoutHint {margin:var(--figma-gap-xs) 0 var(--figma-gap)}
+#refNative[data-panel="upload"] #desktopSource {margin:0}
+#refNative[data-panel="upload"] .folder-source-toolbar {border-top:1px solid var(--border);padding-top:16px}
+#refNative[data-panel="upload"] #uploadReviewCard {display:flex;flex-direction:column;align-items:stretch;gap:12px}
+#refNative[data-panel="upload"] #uploadReviewCard #saveImport {align-self:end}
+#refNative[data-panel="upload"] #uploadParameterCard #inspectFile {display:block;margin-inline-start:auto}
+#refNative[data-panel="upload"] #reportPeriods {display:flex;flex-direction:column;gap:20px}
+#refNative[data-panel="upload"] #reportPeriods .calendar-toolbar {order:-1;margin:0}
+#refNative[data-panel="upload"] #reportPeriods .calendar-year-status {margin:0}
+#refNative[data-panel="upload"] #reportPeriods .sectionbar {margin:0}
+#refNative[data-panel="upload"] #reportPeriods .sectionbar p {margin:0}
+#refNative[data-panel="upload"] #reportCalendar {grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+#refNative[data-panel="upload"] .calendar-period strong {text-transform:capitalize;font-size:1.0625rem}
+#refNative[data-panel="upload"] #reportCalendar .calendar-period {min-height:108px;gap:6px;padding:16px 20px;text-align:start}
+#refNative[data-panel="upload"] #calendarDetails:empty {display:none}
+#refNative[data-panel="upload"] #uploadedReports > summary {
+  --figma-report-summary-height:80px;
+  --figma-report-summary-title-size:18px;
+  --figma-report-summary-line:26px;
+  min-height:var(--figma-report-summary-height);
+  gap:calc(var(--figma-gap-xs) / 2);
+  padding:15px var(--figma-panel-inset) var(--figma-gap-sm);
+}
+#refNative[data-panel="upload"] #reportCount {
+  font-size:var(--figma-report-summary-title-size);line-height:var(--figma-report-summary-line);
+  font-weight:600;
+}
+#refNative[data-panel="upload"] .report-base-label {
+  font-size:var(--figma-label-size);line-height:var(--figma-heading-size);
+}
+#refNative[data-panel="upload"] .saved-reports-table .report-record > td {padding-block:var(--figma-gap-xs)}
+#refNative[data-panel="upload"] .saved-reports-table .report-actions-cell {width:15%}
+#refNative[data-panel="upload"] .saved-reports-table thead th {font-size:var(--figma-body-size);font-weight:600}
+#refNative[data-panel="upload"] #uploadHeading {display:none}
+#refNative[data-panel="upload"] .saved-reports-table .report-period > summary {width:fit-content}
+#refNative[data-panel="upload"] .saved-reports-table .report-select {width:56px}
+#refNative[data-panel="upload"] .saved-reports-table .report-select label {
+  display:grid;place-items:center;inline-size:var(--figma-field-height);block-size:var(--figma-field-height);
+  margin:0 auto;cursor:pointer;
+}
+#refNative[data-panel="upload"] .saved-reports-table .report-select input {
+  --figma-report-checkbox-size:20px;
+  appearance:none;inline-size:var(--figma-report-checkbox-size)!important;block-size:var(--figma-report-checkbox-size)!important;
+  min-inline-size:var(--figma-report-checkbox-size);min-block-size:var(--figma-report-checkbox-size);
+  margin:0;padding:0;border:1px solid var(--figma-report-checkbox-border,var(--field-border));
+  border-radius:4px;background:var(--field-bg);
+}
+#refNative[data-panel="upload"] .saved-reports-table .report-select input:checked {
+  border-color:var(--accent-fill);background:var(--accent-fill) url("assets/figma/filter-check.png") center/14px 14px no-repeat;
+}
+#refNative[data-panel="upload"] .saved-reports-table .report-select input:indeterminate {
+  border-color:var(--accent-fill);background:linear-gradient(var(--on-accent),var(--on-accent)) center/10px 2px no-repeat var(--accent-fill);
+}
+#refNative[data-panel="upload"] .saved-reports-table .report-period strong {font-size:var(--figma-body-size);font-weight:400}
+#refNative[data-panel="upload"] .report-delete-period {
+  --figma-report-delete-height:176px;
+  --figma-report-delete-padding-top:18px;
+  display:grid;
+  align-content:space-between;
+  justify-items:start;
+  gap:var(--figma-gap-xs);
+  min-height:var(--figma-report-delete-height);
+  margin-block-start:var(--figma-section-gap);
+  padding:var(--figma-report-delete-padding-top) var(--figma-panel-inset) var(--figma-label-size);
+  border-color:var(--negative-border);
+  background:var(--negative-bg);
+}
+#refNative[data-panel="upload"] .report-delete-period :is(h3,p) {margin:0;overflow-wrap:anywhere}
+#refNative[data-panel="upload"] .report-delete-period h3 {color:var(--negative)}
+#refNative[data-panel="upload"] .report-delete-period-actions {
+  display:flex;justify-content:space-between;flex-wrap:wrap;gap:var(--figma-gap-xs);width:100%;
+}
+#refNative[data-panel="upload"] .report-delete-period-actions button {min-height:var(--figma-control-height)}
+
+:root[data-theme="dark"][data-palette="neon"] {
+  --report-dialog-divider:#243440;
+  --report-dialog-danger-bg:#33232e;
+  --report-dialog-danger-border:#a76a7b;
+  --report-dialog-danger-text:#ffaeb9;
+}
+#refNative .report-deletion-dialog {
+  --report-dialog-width:620px;
+  --report-dialog-corner:10px;
+  --report-dialog-confirm-height:286px;
+  --report-dialog-result-height:242px;
+  box-sizing:border-box;
+  width:min(var(--report-dialog-width),calc(100vw - 2rem));
+  max-height:calc(100dvh - 2rem);
+  padding:20px calc(var(--figma-panel-inset) - 1px) calc(var(--figma-panel-inset) - 1px);
+  border:1px solid var(--desktop-panel-border,var(--border));border-radius:var(--report-dialog-corner);
+  background:var(--surface);color:var(--text);overflow:auto;
+}
+#refNative .report-deletion-dialog[open] {display:flex;flex-direction:column}
+#refNative .report-deletion-dialog[data-kind="confirm"] {min-height:min(var(--report-dialog-confirm-height),calc(100dvh - 2rem))}
+#refNative .report-deletion-dialog[data-kind="result"] {min-height:min(var(--report-dialog-result-height),calc(100dvh - 2rem))}
+.report-deletion-dialog::backdrop {background:var(--overlay,#080b10b8)}
+#refNative .report-deletion-dialog h2 {font-size:22px;line-height:28px;font-weight:600;margin:0}
+#refNative .report-deletion-dialog p {font-size:15px;line-height:20px;margin:0;overflow-wrap:anywhere}
+#refNative .report-deletion-dialog .report-deletion-intro {
+  margin-block-start:var(--figma-gap-xs);font-size:var(--figma-label-size);color:var(--muted);
+}
+#refNative .report-deletion-dialog .report-deletion-summary {margin-block-start:28px}
+#refNative .report-deletion-dialog[data-kind="confirm"] .report-deletion-summary {font-weight:600}
+#refNative .report-deletion-dialog .report-deletion-detail {margin-block-start:var(--figma-section-gap);color:var(--muted)}
+#refNative .report-deletion-dialog .report-deletion-actions {
+  margin:auto 0 0;border-top:1px solid var(--report-dialog-divider,var(--border));
+  padding-block-start:var(--figma-gap);justify-content:flex-end;gap:var(--figma-gap-sm);
+}
+#refNative .report-deletion-dialog .report-deletion-actions > button {
+  min-width:min(112px,100%);min-height:var(--figma-control-height);
+  padding:7px var(--figma-gap-sm);border-radius:var(--figma-filter-corner);
+  font-size:var(--figma-label-size);font-weight:500;line-height:20px;
+}
+#refNative .report-deletion-dialog .report-deletion-actions > .danger-button {
+  min-width:min(168px,100%);
+  background:var(--report-dialog-danger-bg,var(--negative-bg));
+  border-color:var(--report-dialog-danger-border,var(--negative-border));
+  color:var(--report-dialog-danger-text,var(--negative));
+}
+#refNative .report-deletion-dialog .report-deletion-actions > .secondary {
+  background:var(--field-bg);border-color:var(--desktop-action-border);color:var(--text);
+}
+#refNative .report-deletion-dialog .report-deletion-actions > :is(.secondary,.danger-button):hover {filter:brightness(1.13)}
+@media(max-width:600px) {
+  #refNative .report-deletion-dialog .report-deletion-actions {margin-block-start:var(--figma-section-gap)}
+}
+#refNative[data-panel="upload"] .report-open-action {
+  border:0;background:transparent;color:var(--accent);min-height:var(--figma-inline-control);
+  padding-inline:var(--figma-gap-xs);
+}
+#refNative[data-panel="upload"] .report-open-action:hover {text-decoration:underline}
+@media (min-width:921px) {
+  #refNative[data-panel="upload"] #unifiedSavedReports {
+    --figma-report-selection-gap:28px;
+    --figma-report-table-heading-height:56px;
+    --figma-report-table-row-height:60px;
+  }
+  #refNative[data-panel="upload"] #uploadedReports .report-delete-actions {margin-block:var(--figma-report-selection-gap)}
+  #refNative[data-panel="upload"] #uploadedReports .report-delete-actions button {
+    min-height:var(--figma-control-height);padding-block:calc(var(--figma-gap-xs) / 2);
+  }
+  #refNative[data-panel="upload"] .saved-reports-table {padding-block-end:var(--figma-section-gap)}
+  #refNative[data-panel="upload"] .saved-reports-table :is(th,.report-record > td) {border-block-end:0}
+  #refNative[data-panel="upload"] .saved-reports-table th {
+    height:var(--figma-report-table-heading-height);
+    padding-block:calc((var(--figma-report-table-heading-height) - var(--figma-field-height)) / 2);
+    color:var(--muted);
+  }
+  #refNative[data-panel="upload"] .saved-reports-table .report-record > td {height:var(--figma-report-table-row-height)}
+  #refNative[data-panel="upload"] #unifiedReportsPager {
+    margin-block-start:var(--figma-filter-inset);min-height:var(--figma-heading-size);color:var(--muted);
+    font-size:var(--figma-label-size);line-height:var(--figma-line);
+  }
+}
+@media (min-width:741px) {
+  #refRoot #refNative[data-panel="upload"] #unifiedUploadNav {
+    --figma-report-tab-offset:4px;
+    margin-block-start:var(--figma-report-tab-offset);
+    padding-inline:0;
+    gap:var(--figma-gap-sm);
+    border:none;
+    box-shadow:inset 0 -1px var(--border);
+  }
+  #refRoot #refNative[data-panel="upload"] #unifiedUploadNav button {
+    inline-size:var(--figma-report-tab-width);
+    min-height:var(--figma-field-height);
+    padding-inline:var(--figma-gap-xs);
+    padding-block:var(--figma-compact-rule-height);
+  }
+  #unifiedUploadImport {--figma-report-tab-width:104px}
+  #unifiedUploadCalendar {--figma-report-tab-width:164px}
+  #unifiedUploadList {--figma-report-tab-width:142px}
+  #unifiedUploadQuality {--figma-report-tab-width:170px}
+  #refNative[data-panel="upload"] #uploadEntryCard {--figma-upload-entry-height:242px}
+  #refNative[data-panel="upload"] #uploadStructureExamples {min-height:238px;padding-block-end:var(--figma-gap)}
+  #refNative[data-panel="upload"] #reportPeriods {margin-block-start:var(--figma-filter-corner)}
+  #refNative[data-panel="upload"] #reportPeriods .calendar-toolbar {
+    --figma-calendar-nav-width:216px;
+    --figma-calendar-year-width:160px;
+    grid-template-columns:var(--figma-calendar-nav-width) var(--figma-calendar-year-width) var(--figma-calendar-nav-width) minmax(0,1fr);
+    gap:var(--figma-gap-sm);
+  }
+  #refNative[data-panel="upload"] #reportPeriods .calendar-toolbar :is(#calendarPrev,#calendarNext,#referenceReportYear) {
+    min-height:var(--figma-inline-control);
+    padding-block:var(--figma-compact-rule-height);
+    font-weight:500;
+  }
+  #refNative[data-panel="upload"] #reportPeriods .calendar-toolbar :is(#calendarPrev,#calendarNext) {
+    color:var(--figma-analytics-secondary-ink,var(--text));
+    background:var(--figma-analytics-secondary-bg,var(--selected));
+    font-size:var(--figma-label-size);
+  }
+  #refNative[data-panel="upload"] #reportPeriods .sectionbar {margin-block-start:10px}
+  #refNative[data-panel="upload"] #reportCalendar {margin-block-start:var(--figma-gap-xs)}
+  #refNative[data-panel="upload"] #reportCalendar:has(.calendar-month-action) .calendar-period {min-height:150px}
+}
+#refNative[data-panel="upload"] :is(.quality-stats,.quality-coverage,.quality-data-card) {padding:20px 24px;margin-bottom:24px}
+#refNative[data-panel="upload"] .panel:has(> #qualityHeading) > .extended-filters {
+  align-items:start;padding:16px clamp(12px,2vw,24px);margin-bottom:24px;
+}
+#refNative[data-panel="upload"] .quality-extra-filters {border:0}
+#refNative[data-panel="upload"] .quality-extra-filters:not([open]) {justify-self:end}
+#refNative[data-panel="upload"] .quality-export-actions:not(:has(button:not([hidden]))) {display:none}
+#refNative[data-panel="upload"] .quality-report-overview:not([hidden]) {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--figma-gap-sm);
+  align-content:space-between;align-items:center;
+  min-height:182px;margin-block-end:var(--figma-section-gap);padding:var(--figma-panel-inset);
+  background:var(--surface);border:1px solid var(--desktop-panel-border);border-radius:var(--radius-panel);
+}
+#refNative[data-panel="upload"] .quality-report-overview dl {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--figma-gap-sm);margin:0;
+}
+#refNative[data-panel="upload"] .quality-report-overview dt {color:var(--muted);font-size:var(--figma-label-size)}
+#refNative[data-panel="upload"] .quality-report-overview dd {margin:var(--figma-gap-sm) 0 0;font-size:var(--figma-body-size)}
+#refNative[data-panel="upload"] .quality-report-overview dl > div:last-child dd {color:var(--warning);font-weight:600}
+#refNative[data-panel="upload"] .quality-report-overview > p {grid-column:1/-1;margin:0}
+@media (min-width:741px) {
+  #refNative[data-panel="upload"] .quality-stats:has(#qualityCategories:not([hidden])) {min-height:116px}
+  #refNative[data-panel="upload"] .panel:has(> #qualityHeading) > .extended-filters {min-height:144px}
+}
+@media(max-width:740px) {
+  #refNative[data-panel="upload"] #reportCalendar {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #refNative[data-panel="upload"] #uploadStep {padding:12px 4px}
+  #refNative[data-panel="upload"] .upload-layout > section {padding:16px}
+  #refNative[data-panel="upload"] .upload-file-actions {align-items:start;flex-direction:column}
+  #refNative[data-panel="upload"] .quality-report-overview:not([hidden]) {grid-template-columns:minmax(0,1fr);justify-items:start}
+}
+@media(max-width:470px) {
+  #refNative[data-panel="upload"] #reportCalendar {grid-template-columns:minmax(0,1fr)}
+}
+#refNative[data-panel="upload"] .report-period>summary::before {
+  width:14px;height:14px;border:0;transform:none;
+  background:var(--muted);
+  mask:url("assets/figma/report-closed.png") center/14px 14px no-repeat;
+}
+#refNative[data-panel="upload"] .report-period[open]>summary::before {mask-image:url("assets/figma/report-open.png")}
+#refNative[data-panel="upload"] .uniform-report-period>summary::before {display:none}
+#refNative[data-panel="upload"] .upload-outcome p {color:var(--muted);overflow-wrap:anywhere}
+#refNative[data-panel="upload"] .upload-outcome[data-kind="error"] {border-color:var(--negative)}
+#refNative[data-panel="upload"] .upload-outcome[data-kind="saved"] {border-color:var(--accent)}
+#refNative[data-panel="upload"] .upload-review-actions {display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px}
+#refNative[data-panel="upload"] #uploadConfirmation {
+  display:grid;gap:var(--figma-gap-sm);border-top:1px solid var(--border);padding-top:var(--figma-gap);
+}
+#refNative[data-panel="upload"] #uploadConfirmationNote {margin:0;line-height:var(--figma-line)}
+#refNative[data-panel="upload"] #uploadConfirmation .checkline {
+  align-items:flex-start;gap:var(--figma-gap-xs);padding:var(--figma-gap-xs) var(--figma-gap-sm);
+  background:var(--field-bg);border-radius:var(--radius-control);font-size:var(--figma-label-size);
+}
+#refNative[data-panel="upload"] #uploadConfirmation .checkline input {flex:none;margin:0}
+#refNative[data-panel="upload"] #uploadConfirmation .upload-review-actions {align-items:center;margin-top:var(--figma-gap-xs)}
+#refRoot #toolsPage #refNative #upload #uploadConfirmation #saveImport:enabled {
+  color:var(--on-accent);background:var(--accent-fill);border-color:var(--accent-fill);margin-inline-start:auto;
+}
+#refRoot #toolsPage #refNative #upload #uploadConfirmation #saveImport:enabled:hover {background:var(--accent-hover)}
+#refNative[data-panel="upload"] #uploadParameterCard > .import-grid > label {
+  font-size:var(--figma-label-size);color:var(--muted);font-weight:500;line-height:var(--label-leading);
+}
+#refRoot #toolsPage #refNative[data-panel="upload"] #uploadParameterCard > .import-grid > label > :is(select,.ref-calendar-field,#dailyYear) {
+  min-height:var(--figma-field-height);height:auto;align-self:stretch;padding-inline:var(--figma-gap-sm);
+  border-color:var(--border);border-radius:var(--figma-filter-corner);font-size:var(--figma-body-size);font-weight:400;
+}
+#refNative[data-panel="upload"] #importPreview > .kpi-grid {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));
+  gap:var(--figma-gap-xs);margin-block-end:var(--figma-gap-sm);
+}
+#refNative[data-panel="upload"] #uploadReviewCard:not(:has(#uploadConfirmation:not([hidden]))) > .upload-review-actions,
+#refNative[data-panel="upload"] #uploadReviewCard:not(:has(#uploadConfirmation:not([hidden])))>h3 {display:none}
+#refNative[data-panel="upload"] #importPreview .table-scroll {overflow-x:auto}
+#refNative[data-panel="upload"] #importPreview table {width:100%;border-collapse:collapse}
+#refNative[data-panel="upload"] #importPreview table :is(th,td){padding:10px;border-bottom:1px solid var(--border)}
+#refNative[data-panel="upload"] #importPreview table th {background:var(--field-bg);color:var(--muted)}
+#refNative[data-panel="upload"] .quality-issue-link {
+  color:var(--warning);background:transparent;border:0;font:inherit;padding:3px 0;text-align:start;cursor:pointer;
+}
+#refNative[data-panel="upload"] .quality-issue-link:hover {text-decoration:underline}
+#refNative .quality-report-group + .quality-report-group {margin-block-start:var(--figma-gap-sm)}
+#refNative .quality-report-group > summary {padding-block:var(--figma-gap-xs);font-weight:600;cursor:pointer}
+#refNative[data-panel="upload"] .report-issue-detail {
+  background:var(--surface);border:1px solid var(--desktop-panel-border);border-radius:8px;padding:24px;
+}
+#refNative[data-panel="upload"] .report-issue-detail h3 {font-size:1.375rem;margin:0 0 16px}
+#refNative[data-panel="upload"] .report-issue-facts {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,3fr)}
+#refNative[data-panel="upload"] .report-issue-facts :is(dt,dd) {margin:0;padding:10px 8px;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+#refNative[data-panel="upload"] .report-issue-facts dt {color:var(--muted)}
+#refNative[data-panel="upload"] .panel:has(> .report-issue-detail:not([hidden])) > :not(.report-issue-detail,#qualityHeading) {display:none}
+#refNative[data-panel="upload"] .calendar-month-list {
+  background:var(--surface);border:1px solid var(--desktop-panel-border);border-radius:8px;padding:16px 24px;
+}
+#refNative[data-panel="upload"] .calendar-month-list>summary {cursor:pointer;font-weight:600;color:var(--text)}
+#refNative[data-panel="upload"] .calendar-month-list table {width:100%;border-collapse:collapse}
+#refNative[data-panel="upload"] .calendar-month-list :is(th,td){text-align:start;padding:8px;border-bottom:1px solid var(--border)}
+#refNative[data-panel="upload"] .calendar-month-list th {background:var(--field-bg)}
+#refNative[data-panel="upload"] #upload .upload-layout:has(#desktopSource[hidden]) #uploadEntryCard .upload-sources {margin:0}
+#refNative #unifiedReportRows {--report-work-card-height:500px}
+#refNative #unifiedReportRows .report-work-source {
+  margin:0 0 var(--figma-section-gap);font-size:var(--figma-body-size);line-height:var(--figma-label-size);
+}
+#refNative #unifiedReportRows .report-work-rows {
+  min-height:var(--report-work-card-height);
+  padding:22px calc(var(--figma-panel-inset) - var(--figma-compact-rule-height));
+  border:1px solid var(--desktop-panel-border,var(--border));border-radius:10px;background:var(--surface);
+}
+#refNative .report-work-heading {
+  display:flex;justify-content:space-between;align-items:start;gap:var(--figma-gap-sm);
+  flex-wrap:wrap;min-height:var(--figma-field-height);margin-block-end:28px;
+}
+#refNative .report-work-heading h2 {font-size:22px;line-height:var(--figma-line);margin:0}
+#refNative .report-work-heading button {min-width:min(247px,100%);min-height:var(--figma-field-height)}
+#refNative .report-work-rows [role=status]:empty {display:none}
+#refNative .report-source-breakdown {overflow-wrap:anywhere}
+#refNative .report-work-rows .table-scroll {overflow:auto}
+#refNative #unifiedReportRows table {width:100%;min-width:650px;table-layout:fixed;border-collapse:collapse}
+#refNative .report-work-rows caption {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#refNative #unifiedReportRows :is(th,td) {text-align:start;padding:0 var(--figma-gap-sm);overflow-wrap:anywhere}
+#refNative #unifiedReportRows :is(th,td):is(:nth-child(3),:nth-child(4)) {text-align:end;font-variant-numeric:tabular-nums}
+#refNative #unifiedReportRows th {
+  height:40px;background:var(--figma-compact-table-header,var(--subtle));font-size:13px;font-weight:600;color:var(--muted);
+}
+#refNative #unifiedReportRows th:nth-child(1) {width:calc(100% * 522 / 1328)}
+#refNative #unifiedReportRows th:is(:nth-child(2),:nth-child(4)) {width:calc(100% * 190 / 1328)}
+#refNative #unifiedReportRows th:nth-child(3) {width:calc(100% * 170 / 1328)}
+#refNative #unifiedReportRows td {height:46px;font-size:var(--figma-label-size);border-bottom:1px solid var(--desktop-panel-border,var(--border))}
+#refNative #unifiedReportRows tr:nth-child(even) td {background:var(--field-bg)}
+#refNative .report-work-note {margin:var(--figma-section-gap) 0 0}
+#toolsPage:has(#unifiedReportRows:not([hidden])) #backBtn {
+  min-width:min(153px,100%);min-height:var(--figma-inline-control);color:var(--accent);
+}
+
+#refNative #uploadParameterCard #dailyWideOptions {margin-block:var(--figma-gap-sm)}
+#refNative #dailySheetChoices {
+  display:grid;
+  gap:var(--figma-gap-sm) var(--figma-section-gap);
+  padding-block:var(--figma-gap-sm);
+  border-block-start:1px solid var(--border);
+}
+#refNative #dailySheetChoices > * {min-inline-size:0}
+#refNative #dailySheetChoices > :is(p,details) {grid-column:1/-1;margin:0}
+#refNative #dailySheetChoices :is(.wide-sheet-controls,.wide-sheet-selection) > label {display:block}
+#refNative #dailySheetChoices .wide-sheet-selection > label:has(> textarea[hidden]) {display:none}
+#refNative #dailySheetChoices .wide-sheet-controls select {width:min(100%,24rem)}
+#refNative #dailySheetChoices .wide-sheet-controls p {margin:var(--figma-gap-xs) 0 0}
+#refNative #dailySheetChoices .wide-sheet-summary {min-block-size:0;margin-block:var(--field-gap) var(--figma-gap-xs)}
+#refNative #dailySheetChoices .wide-sheet-list {
+  display:grid;
+  gap:0 var(--figma-gap);
+}
+#refNative #dailySheetChoices .wide-sheet-list:not(:has(.wide-sheet-period:not([hidden]))) {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));
+}
+#refNative #dailySheetChoices .daily-sheet-option {
+  display:grid;
+  align-items:center;
+  gap:var(--figma-gap-sm);
+  padding:var(--figma-gap-xs) 0;
+}
+@container upload-parameters (min-width:32rem) {
+  #refNative #dailySheetChoices .daily-sheet-option:has(.wide-sheet-period:not([hidden])) {
+    grid-template-columns:minmax(0,1fr) minmax(0,14rem);
+  }
+}
+@container upload-parameters (min-width:48rem) {
+  #refNative #dailySheetChoices {grid-template-columns:minmax(0,22rem) minmax(0,1fr)}
+}
+#refNative #dailySheetChoices .daily-sheet-option label {margin:0;min-inline-size:0}
+#refNative #dailySheetChoices .daily-sheet-option .checkline span {overflow-wrap:anywhere}
+#refNative #dailySheetChoices .wide-sheet-period select {
+  margin:0;
+  min-block-size:var(--figma-control-height);
+}

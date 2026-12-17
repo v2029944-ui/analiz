@@ -1,0 +1,945 @@
+/* The active tool shows its own desktop SQL controls. */
+#refNative[data-panel] > .topbar,
+#refNative[data-panel] > .container > :is(.pagehead,.tabs,.mobile-help),
+#refNative[data-panel]:not([data-panel="overviewPanel"]) #dashboard > :not(#advancedAnalytics),
+#refNative[data-panel="overviewPanel"] #advancedAnalytics,
+#refNative[data-panel] #advancedAnalytics > summary,
+#refNative[data-panel] #advancedAnalytics > .work-view-switcher,
+#refNative[data-panel]:not([data-panel="chartPanel"]) #chartPanel,
+#refNative[data-panel]:not([data-panel="structurePanel"]) #structurePanel,
+#refNative[data-panel]:not([data-panel="comparison"]) #comparison,
+#refNative[data-panel]:not([data-panel="usualPanel"]) #usualPanel,
+#refNative[data-panel]:not([data-panel="regularityPanel"]) #regularityPanel {display:none!important}
+#refNative[data-panel] {min-width:0;color:var(--text);font-family:var(--font-body,Inter,system-ui,sans-serif)}
+#refNative[data-panel] > main.container {display:block;position:static;padding:0;width:100%;max-width:none;margin:0;min-height:0}
+#refNative[data-panel] #advancedAnalytics {margin:0;padding:0;border:0;background:transparent}
+#refNative[data-panel] :is(.view,.panel,.sectionbar,.chart-wrap,.extended-filters,.import-controls,.table-scroll) {min-width:0;max-width:100%}
+#refNative[data-panel] .panel {box-shadow:none;margin:0 0 14px;border:1px solid var(--border);border-radius:var(--radius-panel,14px);background:var(--surface);color:var(--text)}
+#refNative .chart-period-notices {margin-block:5px 10px;color:var(--warning)}
+#refNative .chart-period-notices summary {cursor:pointer}
+#refNative .chart-period-notices ul {margin-block:6px;padding-inline-start:22px;color:var(--text)}
+#refNative .metric-plot {overflow:visible}
+#refNative .chart-plot-scroll {max-width:100%;overflow-x:auto;overscroll-behavior-x:contain}
+#refNative .horizontal-bar-scroll {max-block-size:min(65vh,40rem);overflow:auto}
+#refNative .chart-fixed-axes {display:grid;grid-template-columns:max-content;justify-content:start}
+#refNative .metric-plot .chart-fixed-axes > svg {grid-area:1/1;align-self:start;justify-self:start}
+#refNative .metric-plot .chart-fixed-axes > svg[data-plot-axis] {
+ position:sticky;pointer-events:none;min-height:0;max-height:none;overflow:hidden;z-index:1;
+}
+#refNative .chart-fixed-axes > [data-plot-axis=left] {left:0}
+#refNative .chart-fixed-axes > [data-plot-axis=top] {top:0;z-index:2}
+#refNative .chart-fixed-axes > [data-plot-axis] > rect {rx:0}
+#refNative .metric-plot {--plot-axis-background:var(--field-bg)}
+#refNative #qualityTable td:nth-child(4) small {display:block}
+#refNative[data-panel] .view.active {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+#refNative[data-panel] .view.active > .panel {margin:0}
+#refNative[data-panel] :is(button,select,input,label,summary) {overflow-wrap:anywhere}
+#refNative[data-panel] .table-scroll {overflow-x:auto}
+#refNative[data-panel] :is(td,th) {font-variant-numeric:tabular-nums}
+#refNative[data-panel] :is(.metric-table,.table-scroll table) :is(td,th) {text-align:center;vertical-align:middle}
+.table-heading-content {display:inline-flex;align-items:center;gap:var(--figma-gap-xs);max-width:100%;vertical-align:middle}
+.table-heading-label {min-width:0;line-height:1.3;overflow-wrap:normal}
+.table-heading-content .table-help-button {flex:none;margin:0;vertical-align:middle}
+#refNative #regularityResults thead th:has(.table-heading-content) {min-inline-size:8.25rem}
+#refNative[data-panel] .comparison-warning {display:grid;gap:6px;margin:12px 0;padding:12px 14px;border-left:3px solid var(--warning);background:var(--warning-bg,var(--subtle));color:var(--text)}
+#refNative[data-panel] .comparison-warning :is(p,details) {margin:0}
+#refNative[data-panel] .comparison-warning button {justify-self:start}
+#refNative .detail-date-scope {display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;color:var(--muted);margin:8px 0 14px}
+#refNative .detail-date-scope button {font:inherit;color:var(--accent);text-decoration:underline;background:transparent;border:none;cursor:pointer}
+#refNative[data-panel] .change-pagination {flex-wrap:wrap;align-items:center}
+@media(max-width:640px) {
+  #refNative[data-panel] .sectionbar {flex-wrap:wrap}
+  #refNative[data-panel] .panel {padding:12px}
+  #refNative[data-panel] .change-pagination {max-width:100%;height:auto}
+}
+#refNative:not([data-panel="chartPanel"]) [data-reference-line],
+#refNative:not([data-panel]) .detail-date-scope {display:none!important}
+/* Keep the plot in place when the orientation field wraps onto its own row. */
+#refNative:not([data-panel="comparison"]) #refComparisonDates,
+#refComparisonDates[hidden] {display:none!important}
+#refNative[data-panel="overviewPanel"] .dashboard-filter-panel :is(.period-toolbar,label:has(> #periodType)),
+#refNative[data-panel="comparison"] :is(#periodComparisonFilters,#comparisonPeriodOverride,#comparisonRangeGroup,#comparisonPeriodLabel,label:has(> #comparisonScope)),
+#refNative[data-panel="structurePanel"] :is(label:has(> #structureBase),label:has(> #structureCurrent),#structurePeriodOverride),
+#refNative[data-panel="usualPanel"] :is(label:has(> #usualPeriod),#usualPeriodOverride),
+#refNative[data-panel="changes"] :is(#changesPeriodOverride,#changeDatePair,label:has(> #changesType),label:has(> #changesMethod)) {display:none!important}
+#refComparisonDates {display:grid;gap:8px;margin:14px 0}
+#refComparisonDates .ref-comparison-card {display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin-top:8px}
+#refComparisonDates .ref-comparison-card > div {display:grid;gap:3px}
+#refComparisonDates [data-lengths] {margin:0}
+#refNative:not([data-panel="comparison"]) #refComparisonModes,
+#refNative[data-panel="comparison"] #comparison .section-filter-row > label:has(> #comparisonMode) {display:none!important}
+#refComparisonModes {width:fit-content;max-width:100%;display:flex;flex-wrap:wrap}
+#refNative #refComparisonModes > button {flex:1 0 auto;max-width:100%;overflow-wrap:normal}
+#refRoot #toolsPage :is(.chart-mode-controls,#refComparisonModes) button[aria-pressed=true] {
+  background:var(--accent-fill);color:var(--on-accent);border-color:var(--accent-fill);
+}
+#refNative #structurePanel .extended-filters {
+  display:flex;flex-wrap:wrap;align-items:flex-end;
+}
+#refNative #structurePanel .extended-filters > label {flex:1 1 13em;max-width:100%}
+#refNative #structurePanel .extended-filters > label:has(#structureScope) {flex-basis:19em}
+#refNative #regularityResults .table {
+  min-width:68em;table-layout:fixed;
+}
+#refNative #regularityResults .table :is(th,td) {
+  white-space:normal;overflow-wrap:anywhere;hyphens:auto;padding-inline:6px;
+}
+#refNative #regularityResults .table th:first-child {width:29%}
+#refNative #regularityResults .table th:is(:nth-child(7),:nth-child(8)) {width:9%}
+#refNative #regularityResults .table th:last-child {width:15%}
+#refNative #regularityResults .table tbody td:not(:first-child,:last-child) {white-space:nowrap}
+#refNative .calendar-day-heading h4 {scroll-margin-top:calc(var(--sticky-filter-height,48px) + 16px)}
+#refNative #overviewKpis > .kpi {display:grid;grid-row:span 3;grid-template-rows:subgrid;row-gap:4px;align-content:start}
+
+
+/* The date picker is the visible form control, including in the full workspace. */
+#refNative label:has(> .ref-calendar-field):not([hidden]) {
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  gap:var(--field-gap);
+  min-width:0;
+}
+#refNative :is(.ref-calendar-field,[data-compare-date],#referenceReportYear) {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:.55em;
+  max-width:100%;
+  min-width:0;
+  min-height:var(--control-height);
+  padding:8px 12px;
+  border:1px solid var(--field-border);
+  border-radius:var(--radius-control);
+  background:var(--field-bg);
+  color:var(--text);
+  font:var(--control-weight) var(--control-size)/var(--control-leading) var(--font-body);
+  font-variant-numeric:tabular-nums;
+  text-align:start;
+  white-space:normal;
+}
+#refNative .ref-calendar-field {width:100%}
+#refNative :is(.ref-calendar-field,[data-compare-date],#referenceReportYear):enabled::after {
+  content:'';
+  flex:none;
+  width:.45em;
+  height:.45em;
+  margin-inline-start:auto;
+  border:solid currentColor;
+  border-width:0 1.5px 1.5px 0;
+  transform:rotate(45deg);
+}
+#refNative :is(.ref-calendar-field,[data-compare-date],#referenceReportYear):enabled:hover {
+  background:var(--hover);
+  border-color:var(--accent);
+}
+#refNative :is(.ref-calendar-field,[data-compare-date],#referenceReportYear):disabled {
+  background:var(--subtle);
+  color:var(--muted);
+  border-color:var(--border);
+  opacity:1;
+}
+#refNative .chart-presentation .chart-mode-controls {
+  margin-bottom:0;
+  min-height:var(--control-height);
+}
+#refNative #upload .checkline {
+  display:flex;
+  justify-content:flex-start;
+  align-items:flex-start;
+  gap:.55em;
+}
+#refNative #upload .checkline > input[type="checkbox"]:not(.desktop-switch) {
+  flex:0 0 auto;
+  width:1rem;
+  height:1rem;
+  font:inherit;
+  margin:max(0px,calc((1lh - 1rem) / 2)) 0 0;
+  accent-color:var(--accent);
+}
+#sharedWorkspaceStatus, #sharedWorkspaceMessage {overflow-wrap:anywhere}
+
+#refNative .database-destination {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#refNative .database-destination strong {display:block}
+#refNative .database-sources {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:12px;margin:16px 0}
+#refNative .database-source {padding:16px;border:1px solid var(--border);border-radius:var(--radius-panel,14px)}
+#refNative .database-source[data-selected="true"] {border-color:var(--accent)}
+#refNative .database-selection {font-weight:700;color:var(--muted)}
+#refNative .database-source[data-selected="true"] .database-selection {color:var(--accent)}
+#refNative #databases p {overflow-wrap:anywhere}
+#refNative #databases [hidden] {display:none!important}
+#refNative .database-help summary {cursor:pointer}
+
+/* WebView2's customizable select leaves the selected text at the start of a
+   block-sized field. Align its native content while retaining the option picker. */
+@supports (appearance:base-select) {
+  #refRoot select:not([multiple],[size],[hidden],.ref-calendar-source) {
+    display:inline-flex;align-items:center;padding-block:0;padding-inline-end:2.4em;
+  }
+}
+
+/* The parameter card can be half the window beside a preview. Use the width
+   of the card when arranging controls and align the caption and field rows. */
+@media (min-width:1000px) {
+  #refNative .upload-layout:not(:has(#importPreview:not(:empty))) {
+    grid-template-columns:minmax(0,1fr) minmax(0,2fr);
+  }
+}
+#refNative #uploadParameterCard {container:upload-parameters / inline-size}
+#refNative .upload-layout:has(> #uploadParameterCard[hidden]) > :is(#uploadEntryCard,#uploadStructureExamples) {grid-column:1/-1}
+#refNative .upload-structure-example {
+ display:grid;
+ gap:var(--figma-gap-xs);
+ padding:var(--figma-gap-sm);
+ border:1px solid var(--border);
+ border-radius:var(--radius-control);
+}
+#uploadParameterCard > .import-grid {
+  grid-template-columns:minmax(0,1fr);row-gap:var(--field-gap);
+}
+#refNative #uploadParameterCard > .import-grid > label:not([hidden]) {
+  display:grid;grid-template-rows:subgrid;align-items:start;row-gap:var(--field-gap);
+  grid-row:span 2;min-inline-size:0;
+}
+#uploadParameterCard .import-grid label > :is(select,input) {
+  margin:0;width:100%;min-width:0;
+}
+@supports (appearance:base-select) {
+  #refNative #uploadParameterCard #sheetSelect {
+    white-space:normal;overflow-wrap:anywhere;height:auto;min-height:var(--control-height);
+    padding-block:.35em;
+  }
+}
+@container upload-parameters (min-width:30rem) {
+  #uploadParameterCard > .import-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container upload-parameters (min-width:48rem) {
+  #uploadParameterCard > .import-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+
+#refNative #unifiedUploadNav {padding-inline:clamp(10px,1.25vw,18px);gap:8px}
+#refNative .calendar-source {display:grid;gap:.45rem;padding-block:.8rem}
+#refNative .calendar-source p {margin:0;font-size:.9rem;overflow-wrap:anywhere}
+#refNative .report-card-actions {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin-top:.15rem}
+#refNative .report-selection-label {display:inline-flex;align-items:center;gap:.4rem;padding-inline-end:.35rem}
+#refNative .report-selection-label input {margin:0;accent-color:var(--ui-accent,#f5c542)}
+#refNative .report-delete-actions [aria-disabled=true]:enabled {opacity:.45;cursor:wait}
+#refNative .reports-page-footer {margin-top:.65rem}
+#refNative .reports-page-footer > span:empty {display:none}
+
+#refNative #qualityTable table {width:100%;border-collapse:collapse;font-size:.875rem;line-height:1.45}
+#refNative #qualityTable caption {padding-block:.5rem;color:var(--muted);font-weight:600}
+#refNative #qualityTable :is(th,td) {padding:.5em .65em;border-bottom:1px solid var(--border)}
+#refNative #qualityTable :is(th,td:first-child) {white-space:nowrap}
+#refNative #qualityTable .quality-issue-link {min-inline-size:15ch;overflow-wrap:normal;word-break:normal}
+#refNative #qualityTable td small {display:block;margin-block-start:.35em}
+#refNative #qualityTable :is(td:nth-child(4),td:nth-child(6),td:last-child) {overflow-wrap:anywhere}
+#refNative #qualityTable td:nth-child(4) {min-width:12ch}
+#refNative #qualityTable td:last-child {min-width:18ch}
+#refNative #sourceFolderPager:not(:empty) {padding-block:var(--figma-gap-xs)}
+
+#refNative .metric-table > button {margin-block-start:8px}
+#refNative .metric-table > button + button {margin-inline-start:8px}
+#refNative #comparison .multi-filter:has(#comparisonMetrics) {margin-block-end:12px}
+
+#refNative .database-backup-cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:.75rem}
+#refNative #reports {display:block;max-height:none;overflow:visible}
+#refNative .saved-reports-table {width:100%;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums}
+#refNative .saved-reports-table caption {caption-side:bottom;text-align:start;color:var(--muted);padding-block:.5rem}
+#refNative .saved-reports-table :is(th,td) {padding:.5rem;text-align:start;vertical-align:top;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+#refNative .saved-reports-table th {background:var(--surface)}
+#refNative .saved-reports-table summary {cursor:pointer}
+#refNative .saved-reports-table input {accent-color:var(--accent)}
+#refNative .report-warning-link {font:inherit;color:var(--text);background:transparent;border:0;text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
+#refNative .database-backup-cards :is(.muted,[role=status]) {color:var(--muted)}
+#refNative #chartViewLabel {display:block;font-size:inherit;margin-block-end:5px}
+
+#refNative .saved-reports-table :is(th,td).report-number {text-align:end}
+#refNative .saved-reports-table :is(th,td).report-select {width:2.5em;text-align:center;padding-inline:4px}
+#refNative .saved-reports-table .report-actions-cell {width:1%;white-space:nowrap}
+#refNative .saved-reports-table .report-record > td {vertical-align:middle}
+#refNative .report-period > summary {display:flex;align-items:center;gap:var(--figma-gap-xs);list-style:none}
+#refNative .report-period > summary::-webkit-details-marker {display:none}
+#refNative .report-period > summary::before {
+ content:"";
+ width:.42em;
+ height:.42em;
+ flex:none;
+ border:solid var(--muted);
+ border-width:0 var(--figma-rule) var(--figma-rule) 0;
+ transform:rotate(-45deg);
+}
+#refNative .report-period[open] > summary::before {transform:rotate(45deg)}
+#refNative .report-record:not(:has(.report-period[open])) + .report-details-row {display:none}
+#refNative .report-record:has(.report-period[open]) > td {border-bottom-color:transparent}
+#refNative .saved-reports-table .report-details-row > td {padding-block-start:0}
+#refNative .saved-reports-table:has(.report-select) .report-details-row > td {padding-inline-start:calc(2.5em + var(--figma-gap))}
+#refNative .report-metadata {
+ padding:var(--figma-gap-sm) var(--figma-gap);
+ border:1px solid var(--desktop-panel-border);
+ border-radius:var(--radius-control);
+ background:var(--field-bg);
+ color:var(--muted);
+}
+#refNative .report-metadata p {margin:0;overflow-wrap:anywhere}
+#refNative .report-metadata > :not(:first-child),
+#refNative .report-metadata details p {margin-block-start:var(--figma-gap-xs)}
+#refNative .report-metadata summary {color:var(--text)}
+#refNative .report-delete-actions .report-delete-outline {
+ color:var(--negative);border:1px solid var(--negative);background:transparent;
+}
+#refNative .report-delete-actions .report-delete-outline:hover:not(:disabled) {
+ background:color-mix(in srgb,var(--negative) 12%,var(--surface));
+}
+#refNative .report-delete-actions .report-delete-outline:disabled {opacity:.68}
+
+/* Management uses a segmented first level and underlined report/analysis tabs. */
+@media screen {
+#refRoot .tools-layout #toolsPage {
+ background:transparent;
+ color:var(--text);
+ border:0;
+ border-radius:0;
+ overflow:visible;
+}
+#refRoot .tools-layout #toolsPage > header {
+ grid-template-columns:minmax(0,1fr) auto;
+ gap:var(--figma-gap);
+ align-items:center;
+ background:var(--bg)!important;
+ border:0;
+ padding:var(--figma-gap) 0;
+}
+#refRoot #toolsPage > header .tool-tabs {
+ grid-column:1/-1;
+ grid-row:2;
+ min-width:0!important;
+ gap:var(--figma-gap-xs);
+}
+#refRoot #toolsPage[data-kind="management"] > header .tool-tabs {
+ grid-column:1;
+ grid-row:1;
+ justify-self:start;
+ width:fit-content;
+ padding:var(--figma-rule);
+ background:var(--field-bg);
+ border:1px solid var(--border);
+ border-radius:var(--radius-control);
+}
+#refRoot #toolsPage[data-kind="management"]:not(:has(#unifiedReportRows:not([hidden]))) #toolsTitle {
+ position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
+}
+#refRoot #toolsPage[data-kind="management"]:has(#unifiedReportRows:not([hidden])) #toolsTitle {
+ grid-column:1/-1;grid-row:2;
+}
+#refRoot #toolsPage[data-kind="management"] #backBtn {
+ grid-column:2;
+ grid-row:1;
+}
+#refRoot #toolsPage #toolsTitle {
+ grid-column:1;
+ grid-row:1;
+ font-family:var(--font-heading);
+ font-size:var(--figma-title-size);
+ line-height:1.2;
+}
+#refRoot #toolsPage #backBtn {
+ grid-column:2;
+ grid-row:1;
+ color:var(--accent);
+ background:transparent;
+ border-color:transparent;
+ border-radius:var(--radius-control);
+}
+#refRoot #toolsPage #backBtn:hover {background:var(--hover)}
+#refRoot #toolsPage .tool-tabs:not([hidden]) {
+ display:flex!important;
+ align-items:stretch;
+}
+#refRoot #toolsPage .tool-tabs button {
+ min-height:var(--figma-control-height);
+ padding:var(--figma-gap-xs) var(--figma-gap);
+ background:transparent;
+ color:var(--muted);
+ border:1px solid transparent;
+ border-radius:0;
+ font-weight:600;
+}
+#refRoot #toolsPage .tool-tabs button:hover {color:var(--text);background:var(--hover)}
+#refRoot #toolsPage .tool-tabs button:focus-visible {
+ outline:var(--figma-rule) solid var(--focus);
+ outline-offset:calc(-1 * var(--figma-rule));
+}
+#refRoot #toolsPage .tool-tabs button[aria-pressed="true"] {
+ color:var(--accent);
+ background:transparent;
+ border-color:transparent;
+ border-bottom:var(--figma-rule) solid var(--accent-fill);
+ box-shadow:none;
+}
+#refRoot #toolsPage[data-kind="management"] .tool-tabs button {
+ border-radius:var(--radius-control);
+}
+#refRoot #toolsPage[data-kind="management"] .tool-tabs button[aria-pressed="true"] {
+ background:var(--selected);
+ border-color:transparent;
+}
+#refNative[data-panel] :is(#uploadHeading,#calendarHeading,#qualityHeading,#groupHeading,#chartHeading,#comparisonHeading,#structureHeading,#usualHeading,#regularityHeading) {
+ position:absolute;
+ inline-size:1px;
+ block-size:1px;
+ overflow:hidden;
+ clip-path:inset(50%);
+ white-space:nowrap;
+}
+#refNative[data-panel="chartPanel"] #chartPanel > .sectionbar {
+ display:grid;
+ grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+ gap:var(--figma-gap);
+ align-items:start;
+}
+#refNative[data-panel="chartPanel"] #chartPanel > .sectionbar > :first-child {grid-column:1/-1}
+#refNative[data-panel="upload"] #sharedWorkspacePanel:not([hidden]) {
+ padding:var(--figma-gap-xs) var(--figma-filter-inset);
+}
+#refNative[data-panel="upload"] .panel:has(> #qualityHeading) {
+ padding:0;
+ border:0;
+ background:transparent;
+}
+#refNative[data-panel="upload"] .panel:has(> #qualityHeading) > .extended-filters {
+ margin-block:0 var(--figma-gap);
+ padding:var(--figma-gap);
+ border:1px solid var(--desktop-panel-border);
+ border-radius:var(--radius-panel);
+ background:var(--surface);
+}
+#refNative[data-panel="upload"] .quality-extra-filters {
+ align-self:end;
+ border:1px solid var(--desktop-panel-border);
+ border-radius:var(--radius-control);
+}
+#refNative[data-panel="upload"] .quality-extra-filters[open] {grid-column:1/-1}
+#refNative[data-panel="upload"] .quality-extra-filters > summary {
+ padding:var(--figma-gap-xs) var(--figma-gap-sm);
+ color:var(--accent);
+ cursor:pointer;
+}
+#refNative[data-panel="upload"] .quality-extra-filters > :not(summary) {margin:var(--figma-gap-sm)}
+#refNative[data-panel="upload"] :is(.quality-stats,.quality-coverage,.quality-data-card) {
+ margin-block:0 var(--figma-gap);
+ padding:var(--figma-gap);
+ border:1px solid var(--desktop-panel-border);
+ border-radius:var(--radius-panel);
+ background:var(--surface);
+}
+#refNative[data-panel="upload"] .quality-stats p {margin:0}
+#refNative[data-panel="upload"] .quality-stats #qualitySummary {
+ color:var(--text);
+ font-size:var(--figma-heading-size);
+ font-weight:650;
+}
+#refNative[data-panel="upload"] .quality-stats:has(#qualityCategories:not([hidden])) #qualitySummary {color:var(--warning)}
+#refNative[data-panel="upload"] #qualityCategories:not([hidden]) {margin-block-start:var(--figma-gap-xs)}
+#refNative[data-panel="upload"] .quality-filter-source {grid-column:1/-1;margin:0}
+#refNative[data-panel="upload"] #qualityTable table {min-width:52rem}
+#refNative[data-panel="upload"] #qualityTable th {background:var(--field-bg);color:var(--muted)}
+#refNative[data-panel="upload"] #qualityTable :is(th,td) {text-align:start}
+#refNative[data-panel="upload"] #qualityTable :is(th,td):nth-child(5) {text-align:end}
+#refNative[data-panel="upload"] #qualityTable td:nth-child(3) {color:var(--warning)}
+#refNative[data-panel="upload"] #qualityTable caption {
+ position:absolute;
+ clip-path:inset(50%);
+ block-size:1px;
+ inline-size:1px;
+ padding:0;
+ overflow:hidden;
+}
+#refNative[data-panel="upload"] .quality-coverage {
+ margin-block:var(--figma-gap) 0;
+}
+#refNative[data-panel="upload"] .quality-coverage > strong {color:var(--warning)}
+#refNative[data-panel="upload"] .quality-coverage > button {
+ display:flex;
+ margin-inline-start:auto;
+ background:transparent;
+ border-color:transparent;
+ color:var(--accent);
+}
+#refNative[data-panel="upload"] .quality-coverage > button:hover {text-decoration:underline}
+#refRoot #refNative #unifiedUploadNav {
+ gap:var(--figma-gap-xs);
+ border-bottom:1px solid var(--border);
+ margin-block:0;
+ scroll-margin-block-start:var(--app-header-height,0px);
+}
+#refRoot #refNative #unifiedUploadNav button {
+ min-height:var(--figma-primary-height);
+ padding-inline:var(--figma-gap);
+}
+
+#refNative[data-panel] {
+ --management-card-gap:var(--figma-section-gap);
+}
+#refNative[data-panel] .view.active {gap:var(--management-card-gap)}
+#refNative[data-panel] :is(.panel,.database-source,.appearance-category) {
+ border-color:var(--desktop-panel-border);
+ background:var(--surface);
+ padding:var(--figma-panel-inset);
+}
+#refNative[data-panel] .panel h2 {font-size:var(--figma-heading-size)}
+#refNative[data-panel] .panel :is(.button,.icon-button) {
+ flex:0 1 auto;
+ min-height:var(--figma-control-height);
+}
+#refNative[data-panel] .panel.danger {
+ background:var(--negative-bg);
+ border-color:var(--negative-border);
+}
+#refNative .panel.danger h2 {color:var(--negative)}
+#refNative :is(.panel.danger,.group-removal) .danger-button {margin-inline-start:auto}
+#refNative .database-sources,
+#refNative .database-backup-cards {
+ gap:var(--management-card-gap);
+}
+#refNative .database-source[data-selected="true"] {border-color:var(--accent)}
+#refNative .database-source {
+ display:flex;
+ flex-direction:column;
+ align-items:flex-start;
+}
+#refNative .database-source h3 {
+ font-size:var(--figma-heading-size);
+ margin:0;
+}
+#refNative #personalDatabasePath {
+ color:var(--muted);
+ margin-block-start:auto;
+ padding-block-start:var(--figma-gap);
+}
+#refNative .database-backup-cards .panel {
+ display:flex;
+ flex-direction:column;
+ align-items:flex-start;
+ margin-block:0;
+}
+#refNative .database-backup-cards .actions {margin-block-start:auto}
+
+#refNative[data-panel="storage"] .panel[aria-labelledby="appearanceHeading"] {
+ padding:0;
+ border:0;
+ background:transparent;
+}
+#refNative #storage #appearanceHeading {
+ position:absolute;
+ inline-size:1px;
+ block-size:1px;
+ overflow:hidden;
+ clip-path:inset(50%);
+ white-space:nowrap;
+}
+#refNative #storage .appearance-categories {
+ gap:var(--management-card-gap);
+ margin-block:var(--management-card-gap);
+}
+#refNative #storage .appearance-category > legend {
+ font-size:var(--figma-heading-size);
+}
+#refNative #storage .appearance-category .appearance-grid {
+ gap:var(--figma-gap);
+}
+#refNative #storage .appearance-choices legend {
+ color:var(--muted);
+ font-size:var(--figma-label-size);
+}
+#refNative #storage .placement-setting {
+ grid-column:1/-1;
+ padding:var(--figma-gap) var(--figma-panel-inset);
+ background:var(--surface);
+ border:1px solid var(--desktop-panel-border);
+ border-radius:var(--radius-panel);
+}
+#refNative #storage .placement-setting small {grid-column:1}
+#refNative #storage .placement-setting input {
+ grid-column:2;
+ grid-row:1 / span 2;
+}
+#refNative #storage .panel:has(> #organizationFields) {
+ display:grid;
+ grid-template-columns:minmax(0,1fr) auto;
+ align-items:end;
+ column-gap:var(--figma-section-gap);
+}
+#refNative #storage .panel:has(> #organizationFields) > :is(h2,p,[role="status"]) {grid-column:1/-1}
+#refNative #storage #organizationFields {
+ margin:0;
+ max-width:none;
+}
+@media (max-width:900px) {
+ #refNative #storage .panel:has(> #organizationFields) {
+  grid-template-columns:minmax(0,1fr);
+  row-gap:var(--figma-gap-sm);
+ }
+ #refNative #saveOrganizations {justify-self:start}
+}
+#refNative #storage #onlineUpdates {
+ border:0;
+ padding:0;
+ background:transparent;
+ color:var(--muted);
+}
+#refNative #storage #onlineUpdates .app-info-heading h2 {
+ font-size:var(--figma-small-size);
+ font-weight:500;
+}
+
+#refNative #groupWorkspace .group-section {
+ margin-block-start:var(--management-card-gap);
+ padding:var(--figma-gap);
+ border:1px solid var(--desktop-panel-border);
+ border-radius:var(--radius-panel);
+}
+#refNative #groupWorkspace .group-section > summary {
+ font-size:var(--figma-heading-size);
+}
+#refNative #groupWorkspace .group-details {
+ background:var(--field-bg);
+ border-color:var(--desktop-panel-border);
+}
+#refNative #groupWorkspace .group-removal {
+ margin-block-start:var(--management-card-gap);
+ padding:var(--figma-gap);
+ background:var(--negative-bg);
+ border:1px solid var(--negative-border);
+ border-radius:var(--radius-panel);
+}
+#refNative #groupWorkspace .group-removal h3 {
+ flex-basis:100%;
+ margin:0;
+ color:var(--negative);
+}
+#refNative #groupAuditPanel .group-audit-dates .period-pair {
+ background:transparent;
+ border:0;
+ padding:0;
+}
+
+#refNative #reportPeriods .calendar-toolbar {gap:var(--figma-gap)}
+@media (min-width:741px) {
+ #refNative #reportPeriods .calendar-toolbar {grid-template-columns:auto max-content auto minmax(0,1fr);justify-content:start}
+ #refNative #reportPeriods .calendar-year-status {justify-self:end}
+}
+#refNative #reportPeriods :is(#calendarPrev,#calendarNext) {
+ border-radius:var(--radius-pill);
+ background:var(--selected);
+ border-color:transparent;
+}
+#refNative #reportPeriods :is(#calendarPrev,#calendarNext):enabled:hover {
+ background:var(--hover);
+}
+#refNative #reportPeriods #referenceReportYear {
+ background:transparent;
+ border-color:transparent;
+ font-size:var(--figma-heading-size);
+}
+#refNative #reportPeriods .report-calendar {
+ grid-auto-rows:1fr;
+ gap:var(--figma-gap);
+}
+#refNative #reportPeriods .calendar-period {
+ justify-content:flex-start;
+ min-height:var(--figma-calendar-height);
+ padding:var(--figma-filter-inset);
+ border-radius:var(--radius-panel);
+}
+#refNative #reportPeriods .calendar-period.calendar-missing {
+ background:var(--surface);
+ border:1px solid var(--desktop-panel-border);
+}
+#refNative #reportPeriods .calendar-month-action {
+ align-self:end;
+ color:var(--accent);
+ margin-block-start:auto;
+}
+#refNative #reportPeriods .calendar-year-status:empty {display:none}
+@media (max-width:740px) {
+ #refNative #reportPeriods .calendar-year-status {grid-column:1/-1}
+}
+#refNative #reportPeriods #referenceReportYear {white-space:nowrap}
+#refNative #reportPeriods .calendar-period:hover .calendar-month-action {text-decoration:underline}
+#refNative .saved-reports-table :is(th,td) {
+ padding-block:var(--figma-gap-sm);
+}
+#refNative .saved-reports-table .report-warning-link {color:var(--warning)}
+#refNative[data-panel="upload"] #unifiedSavedReports {padding:0;border:0;background:transparent}
+#refNative #uploadedReports {border-block-start:0;margin-block-start:0;padding-block-start:0}
+#refNative #uploadedReports > summary {
+ display:grid;
+ grid-template-columns:minmax(0,1fr) auto;
+ gap:var(--figma-gap-xs) var(--figma-gap-sm);
+ padding:var(--figma-gap) var(--figma-filter-inset);
+ border:1px solid var(--desktop-panel-border);
+ border-radius:var(--radius-panel);
+ background:var(--surface);
+}
+#refNative #uploadedReports > summary > :first-child {
+ position:absolute;
+ width:1px;
+ height:1px;
+ clip-path:inset(50%);
+ overflow:hidden;
+}
+#refNative #uploadedReports > summary::after {grid-column:2;grid-row:1/3}
+#refNative #reportCount {color:var(--text);font-weight:650;overflow-wrap:anywhere}
+#refNative .report-base-label {grid-column:1;color:var(--muted);font-weight:400;overflow-wrap:anywhere}
+#refNative .saved-reports-table {
+ border:1px solid var(--desktop-panel-border);
+ border-radius:var(--radius-panel);
+ background:var(--surface);
+}
+#refNative .saved-reports-table tbody > tr:last-of-type > td,
+#refNative .saved-reports-table tbody > .report-record:nth-last-child(2):not(:has(.report-period[open])) > td {border-bottom:0}
+
+#refNative .upload-layout {
+ gap:var(--figma-section-gap);
+}
+#refNative .upload-layout > section,
+#refNative .upload-step {
+ padding:var(--figma-filter-inset);
+ background:var(--surface);
+ border:1px solid var(--desktop-panel-border);
+ border-radius:var(--radius-panel);
+}
+#refNative .upload-step {
+ grid-template-columns:repeat(4,minmax(0,1fr));
+ gap:0;
+}
+#refNative .upload-step li {
+ position:relative;
+ display:grid;
+ justify-items:center;
+ align-content:start;
+ gap:var(--figma-gap-xs);
+ min-width:0;
+ padding:0 var(--figma-gap-xs);
+ border:0;
+ text-align:center;
+}
+#refNative .upload-step li + li::before {
+ content:"";
+ position:absolute;
+ inline-size:max(0px,calc(100% - var(--figma-step-size) - 2 * var(--figma-gap-xs)));
+ inset-inline-end:calc(50% + var(--figma-step-size) / 2 + var(--figma-gap-xs));
+ inset-block-start:calc(var(--figma-step-size) / 2);
+ border-top:1px solid var(--border);
+}
+#refNative .upload-step li > span:first-child {
+ inline-size:var(--figma-step-size);
+ block-size:var(--figma-step-size);
+ background:var(--field-bg);
+ color:var(--muted);
+ border-color:var(--desktop-panel-border);
+}
+#refNative .upload-step li[aria-current="step"] > span:first-child {
+ background:var(--accent-fill);
+ color:var(--on-accent);
+ border-color:var(--accent-fill);
+}
+#refNative .upload-step li[data-complete="true"] > span:first-child {
+ background:var(--selected);
+ color:var(--accent);
+ border-color:var(--accent);
+}
+#refNative .upload-layout-diagram > span:first-child {background:var(--subtle)}
+#refNative .upload-file-picker .import-file-wrap {width:fit-content;max-width:100%}
+#refNative .upload-file-picker .import-file-button {min-width:0;overflow-wrap:anywhere}
+
+#refRoot :is(#sheet,.period-calendar) {
+ background:var(--surface);
+ color:var(--text);
+ border-color:var(--desktop-panel-border);
+ border-radius:var(--radius-panel);
+}
+#refRoot :is(#sheet form,.period-calendar .cal-actions) > button,
+:root :is(#groupRenameDialog,#clearReportsDialog) .actions > button {
+ min-height:var(--control-height);
+ border-radius:var(--radius-control);
+ padding-inline:1em;
+}
+#refRoot :is(#sheet form,.period-calendar .cal-actions) > button {
+ background:var(--field-bg);
+ color:var(--text);
+ border:1px solid var(--field-border);
+}
+#refRoot :is(#sheet form,.period-calendar .cal-actions) > button:hover {
+ background:var(--hover);
+}
+#refRoot :is(#sheet form .filter-apply,.period-calendar .cal-actions .cal-confirm) {
+ background:var(--accent-fill);
+ color:var(--on-accent);
+ border-color:var(--accent-fill);
+}
+#refRoot :is(#sheet form .filter-apply,.period-calendar .cal-actions .cal-confirm):hover {
+ background:var(--accent-hover);
+}
+#refRoot .period-calendar :is(.cal-toolbar button,.cal-types button) {
+ background:var(--selected);
+ color:var(--text);
+ border-radius:var(--radius-pill);
+}
+#refRoot .period-calendar :is(.cal-grid,.cal-types) button[aria-pressed="true"] {
+ background:var(--accent-fill);
+ color:var(--on-accent);
+}
+
+@media (max-width:680px) {
+ #refNative[data-panel] {--management-card-gap:var(--figma-gap)}
+ #refNative[data-panel] :is(.panel,.database-source,.appearance-category,#groupAuditPanel) {
+  padding:var(--figma-gap-sm);
+ }
+ #refRoot #toolsPage[data-kind="management"] > header .tool-tabs {
+  grid-column:1/-1;
+  grid-row:2;
+ }
+ #refRoot #toolsPage[data-kind="management"]:has(#unifiedReportRows:not([hidden])) #toolsTitle {grid-row:3}
+ #refNative[data-panel="chartPanel"] #chartPanel > .sectionbar {grid-template-columns:minmax(0,1fr)}
+ #refRoot #toolsPage #backBtn {justify-self:end}
+ #refNative .upload-step {padding-inline:var(--figma-gap-xs)}
+ #refNative .upload-step li {overflow-wrap:anywhere}
+}
+}
+
+#refRoot .filter-confirm {
+ color:var(--on-accent);
+ background:var(--accent-fill);
+ min-height:var(--figma-control-height);
+ padding-inline:var(--figma-gap);
+ border:1px solid var(--accent-fill);
+ border-radius:var(--radius-control);
+}
+#refRoot .filter-confirm:enabled:hover {background:var(--accent-hover)}
+#refRoot .filter-confirm:disabled {opacity:.5;cursor:not-allowed}
+#reportShell .filter-confirm {justify-self:end}
+#refRoot .audit-load-error {
+ display:flex;
+ align-items:center;
+ justify-content:space-between;
+ flex-wrap:wrap;
+ gap:var(--figma-gap);
+ padding:var(--figma-gap);
+ border:1px solid var(--warning-border);
+ border-radius:var(--radius-panel);
+ background:var(--warning-bg);
+}
+#refRoot .audit-load-error p {margin:0}
+#refRoot :is(.analytics-example,#summaryLayout) {width:fit-content;max-width:100%}
+#sheet .analytics-example-plot {display:block;width:min(100%,26rem);color:var(--accent)}
+#summaryLayout {display:none}
+@media screen and (max-width:920px) {
+ #refRoot #s1:not(:has(#summaryEmpty:not([hidden]))) #summaryLayout {display:inline-flex}
+ #s1:not([data-full-summary]) .data-card table :is(th,td):nth-child(4),
+ #s1:not([data-full-summary]) .data-card table :is(th,td):nth-child(5) {display:none}
+}
+@media screen {
+ #refRoot[data-filter-sidebar] #s1:not(:has(#summaryEmpty:not([hidden]))) #summaryLayout {display:inline-flex}
+ #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .data-card table :is(th,td):nth-child(4),
+ #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .data-card table :is(th,td):nth-child(5) {display:none}
+}
+
+#reportShell .filter-shortcuts .filter-reset {min-height:var(--figma-control-height)}
+#reportShell [data-period-status] {color:var(--muted);line-height:1.35}
+
+/* Folder import, report transfer and manual column settings use the same controls. */
+#refNative #desktopSource {
+ display:grid;
+ gap:var(--figma-gap-sm);
+}
+#refNative .folder-source-toolbar {
+ display:flex;
+ align-items:center;
+ justify-content:space-between;
+ flex-wrap:wrap;
+ gap:var(--figma-gap-sm);
+}
+#refNative .folder-source-toolbar h4 {
+ margin:0;
+ font-size:var(--figma-heading-size);
+}
+#refNative .folder-source-toolbar .actions,
+#refNative #personalTransferPanel .transfer-actions {margin:0;justify-content:flex-end}
+#refNative #desktopSource .table-scroll {
+ border:1px solid var(--border);
+ border-radius:var(--radius-control);
+}
+#refNative #desktopSource table th {
+ background:var(--subtle);
+ color:var(--muted);
+}
+#refNative #desktopSource tbody tr:last-child td {border-block-end:0}
+#refNative #desktopSource :is(p,.actions) {margin:0}
+#refNative #desktopSource p:empty {display:none}
+#refNative #desktopSource :is(#sourceFolderCount,#sourceFolderStatus,#sourceAutoStatus,#sourceFolderLastSync) {
+ color:var(--muted);
+ font-size:var(--figma-small-size);
+}
+#refNative .folder-auto-import {
+ display:grid;
+ gap:var(--figma-gap-xs);
+ padding-block-start:var(--figma-gap-sm);
+ border-block-start:1px solid var(--border);
+}
+
+#refNative :is(#sourceRuleEditor,#importAdvanced,#unifiedWideManual) {
+ padding:var(--figma-gap-sm) var(--figma-gap);
+ border:1px solid var(--desktop-panel-border);
+ border-radius:var(--radius-panel);
+ background:var(--surface);
+}
+#refNative :is(#sourceRuleEditor,#importAdvanced,#unifiedWideManual) > summary {
+ padding:0;
+ color:var(--text);
+ cursor:pointer;
+ font-weight:650;
+}
+#refNative :is(#sourceRuleEditor,#importAdvanced,#unifiedWideManual)[open] > summary {
+ margin-block-end:var(--figma-gap-sm);
+}
+#refNative :is(#sourceRuleEditor,#importAdvanced,#unifiedWideManual) > summary:hover {
+ color:var(--accent);
+}
+#refNative #sourceRuleEditor .import-grid,
+#refNative #personalTransferPanel .transfer-fields,
+#refNative #importColumnMappings > .import-date-grid {
+ display:grid;
+ grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));
+ align-items:end;
+ gap:var(--figma-gap-sm) var(--figma-gap);
+ margin-block:var(--figma-gap-sm);
+}
+#refNative :is(#sourceRuleEditor,#personalTransferPanel,#importAdvanced) label {
+ min-inline-size:0;
+}
+#refNative #personalTransferPanel .personal-transfer-list:empty,
+#refNative #personalTransferPanel :is(#personalTransferSummary,#personalTransferResult):empty {
+ display:none;
+}
+#refNative #importAdvanced > h3 {
+ margin-block:var(--figma-gap) var(--figma-gap-xs);
+}
+#refNative #importAdvanced > label {
+ display:block;
+ width:min(100%,24rem);
+}
+#refNative #importColumnMappings > .import-date-grid > button {
+ justify-self:start;
+}
+#refNative #unifiedWideManual textarea {
+ width:100%;
+ min-width:0;
+ padding:var(--figma-gap-xs) var(--figma-gap-sm);
+ border:1px solid var(--field-border);
+ border-radius:var(--radius-control);
+ background:var(--field-bg);
+ color:var(--text);
+ font:inherit;
+}

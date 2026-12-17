@@ -1,0 +1,122 @@
+"""Negative controls for the visual and performance gates."""
+
+import base64
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+from quality_performance import READY, shift_period, summarize
+from quality_pixels import SHOTS, compare
+from reference_history_scroll import check_history_wheel
+
+
+class Measurements(unittest.TestCase):
+    def test_cold_and_warmup_are_excluded(self):
+        rows = [{"summary": n} for n in (600, 555, 7, 6, 500, 1, 10, 5, 8)]
+        stats = summarize(rows)["summary"]
+        self.assertEqual(stats["median_ms"], 7)
+        self.assertEqual(stats["max_ms"], 500)
+        self.assertEqual(stats["cold_ms"], 600)
+        with self.assertRaises(ValueError):
+            summarize(rows[:-1])
+
+
+class VisualGate(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pw = sync_playwright().start()
+        cls.addClassCleanup(pw.stop)
+        browser = pw.chromium.launch(
+            executable_path=os.environ.get("ANALIZ_QA_BROWSER")
+        )
+        cls.addClassCleanup(browser.close)
+        cls.page = browser.new_page()
+
+    def test_history_wheel_scrolls_content_and_preserves_search_focus(self):
+        page = self.page
+        page.set_content("""
+          <style>
+            body { margin:0; height:200vh }
+            nav { position:fixed; inset:0 auto 0 0; width:220px;
+                  overflow-y:auto; overscroll-behavior:contain }
+            nav div { height:200vh }
+            input { position:absolute; top:130vh; left:300px }
+          </style>
+          <nav><div></div></nav><input type="search" id="changesSearch">""")
+        search = page.locator("#changesSearch")
+        search.focus()
+        page.locator("nav").evaluate("rail => rail.scrollTop = 240")
+        check_history_wheel(page, search)
+        self.assertEqual(page.locator("nav").evaluate("rail => rail.scrollTop"), 240)
+        self.assertTrue(search.evaluate("input => input === document.activeElement"))
+
+    def test_shift_waits_for_pending_period_before_applying(self):
+        self.page.set_content("""
+          <form onsubmit="return false">
+            <button data-shift="1" type="button"
+              onclick="setTimeout(() => this.nextElementSibling.disabled=false, 150)">Shift</button>
+            <button data-apply-filters disabled onclick="this.textContent='Done'">Apply</button>
+          </form>""")
+        shift_period(self.page.locator("form"))
+        self.assertEqual(self.page.locator("[data-apply-filters]").inner_text(), "Done")
+
+    def test_stale_partial_and_busy_summary_are_rejected(self):
+        page = self.page
+        page.set_content("""
+            <div id="s1" aria-busy="true">
+              <span class="metric-value">1&nbsp;568,00</span>
+              <span class="metric-value">128</span>
+            </div>
+        """)
+        page.evaluate("""window.referenceFilters = {scope:{
+          from:'2024-02-05',to:'2024-02-08',organizations:['А','Б','В','Г']
+        }}""")
+        args = ["2024-02-05", "2024-02-08", 4, 1568, 128]
+        self.assertFalse(page.evaluate(READY, args))
+        page.evaluate("document.querySelector('#s1').setAttribute('aria-busy','false')")
+        self.assertTrue(page.evaluate(READY, args))
+        for index, wrong in ((0, "2024-02-01"), (2, 1), (3, 1500), (4, 100)):
+            changed = args.copy()
+            changed[index] = wrong
+            self.assertFalse(page.evaluate(READY, changed))
+
+    def png(self, width, color):
+        encoded = self.page.evaluate(
+            """([width,color])=>{
+          const c=document.createElement("canvas");c.width=width;c.height=1;
+          const ctx=c.getContext("2d");ctx.fillStyle=color;ctx.fillRect(0,0,1,1);
+          return c.toDataURL().split(',')[1];
+        }""",
+            [width, color],
+        )
+        return base64.b64decode(encoded)
+
+    def check_pair(self, path, approvals):
+        for name, width, color in zip(
+            SHOTS, (1, 1, 2), ("red", "blue", "red"), strict=True
+        ):
+            for label in ("before", "after"):
+                folder = path / label
+                folder.mkdir(exist_ok=True)
+                image = (
+                    self.png(1, "red") if label == "before" else self.png(width, color)
+                )
+                (folder / name).write_bytes(image)
+        return compare(self.page, path, approvals)
+
+    def test_color_size_and_exact_approval(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = self.check_pair(Path(tmp), {})
+            self.assertEqual([v["changed"] for v in first.values()], [0, 1, 1])
+            self.assertEqual(
+                [v["status"] for v in first.values()], ["same", "review", "review"]
+            )
+            pair = first[SHOTS[1]]["hashes"]
+            nested = Path(tmp) / "approved"
+            nested.mkdir()
+            result = self.check_pair(nested, {SHOTS[1]: pair, SHOTS[2]: pair})
+            self.assertEqual(result[SHOTS[1]]["status"], "approved")
+            self.assertEqual(result[SHOTS[2]]["status"], "review")
+            self.assertTrue((nested / "diff" / SHOTS[1]).is_file())

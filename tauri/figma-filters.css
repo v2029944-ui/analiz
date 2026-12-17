@@ -1,0 +1,289 @@
+/* The same controls serve the pinned strip and the left-hand filter panel. */
+@media screen {
+  #refRoot #reportShell {margin-block-start:18px}
+  #refRoot #reportShell .filter-fold > summary {
+    display:grid;
+    grid-template-columns:minmax(0,26%) minmax(0,1fr) auto;
+    align-items:center;
+    gap:12px;
+    min-height:58px;
+    padding:8px 16px;
+    font-size:14px;
+  }
+  #refRoot #reportShell .filter-fold > summary::after {display:none}
+  #refRoot #reportShell .filter-fold:not([open]) > summary :is(strong,.filter-close-label),
+  #refRoot #reportShell .filter-fold[open] > summary :is(.filter-current-period,.filter-summary) {display:none}
+  #refRoot #reportShell .filter-fold[open] > summary {
+    min-height:40px;
+    grid-template-columns:minmax(0,1fr) auto;
+    padding-inline:20px;
+  }
+  #refRoot #reportShell .filter-fold > summary strong {font-size:16px}
+  #refRoot #reportShell .filter-summary {min-width:0;overflow-wrap:anywhere;font-size:14px}
+  #refRoot #reportShell .filter-close-label {color:var(--muted);font-size:13px}
+  #refRoot #reportShell .filter-content {
+    display:grid;
+    grid-template-columns:minmax(0,1.07fr) minmax(0,.46fr) minmax(0,.54fr);
+    grid-template-rows:auto auto auto;
+    grid-template-areas:"periods options options" "dates shifts actions" "dates hint hint";
+    gap:8px 16px;
+    padding:0 20px 7px;
+    border-top:0;
+  }
+  #refRoot #reportShell :is(.filter-options,.filter-periods) {display:grid;gap:16px;align-items:end}
+  #refRoot #reportShell .filter-periods {grid-area:periods;grid-template-columns:minmax(0,184fr) minmax(0,266fr) minmax(0,190fr)}
+  #refRoot #reportShell .filter-options {grid-area:options;grid-template-columns:minmax(0,204fr) minmax(0,176fr) minmax(0,236fr)}
+  #refRoot #reportShell :is(.filter-options,.filter-periods) > .lbl {grid-column:auto;gap:2px;font-size:14px;line-height:20px}
+  #refRoot #reportShell .report-filter :is(.sel,.filter-picker,.date-field-trigger) {
+    height:36px;
+    min-height:36px;
+    min-width:0;
+    max-width:100%;
+    padding-inline:11px;
+    font:500 14px/20px var(--font-body,system-ui,sans-serif);
+    letter-spacing:normal;
+    color:var(--text);
+    background-color:var(--field-bg);
+    border:1px solid var(--field-border);
+    border-radius:6px;
+  }
+  #refRoot #reportShell .report-dates {
+    grid-area:dates;
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    grid-template-rows:auto;
+    align-items:start;
+    gap:clamp(12px,2vw,28px);
+    max-width:none;
+  }
+  #refRoot #reportShell #referenceData {
+    height:auto;
+    white-space:normal;
+    overflow-wrap:anywhere;
+    text-overflow:clip;
+    padding-block:7px;
+  }
+  #refRoot .report-data-options {display:grid;gap:var(--figma-gap-sm)}
+  #refRoot .report-data-options > button {white-space:normal;overflow-wrap:anywhere;text-align:start}
+  #refRoot .report-data-options > button[aria-pressed=true] {font-weight:700}
+  #refRoot #reportShell .report-date-card {
+    display:flex;
+    flex-direction:column;
+    grid-row:auto;
+    padding:0;
+    gap:4px;
+  }
+  #refRoot #reportShell .report-date-heading {min-height:20px}
+  #refRoot #reportShell :is(.date-group-title,[data-shift-caption]) {font-size:14px;line-height:20px}
+  #refRoot #reportShell [data-base-card] .date-group-title {color:var(--muted)}
+  #refRoot #reportShell .report-date-values {gap:clamp(4px,.85vw,12px)}
+  #refRoot #reportShell .date-label-pair {display:grid;align-items:center;position:relative}
+  #refRoot #reportShell .date-label-pair > .date-section-label {
+    position:absolute;left:9px;z-index:1;pointer-events:none;
+    color:var(--muted);font-size:14px;line-height:20px;
+  }
+  #refRoot #reportShell .date-label-pair > .date-field-trigger {justify-content:flex-start;padding-inline:34px 4px}
+  #refRoot #reportShell .single-date .date-label-pair > .date-field-trigger {padding-inline-start:64px}
+  #refRoot #reportShell .date-label-pair > button::after {content:none}
+  #refRoot #reportShell .date-range-caption,
+  #refRoot #reportShell .filter-shift-note {margin:3px 0 0;color:var(--muted);font-size:13px;line-height:18px}
+  #refRoot #reportShell .filter-shift-group {grid-area:shifts;display:grid;gap:4px;color:var(--muted)}
+  #refRoot #reportShell .date-shifts {display:flex;align-items:center;gap:8px;min-height:36px}
+  #refRoot #reportShell .date-shifts .filter-shift {
+    flex:1 1 0;min-width:0!important;max-width:112px;height:32px;min-height:32px;
+    border:1px solid var(--accent-fill);border-radius:16px;font:500 14px/20px var(--font-body,system-ui,sans-serif);
+  }
+  #refRoot #reportShell .filter-shift-note {grid-area:hint;align-self:end}
+  #refRoot #reportShell .filter-shortcuts {
+    grid-area:actions;display:flex;flex-wrap:wrap;align-self:end;justify-content:flex-end;
+    gap:8px 12px;padding:0;
+  }
+  #refRoot #reportShell .filter-shortcuts :is(.filter-reset,.filter-confirm) {
+    flex:1 1 0;margin:0;min-width:0;max-width:160px;height:36px;min-height:36px;
+    padding:4px 8px;border-radius:6px;font:500 14px/20px var(--font-body,system-ui,sans-serif);
+  }
+  #refRoot #reportShell .filter-shortcuts .filter-reset {max-width:140px;text-decoration:underline;text-underline-offset:2px}
+  #refRoot #reportShell .filter-shortcuts [data-period-status] {flex-basis:100%}
+  #refRoot #reportShell .period-length-note {grid-column:1/-1;margin:0}
+  #refRoot #reportShell [data-filter-draft-status] {display:block;padding:4px 16px;color:var(--warning);font-size:13px}
+  #refRoot #reportShell [data-filter-draft-status][hidden] {display:none}
+  #refRoot #reportShell {
+    --filter-sidebar-max-width:268px;
+    --figma-sidebar-offset:4px;
+    --figma-sidebar-inline-padding:17px;
+    --figma-sidebar-heading-height:40px;
+    --figma-sidebar-height:804px;
+    --figma-sidebar-note-size:12px;
+  }
+  #refRoot[data-filter-sidebar] #reportShell > .report-filter {inset-block-start:var(--figma-sidebar-offset)}
+  #refRoot[data-filter-sidebar] #reportShell .filter-fold > summary {display:flex}
+  #refRoot[data-filter-sidebar] #reportShell .filter-fold > summary :is(.filter-summary,.filter-close-label){display:none}
+  #refRoot[data-filter-sidebar] #reportShell .filter-content {
+    display:flex;flex-direction:column;gap:var(--figma-gap-sm);
+    padding:11px var(--figma-sidebar-inline-padding) 16px;
+    min-height:min(calc(var(--figma-sidebar-height) - var(--figma-sidebar-heading-height) - 2px),
+      max(0px,calc((100dvh - var(--filter-top-gap,0px) - var(--filter-heading-height,48px) - 16px) / var(--filter-zoom,1))));
+  }
+  #refRoot[data-filter-sidebar] #reportShell :is(.filter-options,.filter-periods,.report-dates) {
+    grid-template-columns:minmax(0,1fr);gap:var(--figma-gap-sm);
+  }
+  #refRoot[data-filter-sidebar] #reportShell :is(.filter-options,.filter-periods) > .lbl,
+  #refRoot[data-filter-sidebar] #reportShell .report-date-card {gap:1px}
+  #refRoot[data-filter-sidebar] #reportShell .filter-periods {order:0}
+  #refRoot[data-filter-sidebar] #reportShell .report-dates {order:1}
+  #refRoot[data-filter-sidebar] #reportShell .filter-shift-group {order:2;align-self:stretch}
+  #refRoot[data-filter-sidebar] #reportShell .filter-shift-note {order:3}
+  #refRoot[data-filter-sidebar] #reportShell .filter-options {
+    order:4;border-block:1px solid var(--border);padding-block:var(--figma-filter-corner) var(--figma-gap-sm);
+  }
+  #refRoot[data-filter-sidebar] #reportShell .filter-shortcuts {
+    order:5;flex-direction:row;align-self:stretch;gap:var(--figma-gap-xs);margin-block-start:auto;
+  }
+  #refRoot[data-filter-sidebar] #reportShell .filter-shortcuts :is(.filter-reset,.filter-confirm) {
+    min-inline-size:max-content;max-inline-size:none;white-space:nowrap;
+  }
+  #refRoot[data-filter-sidebar] #reportShell .period-length-note {order:6}
+  #refRoot[data-filter-sidebar] #reportShell .date-range-caption {display:none}
+  #refRoot[data-filter-sidebar] #reportShell .filter-shift-note {margin:0;font-size:var(--figma-sidebar-note-size)}
+  #refRoot[data-filter-sidebar] #reportShell .date-shifts {min-height:var(--figma-inline-control)}
+  #refRoot[data-filter-sidebar] #reportShell .date-shifts .filter-shift {
+    padding-inline:var(--figma-gap-xs);white-space:nowrap;
+  }
+  /* A column must fit the date together with its leading С/По label. */
+  #refRoot[data-filter-sidebar] #reportShell .report-date-values {
+    grid-template-columns:repeat(auto-fit,minmax(min(100%, 100px),1fr));
+  }
+  #refRoot[data-filter-sidebar] #reportShell .date-label-pair > .date-field-trigger {padding-inline:24px 2px;font-size:12px}
+  #refRoot[data-filter-sidebar] #reportShell .date-label-pair > .date-section-label {left:5px;font-size:12px}
+  #refRoot[data-filter-sidebar] #reportShell .single-date .date-label-pair > .date-field-trigger {padding-inline-start:48px}
+}
+@media screen and (min-width:551px) {
+  #refRoot:not([data-filter-sidebar]) #reportShell .filter-options > [data-period-status] {
+    grid-area:2 / 1;
+    margin-block-start:calc(-1 * var(--figma-gap-xs));
+  }
+  #refRoot:not([data-filter-sidebar]) #reportShell .filter-content:has([data-period-status]:not([hidden])) .filter-periods {
+    align-content:start;
+  }
+}
+@media screen and (max-width:1150px) {
+  #refRoot:not([data-filter-sidebar]) #reportShell .filter-content {
+    grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"periods options" "dates dates" "shifts actions" "hint hint";
+  }
+  #refRoot #reportShell :is(.filter-periods,.filter-options) {gap:8px}
+}
+@media screen and (max-width:850px) {
+  #refRoot #reportShell {margin-block-start:8px}
+  #refRoot #reportShell .filter-fold > summary,
+  #refRoot #reportShell .filter-fold[open] > summary {grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}
+  #refRoot #reportShell .filter-summary {grid-column:1/-1;grid-row:2;order:0}
+  #refRoot:not([data-filter-sidebar]) #reportShell .filter-content {
+    grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"periods periods" "options options" "dates dates" "shifts actions" "hint hint";
+    padding-inline:12px;
+  }
+}
+@media screen and (max-width:550px) {
+  #refRoot:not([data-filter-sidebar]) #reportShell .filter-content {
+    grid-template-columns:minmax(0,1fr);grid-template-areas:"periods" "options" "dates" "shifts" "hint" "actions";
+  }
+  #refRoot #reportShell :is(.filter-options,.filter-periods,.report-dates) {grid-template-columns:minmax(0,1fr)}
+  #refRoot:not([data-filter-sidebar]) #reportShell .report-dates:not(.single-date) .report-date-values {
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));
+  }
+}
+
+@media screen {
+  #refRoot .period-calendar[open] {
+    width:min(328px,calc((100vw - 16px) / var(--desktop-ui-scale,1)));
+    max-height:calc((100dvh - 16px) / var(--desktop-ui-scale,1));
+    padding:var(--figma-gap-sm);
+    gap:var(--figma-gap-xs);
+    border:1px solid var(--border);
+    border-radius:10px;
+  }
+  #refRoot .period-calendar .cal-title {margin:0;color:var(--text);font-size:16px;line-height:22px}
+  #refRoot #sheet:has(.filter-list-dialog) h2 {
+    margin:0;color:var(--text);font-size:22px;line-height:28px;font-weight:600;
+  }
+  #refRoot .period-calendar :is(.cal-footer output,.cal-weekdays) {font-size:14px;line-height:20px}
+  #refRoot .period-calendar .cal-toolbar {grid-template-columns:32px minmax(0,1fr) 32px}
+  #refRoot .period-calendar .cal-toolbar button {min-height:32px;border-radius:6px}
+  #refRoot .period-calendar .cal-toolbar button:nth-child(2) {
+    background:transparent;border-color:transparent;color:var(--text);font-size:16px;
+  }
+  #refRoot .period-calendar :is(.cal-grid,.cal-weekdays) {column-gap:0}
+  #refRoot .period-calendar .cal-grid button {min-height:29px;border:0;font-size:13px}
+  #refRoot .period-calendar .cal-grid button[aria-pressed="true"] {background:var(--subtle);color:var(--accent)}
+  #refRoot .period-calendar .cal-grid button[aria-pressed="true"]:has(+button[aria-pressed="true"]):not(:nth-child(7n)) {border-start-end-radius:0;border-end-end-radius:0}
+  #refRoot .period-calendar .cal-grid button[aria-pressed="true"]+button[aria-pressed="true"]:not(:nth-child(7n+1)) {border-start-start-radius:0;border-end-start-radius:0}
+  #refRoot .period-calendar .cal-footer {padding-top:var(--figma-gap-xs);gap:var(--figma-gap-xs)}
+  #refRoot .period-calendar .cal-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--figma-gap-xs)}
+  #refRoot .period-calendar .cal-actions button {width:100%;min-width:0;min-height:32px}
+
+  #refRoot #sheet:has(.filter-list-dialog) {
+    width:min(620px,calc((100vw - 16px) / var(--desktop-ui-scale,1)));
+    /* The modal's containing block accounts for inherited CSS zoom. */
+    max-height:calc(100% - 16px / var(--desktop-ui-scale,1));
+    padding:clamp(12px,2vw,24px);border:1px solid var(--border);border-radius:10px;
+  }
+  #refRoot #sheet:has([data-sql-scroll-host="reference-work-options"]) {width:min(650px,calc((100vw - 16px) / var(--desktop-ui-scale,1)))}
+  #refRoot #sheet:has(.filter-list-dialog) #dialogBody {padding:0}
+  #refRoot #sheet .filter-list-dialog {display:grid;gap:8px}
+  #refRoot #sheet .filter-list-dialog > :is(output,p,.filter-search-label) {color:var(--muted);font-size:14px}
+  #refRoot #sheet .filter-search-label {margin-top:12px;font-weight:500}
+  #refRoot #sheet .filter-table-rows {display:grid;gap:4px;min-width:0;font-size:14px}
+  #refRoot #sheet .filter-table-rows select {margin:0;width:100%;min-width:0}
+  #refRoot #sheet .filter-list-dialog > input {
+    width:100%;height:42px;padding-inline:12px;border:1px solid var(--field-border);
+    border-radius:6px;background:var(--field-bg);color:var(--text);font-size:14px;
+  }
+  #refRoot #sheet .filter-list-actions {gap:10px}
+  #refRoot #sheet .filter-list-actions:is(:empty,[hidden]) {display:none}
+  #refRoot #sheet .filter-list-actions button {font-size:13px}
+  #refRoot #sheet .filter-checkboxes {padding:4px var(--figma-gap-xs);border:0}
+  #refRoot #sheet .filter-checkboxes label {padding:4px 0;gap:12px;min-height:42px;font-size:14px}
+  #refRoot[data-theme="light"] #sheet .filter-list-dialog > .filter-checkboxes:not([data-sql-scroll-host]) > label:hover {
+    background:var(--hover);
+  }
+  #refRoot #sheet .filter-checkboxes input {
+    appearance:none;flex:none;width:20px;height:20px;margin:0;
+    border:1px solid var(--field-border);border-radius:4px;background-color:var(--field-bg);
+  }
+  #refRoot #sheet .filter-checkboxes input:checked {
+    border-color:var(--accent-fill);background:var(--accent-fill) url("assets/figma/filter-check.png") center / 14px 14px no-repeat;
+  }
+  #refRoot #sheet .filter-checkboxes input:indeterminate {
+    border-color:var(--accent-fill);background:var(--accent-fill) linear-gradient(var(--field-bg),var(--field-bg)) center / 10px 2px no-repeat;
+  }
+  #refRoot #sheet .filter-checkboxes input:focus-visible {outline:2px solid var(--focus);outline-offset:1px}
+  #refRoot #sheet:has(.filter-list-dialog) form {
+    margin:16px 0 0;padding:16px 0 0;border-top:1px solid var(--border);
+    display:flex;justify-content:flex-end;gap:12px;
+  }
+  #refRoot #sheet:has(.filter-list-dialog) form button {min-width:min(112px,40%);min-height:36px}
+  #refRoot #sheet:has(.filter-list-dialog) form .filter-apply {min-width:min(168px,51%)}
+}
+@media (forced-colors:active) {
+  #refRoot #sheet .filter-checkboxes input {appearance:auto}
+}
+
+#refRoot #sheet .work-picker-row {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:var(--figma-gap-xs);
+}
+#refRoot #sheet .work-picker-toggle {
+  inline-size:2rem;
+  min-block-size:2rem;
+  padding:0;
+  font-size:1.25rem;
+}
+#refRoot #sheet .work-picker-toggle[aria-expanded="true"] {transform:rotate(90deg)}
+#refRoot #sheet .work-picker-branch {
+  margin-inline-start:var(--figma-gap-sm);
+  padding-inline-start:var(--figma-gap-sm);
+  border-inline-start:1px solid var(--border);
+}
+#refRoot #sheet :is(.work-picker-row, .work-picker-branch) :is(label, p) {overflow-wrap:anywhere}
+#refRoot #sheet .work-picker-member {padding-block:var(--figma-gap-xs)}

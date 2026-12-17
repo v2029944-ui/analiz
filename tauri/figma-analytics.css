@@ -1,0 +1,571 @@
+/* Analytics detail pages use the same fields and result nodes as the SQLite views. */
+#refRoot {--figma-analytics-field-radius:8px}
+:root[data-theme="dark"][data-palette="neon"] {
+  --figma-analytics-secondary-bg:#243440;
+  --figma-analytics-secondary-border:#53677c;
+  --figma-analytics-secondary-ink:#d6e4f0;
+  --figma-analytics-field-border:#46586f;
+}
+#refNative[data-panel] .detail-workspace:is(.panel,.view.active) {
+  padding:0; margin:0; background:transparent; border:0; box-shadow:none;
+  display:flex; flex-direction:column; gap:clamp(14px,1.65vw,24px);
+}
+#refNative[data-panel] .detail-workspace > :is(.detail-local-note,.detail-footnote) {
+  margin:0; color:var(--muted); font-size:var(--body-size,1rem);
+}
+#refNative[data-panel] .detail-workspace :is(.detail-settings,.detail-empty,.detail-example,.detail-comparison-totals) {
+  min-width:0; margin:0; padding:clamp(16px,1.67vw,24px);
+  background:var(--surface); border:1px solid var(--border); border-radius:8px;
+}
+#refNative[data-panel] .detail-settings {display:grid;gap:16px}
+#refNative[data-panel] .detail-settings > :is(p,fieldset,.extended-filters,.sectionbar,.section-filter-row,.changes-filters) {margin:0}
+#refNative[data-panel] .detail-workspace .detail-empty {
+  min-height:clamp(160px,14.5vw,208px);display:flex;flex-flow:column;justify-content:flex-start;gap:12px;
+}
+#refNative[data-panel] .detail-empty[hidden],#refNative .detail-workspace [hidden] {display:none!important}
+#refNative[data-panel] .detail-workspace :is(.detail-empty,.detail-example,.detail-comparison-totals) h3 {
+  font-size:1.25rem;font-weight:600;color:var(--text);margin:0;
+}
+#refNative[data-panel] .detail-empty p {font-size:1rem;color:var(--muted);margin:0}
+#refNative[data-panel] .detail-empty-actions {display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:auto}
+#refNative[data-panel] .detail-empty-actions button {width:auto;min-height:40px}
+#refNative[data-panel] .detail-empty-actions .detail-primary {
+  color:var(--on-accent);background:var(--accent-fill);border-color:var(--accent-fill);
+}
+#refNative[data-panel] .detail-example-link {
+  align-self:start;justify-self:start;width:auto;border:0;background:transparent;padding:4px 0;color:var(--accent);cursor:pointer;
+}
+#refNative .detail-empty-actions .detail-example-link {margin-inline-start:auto}
+#refNative .detail-workspace[data-example=open] > :not(.detail-example) {display:none!important}
+#refNative[data-panel] .detail-example {display:grid;gap:16px}
+#refNative[data-panel] .detail-example > .detail-example-link {justify-self:end}
+#refNative .detail-example p {margin:0;color:var(--muted)}
+#refNative .detail-example .segmented {width:fit-content}
+#refNative .detail-example .segmented [aria-pressed=true] {background:var(--selected);color:var(--accent)}
+#refNative .detail-example-plot svg {display:block;width:100%;max-height:330px}
+#refNative .detail-example-plot svg text {fill:var(--muted);font-size:13px}
+#refNative .demo-grid {stroke:var(--border)}
+#refNative .demo-current {stroke:var(--accent);fill:var(--accent);stroke-width:2}
+#refNative .demo-base {stroke:var(--muted);fill:var(--muted);stroke-width:2}
+#refNative line.demo-base {stroke-dasharray:6 4}
+#refNative .detail-legend {display:flex;flex-wrap:wrap;gap:24px}
+#refNative .detail-legend span::before {content:'';display:inline-block;width:20px;margin-right:8px;vertical-align:middle;border-top:3px solid var(--accent)}
+#refNative .detail-legend span+span::before {border-top:3px dashed var(--muted)}
+#refNative .detail-example-scroll {overflow:auto}
+#refNative .detail-example-scroll table {width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+#refNative .detail-example-scroll :is(td,th) {text-align:start;padding:.7rem;border-bottom:1px solid var(--border)}
+#refNative[data-panel] .detail-workspace > .detail-date-scope {margin:0}
+#refNative[data-panel]:not([data-panel=comparison]) .detail-workspace > .detail-date-scope {display:none}
+#refNative[data-panel] .detail-workspace[data-empty] > :is(.chart-and-filter,#kpis,#comparisonTable,#comparisonCharts,#comparisonDynamics,#contributions,#usualResults,#regularityResults,#structureResults,.change-pagination,#changesSummary) {display:none}
+#refNative #changes[data-empty] > :is(.panel:has(>#changesResults),#changesSummary+p) {display:none}
+#refNative[data-panel] .detail-workspace[data-empty=database] > :is(#comparisonCoverage,#comparisonHelp,#changesWarnings,#usualCoverage,#regularityCoverage),
+#refNative[data-panel] .detail-workspace[data-empty=selection] > :is(#comparisonCoverage,#usualCoverage,#regularityCoverage) {display:none}
+#refNative[data-panel] .detail-workspace > :is(div,p):empty {display:none}
+#refNative[data-panel] .detail-workspace .quick-help {max-width:none;margin:0}
+#refNative[data-panel] .detail-workspace .quick-help > summary {color:var(--accent);font-size:1rem}
+#refNative[data-panel] .detail-workspace :is(input[type=checkbox]:not(.desktop-switch),input[type=radio]) {
+  appearance:auto;inline-size:20px!important;block-size:20px!important;min-inline-size:20px!important;min-block-size:20px!important;
+  padding:0;margin:0;flex:0 0 20px;accent-color:var(--accent);
+}
+#refNative[data-panel] .detail-workspace label:has(>input[type=checkbox]) {
+  display:flex;flex-flow:row;align-items:center;justify-content:flex-start;gap:10px;
+}
+#refNative[data-panel=chartPanel] #chartPanel .detail-settings > .sectionbar {
+  position:static;display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(clamp(25% - var(--figma-gap-sm),18rem,100%),1fr));
+  align-items:start;align-content:start;gap:var(--figma-gap-sm);padding:0;background:none;border:0;
+}
+#refNative[data-panel=chartPanel] #chartPanel .detail-settings .sectionbar > :first-child {display:none}
+#refNative[data-panel=chartPanel] #chartPanel :is(.chart-presentation,.chart-view-controls) {display:contents}
+#refNative[data-panel=chartPanel] #chartPanel :is(.chart-presentation,.chart-view-controls) > :is(label,fieldset,div) {
+  min-width:0;max-width:none;width:100%;
+}
+#refNative[data-panel=chartPanel] #chartPanel :is(.chart-presentation,.chart-view-controls) label {font-size:var(--figma-label-size);font-weight:600}
+#refNative[data-panel=chartPanel] #chartPanel fieldset[data-chart-choice] {min-width:0;margin:0;padding:0;border:0}
+#refNative[data-panel=chartPanel] #chartPanel :is(#chartViewLabel,#chartMetricsCaption,fieldset[data-chart-choice] > legend,.chart-range-field > span) {
+  margin:0 0 var(--field-gap);padding:0;font-size:var(--figma-label-size);line-height:var(--label-leading);font-weight:600;
+}
+#refNative[data-panel=chartPanel] #chartPanel .chart-range-field {min-width:0}
+.chart-period-host {position:relative}
+.chart-period-guide {pointer-events:none;stroke:var(--accent);stroke-width:1;stroke-dasharray:4 3}
+.chart-period-tooltip {
+  position:absolute;z-index:2;pointer-events:none;
+  inline-size:min(22rem,calc(100% - 16px));overflow:auto;overscroll-behavior:contain;
+  padding:var(--figma-gap-xs) var(--figma-gap-sm);border:1px solid var(--field-border);
+  border-radius:var(--radius-control);background:var(--surface);color:var(--text);
+  box-shadow:var(--shadow-panel);font-size:var(--figma-small-size);
+}
+.chart-period-tooltip[data-scrollable] {pointer-events:auto}
+.chart-period-tooltip > strong {display:block;margin-block-end:var(--figma-rule)}
+.chart-period-tooltip > p {margin:var(--figma-gap-xs) 0 0;color:var(--warning)}
+.chart-period-tooltip > div {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--figma-gap-xs)}
+.chart-period-tooltip > div > i {width:.55em;height:.55em;border-radius:50%}
+.chart-period-tooltip > div > b {font-variant-numeric:tabular-nums}
+@media print {.chart-period-tooltip,.chart-period-guide {display:none}}
+#refNative[data-panel=chartPanel] #chartPanel :is(#chartOrgScopeLabel,#chartTablePeriods) {grid-column:1}
+#refNative[data-panel=chartPanel] #chartPanel[data-empty]:not([data-example=open])
+  :is(#chartHeightLabel,#chartPeriodSpacingLabel,#chartOrientationLabel,#chartReadGuide) {display:none}
+#refNative[data-panel=chartPanel] #chartPanel .chart-range-field > span {
+  display:flex;align-items:baseline;justify-content:space-between;gap:var(--figma-gap-xs);
+}
+#refNative[data-panel=chartPanel] #chartPanel .chart-range-field [aria-hidden=true] {flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
+#refNative[data-panel=chartPanel] #chartPanel .chart-range-field input {
+  appearance:auto;display:block;width:100%;min-width:0;height:var(--tool-control-height);min-height:0;
+  margin:0;padding:0;background:transparent;border:0;accent-color:var(--accent);cursor:ew-resize;
+}
+@supports selector(input::-webkit-slider-thumb) {
+  #refNative[data-panel=chartPanel] #chartPanel .chart-range-field input {
+    --spacing-track-height:.375rem;
+    --spacing-thumb-size:1rem;
+    appearance:none;
+  }
+  #refNative[data-panel=chartPanel] #chartPanel .chart-range-field input:focus {outline:none}
+  #refNative[data-panel=chartPanel] #chartPanel .chart-range-field input::-webkit-slider-runnable-track {
+    height:var(--spacing-track-height);border-radius:var(--radius-pill);
+    background:linear-gradient(to right,var(--accent-fill) var(--chart-range-progress,0%),var(--field-border) var(--chart-range-progress,0%));
+  }
+  #refNative[data-panel=chartPanel] #chartPanel .chart-range-field input::-webkit-slider-thumb {
+    appearance:none;width:var(--spacing-thumb-size);height:var(--spacing-thumb-size);
+    margin-top:calc((var(--spacing-track-height) - var(--spacing-thumb-size)) / 2);
+    border-radius:50%;background:var(--accent-fill);
+  }
+  #refNative[data-panel=chartPanel] #chartPanel .chart-range-field input:focus-visible::-webkit-slider-thumb {
+    outline:2px solid var(--focus);outline-offset:3px;
+  }
+  @media (forced-colors:active) {
+    #refNative[data-panel=chartPanel] #chartPanel .chart-range-field input::-webkit-slider-runnable-track {border:1px solid CanvasText}
+    #refNative[data-panel=chartPanel] #chartPanel .chart-range-field input::-webkit-slider-thumb {forced-color-adjust:none;background:Highlight}
+    #refNative[data-panel=chartPanel] #chartPanel .chart-range-field input:focus-visible::-webkit-slider-thumb {outline-color:Highlight}
+  }
+}
+#refNative[data-panel=chartPanel] #chartPanel :is(#chartNotes > summary,.detail-example-link) {color:var(--accent);font-size:var(--figma-label-size);font-weight:600;text-decoration:underline;text-underline-offset:.15em;cursor:pointer}
+#refNative[data-panel=chartPanel] #chartPanel .chart-coverage-switch {
+  align-self:end;justify-self:start;min-height:var(--control-height);font-size:var(--figma-label-size);cursor:pointer;
+}
+#refNative[data-panel] .detail-workspace .detail-settings .extended-filters {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:16px;align-items:start;padding:0;border:0;background:transparent;
+}
+#refNative[data-panel] .detail-settings .extended-filters > :is(label,fieldset,div) {min-width:0;max-width:100%;width:100%}
+#refNative[data-panel] .detail-workspace .pattern-window {display:flex;flex-flow:column;gap:6px;align-items:start}
+#refNative[data-panel] .detail-workspace .pattern-window label {width:100%}
+#refNative[data-panel] .detail-workspace .pattern-window input {max-width:10rem}
+#refNative #changes.detail-workspace > .detail-settings > h2 {display:none}
+#refNative .detail-workspace > .detail-settings .change-sensitivity {margin:0}
+#refNative .detail-workspace :is(.change-pagination,.quick-help,.detail-footnote) {min-width:0}
+@media(max-width:740px) {
+  #refNative .detail-empty-actions .detail-example-link {margin-inline-start:0}
+}
+@media (max-width:420px) {
+  #refNative[data-panel=chartPanel] #chartPanel > .detail-settings {padding-inline:var(--figma-gap-xs)}
+}
+#refRoot #toolsPage #refComparisonModes {
+  background:transparent;border:0;padding:0;gap:4px;
+}
+#refRoot #toolsPage :is(#refComparisonModes,.pattern-window .button-row) button {
+  border:0;background:transparent;color:var(--muted);min-height:32px;font-weight:500;
+}
+#refRoot #toolsPage :is(#refComparisonModes,.pattern-window .button-row) button[aria-pressed=true] {
+  color:var(--accent);background:var(--selected);
+}
+#refNative[data-panel] .detail-workspace :is(.detail-local-note,.detail-footnote,.detail-empty p,.detail-settings > p) {font-weight:400}
+#refNative[data-panel] #regularityPanel .extended-filters {grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));align-items:end}
+#refNative[data-panel] #regularityPanel[data-empty=database] .detail-empty h3,
+#refNative[data-panel] #regularityPanel[data-empty=range] .detail-empty h3 {color:var(--warning)}
+#refNative .detail-custom-window {color:var(--muted);font-size:.83rem;margin-block-start:var(--figma-gap-sm)}
+#refNative .detail-custom-window summary {cursor:pointer}
+#refNative .detail-custom-window label {display:grid;gap:var(--figma-gap-xs);max-width:12rem}
+#refNative[data-panel] #comparison .detail-settings {display:flex;align-items:center;flex-wrap:wrap;gap:16px;min-height:7rem}
+#refNative[data-panel] #comparison .detail-settings > .section-filter-row {display:flex;max-inline-size:100%}
+#refNative[data-panel] #comparison .detail-settings > .detail-date-scope {margin:0 auto;align-items:center}
+#refNative #comparisonUpdateStatus {min-inline-size:13em;min-block-size:1lh;color:var(--muted)}
+/* On first entry, the help and contribution sections belong below the pending results. */
+#refNative[data-panel=comparison] #comparison:has(> #comparisonTable:empty[aria-busy=true])
+  > :is(#comparisonHelp,.quick-help,#contributions,#comparisonDynamics) {visibility:hidden}
+#refNative[data-panel] #comparison .detail-settings > #refComparisonDates {margin:0}
+#refNative[data-panel] #comparison .detail-settings > #orgComparisonFilters {flex:1 1 15rem}
+#refNative[data-panel] #comparison .detail-settings:has(#refComparisonDates details[open]) {align-items:flex-start}
+#refNative[data-panel] #comparison .detail-settings [data-edit-base] {color:var(--text);cursor:pointer}
+#refNative[data-panel] .detail-comparison-totals td:not(:first-child),
+#refNative[data-panel] .detail-comparison-totals th:not(:first-child) {text-align:right}
+#refNative[data-panel] #comparison:has(#referenceComparisonTotals:not([hidden])) #kpis {display:none}
+#refNative[data-panel] #comparison .detail-comparison-options {flex:1 1 19rem;max-width:28rem;margin:0}
+#refNative[data-panel] #comparison[data-empty] .detail-comparison-options,
+#refNative[data-panel] #usualPanel[data-empty] .extended-filters > fieldset:has(#usualMetrics),
+#refNative[data-panel] #usualPanel[data-empty] > #usualCoverage,
+#refNative[data-panel] #regularityPanel[data-empty] > #regularityCoverage {display:none}
+#refNative[data-panel] #usualPanel .detail-empty-actions .detail-primary {
+  color:var(--accent);background:transparent;border-color:transparent;
+}
+#refNative[data-panel] #usualPanel .detail-empty-actions .detail-primary:hover {text-decoration:underline}
+@media (min-width:741px) {
+  #refNative[data-panel] #usualPanel .extended-filters {grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))}
+  #refNative[data-panel] #structurePanel .detail-settings {
+    align-content:start;
+    padding-inline:calc(var(--figma-panel-inset) - var(--figma-compact-rule-height));
+  }
+  #refNative[data-panel] #structurePanel .detail-settings .extended-filters {
+    display:grid;
+    grid-template-columns:minmax(0,392fr) minmax(0,392fr) minmax(0,496fr);
+    gap:var(--figma-section-gap);
+  }
+  #refNative[data-panel] #structurePanel .detail-settings > p {margin-block-end:var(--figma-gap-xs)}
+  #refNative[data-panel=chartPanel] #chartPanel > .detail-settings {
+    margin-block-start:calc(var(--figma-gap-xs) / 4);
+    padding-block-start:calc(var(--figma-panel-inset) - var(--figma-filter-corner));
+  }
+  #refNative[data-panel] #comparison .detail-settings {
+    --figma-comparison-controls-height:112px;
+    min-height:var(--figma-comparison-controls-height);
+  }
+  #refNative[data-panel] #comparison .detail-settings [data-edit-base] {
+    --figma-comparison-edit-width:158px;
+    display:grid;place-items:center;inline-size:max-content;min-inline-size:var(--figma-comparison-edit-width);
+    min-height:var(--figma-control-height);padding-inline:var(--figma-gap-sm);
+    background:var(--figma-analytics-secondary-bg,var(--field-bg));
+    border:1px solid var(--figma-analytics-secondary-border,var(--border));
+    color:var(--figma-analytics-secondary-ink,var(--text));border-radius:var(--figma-filter-corner);
+    list-style:none;font-size:var(--figma-label-size);font-weight:500;
+  }
+  #refNative[data-panel] #comparison .detail-settings [data-edit-base]::-webkit-details-marker {display:none}
+  #refNative #referenceComparisonTotals {min-height:246px}
+  #refNative #referenceContributionPreview {min-height:204px}
+  #refNative #referenceComparisonTotals .detail-example-scroll :is(th,td) {
+    border:0;padding:var(--figma-gap-xs) 0;background:transparent;
+  }
+  #refNative #referenceComparisonTotals .detail-example-scroll th {font-weight:400;color:var(--muted)}
+  #refNative[data-panel=chartPanel] #chartPanel .quick-help > summary {
+    inline-size:fit-content;min-height:var(--figma-inline-control);
+    padding-inline:var(--figma-gap-xs);list-style:none;text-decoration:underline;
+  }
+  #refNative[data-panel=chartPanel] #chartPanel .quick-help > summary::-webkit-details-marker {display:none}
+}
+#refNative[data-panel] #changes .detail-settings > .changes-filters {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:end}
+#refNative[data-panel] #changes .detail-settings > .detail-date-scope {display:none}
+#refNative[data-panel] #changes .changes-thresholds input {
+  appearance:textfield;
+  min-height:var(--figma-field-height);
+  padding-inline:calc(var(--figma-gap-sm) + var(--figma-compact-rule-height));
+  font-size:var(--figma-label-size);font-weight:400;
+  background:var(--field-bg);border-radius:var(--figma-analytics-field-radius);
+}
+#refNative[data-panel] #changes .changes-thresholds input:not(:focus-visible) {
+  border-color:var(--figma-analytics-field-border,var(--field-border));
+}
+#refNative[data-panel] #changes .changes-thresholds input::-webkit-inner-spin-button,
+#refNative[data-panel] #changes .changes-thresholds input::-webkit-outer-spin-button {appearance:none;margin:0}
+#refNative[data-panel] #changes .detail-history-note {
+  position:relative;display:grid;align-content:start;gap:var(--figma-gap);
+  border:1px solid var(--border);background:var(--surface);border-radius:var(--figma-panel-radius,8px);
+  padding:var(--figma-panel-inset);margin:0;color:var(--muted);
+}
+#refNative[data-panel] #changes .detail-history-note > p {margin:0;font-size:var(--figma-label-size)}
+#refNative[data-panel] #changes .detail-history-note > p:first-child {font-size:var(--figma-body-size)}
+#refNative[data-panel] #changes #changesMoreOptions {margin:0}
+/* While working in these filters, anchor to the options rather than the changing results. */
+#refNative[data-panel=changes] #changes:has(#changesMoreOptions[open]:focus-within) > :not(#changesMoreOptions) {
+  overflow-anchor:none;
+}
+#refNative[data-panel] #changes #changesMoreOptions > summary {
+  width:fit-content;color:var(--accent);font-weight:500;font-size:var(--figma-label-size);
+}
+#refNative[data-panel] #changes #changesWarnings:empty {display:none}
+#refNative[data-panel] #changes[data-empty=filtered] #changesSummary {display:grid}
+@media(max-width:740px) {
+  #refNative[data-panel] #regularityPanel .extended-filters,
+  #refNative[data-panel] #changes .detail-settings > .changes-filters {grid-template-columns:minmax(0,1fr)}
+  }
+#refNative .detail-workspace[data-example=open] > :is(.detail-local-note,.detail-history-note) {display:block!important}
+#refNative .detail-workspace[data-example=open] > .detail-settings {display:grid!important}
+#refNative #chartPanel[data-example=open] .chart-mode-controls {display:none!important}
+#refNative .detail-example {position:relative}
+#refNative .detail-example > .detail-example-link {position:absolute;top:16px;right:24px}
+#refNative .detail-example > h3 {padding-inline-end:10rem}
+#refNative .detail-demo-modes {display:flex;gap:4px;flex-wrap:wrap}
+#refNative .detail-demo-modes button {border:none;min-height:32px;background:transparent;color:var(--muted)}
+#refNative .detail-demo-modes [aria-pressed=true] {background:var(--selected);color:var(--accent)}
+#refNative .detail-legend {margin-block-end:14px}
+#refNative .demo-base {stroke:var(--chart-compare,#a9b8f6);fill:var(--chart-compare,#a9b8f6)}
+#refNative .detail-legend span+span::before {border-color:var(--chart-compare,#a9b8f6)}
+@media(min-width:741px) {
+  #refNative[data-panel] .detail-workspace {
+    --figma-detail-note-inset: 4px;
+    --figma-detail-empty-frequency-height: 230px;
+    --figma-detail-empty-action-inset: 33px;
+    --figma-deviations-action-gap: 159px;
+    --figma-deviations-link-width: 149px;
+    --figma-deviations-reports-width: 153px;
+    --figma-frequency-reports-width: 221px;
+    --figma-frequency-period-width: 147px;
+  }
+  #refNative[data-panel] .detail-workspace > .detail-local-note:first-child {
+    margin-block-start:var(--figma-detail-note-inset);
+  }
+  #refNative[data-panel] .detail-workspace > .detail-local-note:first-child + .detail-settings {
+    margin-block-start:calc(var(--figma-detail-note-inset) / 2);
+  }
+  #refNative[data-panel] #chartPanel:is(:not([data-empty]),[data-example=open]):has(#dataTable[hidden]) .detail-settings {min-height:232px}
+  #refNative[data-panel] #regularityPanel .detail-empty {min-height:var(--figma-detail-empty-frequency-height)}
+  #refNative[data-panel] :is(#usualPanel,#regularityPanel) .detail-empty {padding-block-end:var(--figma-detail-empty-action-inset)}
+  #refNative[data-panel] :is(#usualPanel,#regularityPanel) .detail-empty-actions button {
+    padding-inline:var(--figma-gap-sm);white-space:nowrap;
+    font-size:var(--figma-label-size);line-height:var(--figma-heading-size);
+  }
+  #refNative[data-panel] #usualPanel .detail-empty-actions {column-gap:var(--figma-deviations-action-gap)}
+  #refNative[data-panel] #usualPanel .detail-empty-actions .detail-primary {
+    inline-size:var(--figma-deviations-link-width);min-height:var(--figma-inline-control);text-align:start;
+  }
+  #refNative[data-panel] #usualPanel .detail-empty-actions .secondary {inline-size:var(--figma-deviations-reports-width)}
+  #refNative[data-panel] #regularityPanel .detail-empty-actions .detail-primary {inline-size:var(--figma-frequency-reports-width)}
+  #refNative[data-panel] #regularityPanel .detail-empty-actions .secondary {inline-size:var(--figma-frequency-period-width)}
+  #refNative[data-panel] :is(#usualPanel,#regularityPanel) .detail-empty-actions .secondary {
+    min-height:var(--figma-control-height);padding-block:var(--figma-rule);
+    font-weight:500;border-radius:var(--figma-filter-corner);
+    background:var(--figma-analytics-secondary-bg,var(--field-bg));
+    border-color:var(--figma-analytics-secondary-border,var(--border));
+    color:var(--figma-analytics-secondary-ink,var(--text));
+  }
+  #refNative[data-panel] :is(#usualPanel,#regularityPanel) .detail-empty:not([hidden]) ~ .quick-help {
+    margin-block-start:var(--figma-gap-sm);
+  }
+  #refNative[data-panel] :is(#usualPanel,#regularityPanel) .quick-help > summary {
+    inline-size:fit-content;min-height:var(--figma-inline-control);
+    padding-inline:var(--figma-gap-xs);list-style:none;text-decoration:underline;
+  }
+  #refNative[data-panel] :is(#usualPanel,#regularityPanel) .quick-help > summary::-webkit-details-marker {display:none}
+  #refNative[data-panel] #changes .detail-settings {
+    min-height:284px;
+    align-content:start;
+    margin-block-start:0;
+    row-gap:calc(var(--figma-section-gap) + 2 * var(--figma-compact-rule-height));
+    padding-inline:calc(var(--figma-panel-inset) - var(--figma-compact-rule-height));
+    padding-block-start:calc(var(--figma-panel-inset) - var(--figma-compact-rule-height));
+  }
+  #refNative[data-panel] #changes .detail-settings > .changes-filters {
+    grid-template-columns:minmax(0,420fr) minmax(0,420fr) minmax(0,440fr);
+    gap:var(--figma-section-gap);
+  }
+  #refNative[data-panel] #changes .detail-settings > p:last-child {
+    margin-block-start:var(--figma-filter-corner);
+    font-size:var(--figma-label-size);line-height:var(--figma-line);
+  }
+  #refNative[data-panel] #changes .detail-empty {min-height:202px}
+  #refNative[data-panel] #changes .detail-history-note {
+    min-height:144px;padding-block-start:var(--figma-filter-inset);
+  }
+  #refNative[data-panel] #changes .detail-history-note > .detail-example-link {
+    position:absolute;inset-block-start:-20px;inset-inline-end:var(--figma-gap-xs);
+    min-width:320px;min-height:var(--figma-control-height);padding-inline:var(--figma-gap-sm);
+    text-align:start;text-decoration:underline;font-size:var(--figma-label-size);font-weight:500;
+  }
+}
+@media(max-width:740px) {
+  #refNative .detail-example > .detail-example-link {position:static}
+  #refNative .detail-example > h3 {padding:0}
+}
+#refNative #referenceContributionPreview dl {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:12px 20px;margin:16px 0 0}
+#refNative #referenceContributionPreview dd {margin:0;text-align:end;font-variant-numeric:tabular-nums}
+
+#refNative[data-panel] #comparison > .sectionbar {display:none}
+#refNative .detail-example-scroll th {background:var(--subtle);font-weight:500}
+#refNative #chartPanel .detail-example-scroll :is(td,th):nth-child(n+2):nth-child(-n+4),
+#refNative #changes .detail-example-scroll :is(td,th):nth-child(n+3) {text-align:right}
+
+#refNative :is(#dataTable,#structureResults) .table :is(th,td) {text-align:end}
+#refNative :is(#dataTable,#structureResults) .table :is(th,td):first-child,
+#refNative .chart-departments-by-period :is(th,td):nth-child(2) {text-align:start}
+@media screen {
+ #refNative :is(#dataTable,#chartOrgTotals,#structureResults,#comparison,#changesResults,#usualResults,#regularityResults)
+ .table-scroll > .table > :is(thead,tbody) > tr > :first-child:not([colspan]) {
+  position:sticky;inset-inline-start:0;background:var(--chart-row-background,var(--field-bg));z-index:1;
+  max-inline-size:min(42vw,22rem);overflow-wrap:anywhere;white-space:normal
+ }
+ #refNative :is(#dataTable,#chartOrgTotals,#structureResults,#comparison,#changesResults,#usualResults,#regularityResults)
+ .table-scroll > .table > thead > tr > :first-child {
+  background:var(--subtle)
+ }
+}
+#refNative .chart-work-table .chart-detail-group {--chart-row-background:var(--subtle);background:var(--subtle)}
+#refNative :is(#dataTable,#structureResults) :is(.service-link,.chart-group-toggle) {color:var(--text)}
+#refNative :is(#dataTable,#structureResults) :is(.service-link,.chart-group-toggle):is(:hover,:focus-visible) {color:var(--accent);text-decoration:underline}
+#refNative #chartPanel .chart-legend {max-height:none;overflow:visible}
+#refNative #chartPanel .chart-legend span {max-width:min(100%,30ch);white-space:normal;overflow-wrap:anywhere}
+#refNative #chartPanel .chart-legend[style*="--legend-columns"] {
+ display:grid;grid-template-columns:repeat(var(--legend-columns),minmax(0,1fr));align-items:start
+}
+#refNative .chart-ranking-row {grid-template-columns:minmax(0,min(24%,16rem)) minmax(0,1fr) max-content}
+#refNative .structure-table-help {margin-block:var(--figma-gap-sm);color:var(--muted)}
+#refNative .structure-table-help > summary {cursor:pointer}
+@media (max-width:740px) {
+ #refNative .chart-ranking-row {grid-template-columns:minmax(0,1fr) max-content}
+}
+
+/* Shared controls and result surfaces for the desktop analytics tabs. */
+#refNative .detail-workspace:not(#changes) .analysis-choice-field {min-width:0}
+#refNative .detail-workspace:not(#changes) .analysis-choice-caption,
+#refNative #usualPanel .pattern-window > span {
+  display:block;margin-block-end:var(--field-gap);font-size:var(--figma-label-size);font-weight:600;line-height:var(--label-leading);
+}
+#refNative #usualPanel .pattern-window {gap:0;align-items:stretch}
+#refNative .detail-workspace:not(#changes) .extended-filters :is(label,.pattern-window,fieldset) {min-width:0}
+#refNative :is(#usualPanel,#regularityPanel) .detail-settings :is(input[type=number],input[type=search],select),
+#refNative #comparison .period-dynamics-choice .sel {
+  height:var(--tool-control-height);min-height:0;border-radius:var(--tool-button-radius);
+}
+#refNative #regularityPanel label:has(> #regularityUseBaseline) {min-height:var(--tool-control-height);align-self:end}
+#refNative #comparison .detail-comparison-options,
+#refNative #usualPanel .extended-filters > fieldset:has(#usualMetrics) {padding:0;border:0}
+#refNative #usualPanel .extended-filters > fieldset:has(#usualMetrics) > legend,
+#refNative #comparison .detail-comparison-options > legend {
+  margin:0 0 var(--field-gap);padding:0;font-size:var(--figma-label-size);line-height:var(--label-leading);
+}
+#refRoot #toolsPage #refNative :is(.analysis-choice-bar,#usualMetrics,#comparisonMetrics,#chartMetrics) {
+  display:flex;gap:var(--figma-rule);flex-wrap:nowrap;min-height:var(--tool-control-height);
+  margin:0;padding:var(--figma-rule);background:var(--field-bg);border:1px solid var(--border);
+  border-radius:calc(var(--tool-button-radius) + var(--figma-rule));
+}
+#refRoot #toolsPage #refNative :is(.analysis-choice-bar > button,:is(#usualMetrics,#comparisonMetrics,#chartMetrics) .multi-choice) {
+  position:relative;display:flex;flex:1 1 auto;align-items:center;justify-content:center;
+  min-width:0;min-height:var(--tool-button-height);margin:0;padding:var(--figma-rule) var(--figma-gap-xs);
+  background:transparent;border:0;border-radius:var(--tool-button-radius);font-size:var(--figma-label-size);
+  color:var(--muted);line-height:1.2;font-weight:500;white-space:normal;text-align:center;cursor:pointer;
+}
+#refRoot #toolsPage #refNative :is(#usualMetrics,#comparisonMetrics,#chartMetrics) {flex-wrap:wrap}
+#refRoot #toolsPage #refNative :is(#usualMetrics,#comparisonMetrics,#chartMetrics) .multi-choice {
+  flex:1 0 auto;white-space:nowrap;overflow-wrap:normal;
+}
+#refRoot #toolsPage #refNative :is(.analysis-choice-bar > button[aria-pressed=true],:is(#usualMetrics,#comparisonMetrics,#chartMetrics) .multi-choice:has(:checked)) {
+  background:var(--selected);color:var(--accent);
+}
+#refRoot #toolsPage #refNative :is(.analysis-choice-bar > button:not([aria-pressed=true]):enabled,:is(#usualMetrics,#comparisonMetrics,#chartMetrics) .multi-choice:not(:has(:checked))):hover {
+  background:var(--hover);color:var(--text);
+}
+#refRoot #toolsPage #refNative :is(#usualMetrics,#comparisonMetrics,#chartMetrics) input[type=checkbox] {
+  position:absolute;inset:0;inline-size:100%!important;block-size:100%!important;
+  min-inline-size:0!important;min-block-size:0!important;margin:0;opacity:0;cursor:pointer;
+}
+#refRoot #toolsPage #refNative :is(.analysis-choice-bar > button:focus-visible,:is(#usualMetrics,#comparisonMetrics,#chartMetrics) .multi-choice:has(:focus-visible)) {
+  outline:2px solid transparent;outline-offset:-2px;box-shadow:inset 0 0 0 2px var(--focus);
+}
+@media(forced-colors:active) {
+  #refRoot #toolsPage #refNative :is(.analysis-choice-bar > button[aria-pressed=true],:is(#usualMetrics,#comparisonMetrics,#chartMetrics) .multi-choice:has(:checked)) {outline:1px solid Highlight;outline-offset:-1px}
+  #refRoot #toolsPage #refNative :is(.analysis-choice-bar > button:focus-visible,:is(#usualMetrics,#comparisonMetrics,#chartMetrics) .multi-choice:has(:focus-visible)) {outline:2px solid Highlight;outline-offset:-2px}
+}
+#refRoot #toolsPage #refNative #chartMetrics .multi-choice {
+  font-size:var(--tool-button-font-size);padding-inline:var(--figma-rule);
+}
+#refNative #chartTablePeriodPager .sql-pager {min-height:var(--tool-control-height);margin:0}
+
+@media screen {
+  #refNative .detail-workspace:not(#changes) :is(.metric-table,.metric-chart,#structureResults > .metric-plot) {
+    min-width:0;margin-block:var(--figma-gap-sm);padding:var(--figma-gap);
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--tool-button-radius);
+  }
+  #refNative #comparison .period-dynamics .metric-plot {margin-block-start:var(--figma-gap-sm)}
+  #refNative .detail-workspace:not(#changes) :is(.metric-table,.metric-chart) > h3 {
+    margin:0 0 var(--figma-gap-sm);font-size:var(--figma-label-size);font-weight:600;
+  }
+  #refNative .detail-workspace:not(#changes) .metric-table > .table-scroll {
+    border:1px solid var(--border);border-radius:var(--radius-control);
+  }
+  #refNative .detail-workspace:not(#changes) .metric-table :is(th,td) {
+    padding:var(--figma-gap-xs) var(--figma-gap-sm);line-height:1.35;
+  }
+  #refNative .detail-workspace:not(#changes) .metric-table thead th {
+    color:var(--text);background:var(--subtle);font-weight:600;overflow-wrap:normal;z-index:2;
+  }
+  #refNative .detail-workspace:not(#changes) .table-scroll > .table > thead > tr > :first-child {z-index:3}
+  #refNative .detail-workspace:not(#changes) .metric-table tbody > tr:not(.total-row,.chart-detail-group):nth-child(even) {
+    --chart-row-background:var(--field-bg);background:var(--chart-row-background);
+  }
+  #refNative .detail-workspace:not(#changes) .metric-table tbody > tr:not(.total-row,.chart-detail-group):hover {
+    --chart-row-background:var(--hover);background:var(--chart-row-background);
+  }
+  #refNative .detail-workspace:not(#changes) .metric-table .total-row {--chart-row-background:var(--selected)}
+  #refNative :is(#comparisonTable,#contributionResults,#usualResults,#regularityResults) .metric-table :is(th,td) {text-align:end}
+  #refNative :is(#comparisonTable,#contributionResults,#usualResults,#regularityResults) .metric-table :is(th,td):first-child {text-align:start}
+  #refNative :is(#usualResults,#regularityResults) .metric-table :is(th,td):last-child {text-align:start}
+  #refNative #regularityResults .metric-table thead th:first-child {width:clamp(11rem,17vw,17rem)}
+  #refNative .detail-workspace:not(#changes) :is(.metric-chart,#structureResults > .metric-plot) :is(.chart-plot-scroll,.horizontal-bar-scroll,.chart-ranking) {
+    background:var(--field-bg);border-radius:var(--radius-control);
+  }
+  #refNative #structureResults > .metric-plot .chart-ranking {padding:var(--figma-gap-sm)}
+  #refNative .detail-workspace:not(#changes) :is(#chartsContainer,.metric-table) > .button {
+    min-height:var(--tool-button-height);border-radius:var(--tool-button-radius);
+  }
+}
+
+#refRoot #toolsPage #refNative #comparison .period-dynamics-switch {flex-wrap:wrap;width:fit-content;max-width:100%}
+#refNative #comparison .period-dynamics .button.secondary {
+ min-height:var(--tool-button-height);width:fit-content;max-width:100%;
+ padding:var(--figma-rule) var(--figma-gap-sm);border-radius:var(--tool-button-radius);
+ font-size:var(--figma-label-size);font-weight:500;line-height:1.2;
+ background:var(--figma-analytics-secondary-bg,var(--field-bg));
+ border-color:var(--figma-analytics-secondary-border,var(--border));
+ color:var(--figma-analytics-secondary-ink,var(--text));
+}
+#refNative #comparison .period-dynamics .button.secondary:enabled:hover {background:var(--hover)}
+#refNative #comparison .period-dynamics-settings {
+ display:flex;flex-wrap:wrap;gap:var(--figma-gap-sm);align-items:end;flex:1 1 100%;min-width:0
+}
+#refNative #comparison .period-dynamics-settings > .analysis-choice-field {max-width:100%}
+#refNative #comparison :is(.period-dynamics-settings,.period-dynamics-switch,.period-dynamics)[hidden] {display:none}
+#refNative #comparison .period-dynamics-choice {
+ border:0;padding:0;margin:0;min-width:0;max-width:100%;flex:0 1 auto
+}
+#refNative #comparison .period-dynamics-choice .sel {width:100%;max-width:100%}
+#refNative #comparison .period-dynamics {
+ display:grid;grid-template-columns:minmax(0,1fr);gap:var(--figma-gap-sm);min-width:0;max-width:100%
+}
+#refNative #comparison .period-dynamics > p:empty {display:none}
+/* Keep both row identifiers visible when comparing the last columns. */
+@media screen {
+  #refNative #comparison .period-dynamics-points .table {
+    --step-width:6rem;
+  }
+  #refNative #comparison .period-dynamics-points .metric-table .table :is(th,td) {
+    padding-inline:calc(var(--figma-gap-sm) / 2);
+  }
+  #refNative #comparison .period-dynamics-points .table :is(th,td):first-child {
+    width:var(--step-width);min-width:var(--step-width);
+  }
+  #refNative #comparison .period-dynamics-points .table :is(th,td):nth-child(2) {
+    position:sticky;inset-inline-start:var(--step-width);z-index:1;
+    min-inline-size:6rem;max-inline-size:clamp(7rem,14vw,14rem);
+    text-align:start;white-space:normal;overflow-wrap:anywhere;
+    background:var(--chart-row-background,var(--field-bg));
+    box-shadow:inset -1px 0 var(--border);
+  }
+  #refNative #comparison .period-dynamics-points .table thead th:nth-child(2) {
+    background:var(--subtle);z-index:3;
+  }
+  #refNative #comparison .period-dynamics-points .table th:is(:nth-child(6),:nth-child(7),:nth-child(11),:nth-child(12)) {
+    white-space:normal;
+  }
+}
+.period-dynamics-totals,.period-dynamics-actions {margin-block-start:var(--figma-gap-sm)}
+.period-dynamics .chart-legend [data-period-role] {
+ max-width:min(100%,36ch);white-space:normal;overflow-wrap:anywhere
+}
+.period-dynamics .chart-legend [data-period-role]::before {
+ width:1.35em;height:0;border-radius:0;background:none;border-top:2px solid var(--series)
+}
+.period-dynamics .chart-legend [data-period-role="before"]::before {border-top-style:dashed}
+.period-dynamics .chart-line-cursor[data-period-role="before"] {fill:var(--surface);stroke-width:2}
+.period-dynamics .chart-period-tooltip > div {grid-template-columns:auto minmax(0,1fr)}
+.period-dynamics .chart-period-tooltip > div > b {
+ grid-column:2;white-space:normal;text-align:start;overflow-wrap:anywhere
+}
+
+@media print {
+  #printReport .period-dynamics-print {font-size:9pt;line-height:1.25}
+  #printReport .period-dynamics-print :is(th,td) {padding:3pt 2pt}
+  #printReport .period-dynamics-print th {overflow-wrap:normal}
+  #printReport .period-dynamics-print-points th:nth-child(2) {width:12%}
+  #printReport .period-dynamics-print-totals th:first-child {width:18%}
+  #printReport .period-dynamics-print-points td:is(:first-child,:nth-child(3),:nth-child(4),:nth-child(5),:nth-child(6),:nth-child(8),:nth-child(9),:nth-child(10),:nth-child(11)),
+  #printReport .period-dynamics-print-totals td:is(:nth-child(2),:nth-child(4),:nth-child(6),:nth-child(7)) {
+    white-space:nowrap;
+    overflow-wrap:normal;
+    font-variant-numeric:tabular-nums;
+  }
+}

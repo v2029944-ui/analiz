@@ -1,0 +1,611 @@
+/* Analysis 2.0. The native controls and plots continue to use the selected
+   palette. Keep the existing print document independent of the workspace. */
+@media screen {
+  #refRoot {
+    --rail: 222px;
+    --figma-header-height: 58px;
+    --figma-content-top: 20px;
+    --figma-screen-gap: 16px;
+    --figma-section-gap: 16px;
+    --figma-heading-size: 17px;
+    --figma-value-size: 30px;
+    --figma-filter-height: 52px;
+    --figma-row-height: 46px;
+    --figma-metric-height: 154px;
+    --figma-title-size: 26px;
+    --desktop-panel-border: color-mix(in srgb, var(--text) 13%, var(--surface));
+    --workspace-rule: color-mix(in srgb, var(--text) 10%, var(--surface));
+    --workspace-tint: color-mix(in srgb, var(--accent) 12%, var(--surface));
+    --workspace-radius: 14px;
+    --workspace-shadow: 0 2px 4px color-mix(in srgb, var(--shadow-color) 18%, transparent);
+    --workspace-blue: var(--plot-3);
+    --workspace-green: var(--accent-fill);
+  }
+  #refRoot[data-design="industrial"] { --workspace-radius: var(--radius-panel) }
+  #refRoot:is([data-palette="neon"],[data-palette="paper"],[data-palette="glass"]) {
+    --desktop-rise: var(--positive);
+    --desktop-fall: var(--negative);
+    & :is(#s1,#s2) :is(.up,.numeric-rise) { color: var(--desktop-rise); }
+    & :is(#s1,#s2) :is(.down,.numeric-fall) { color: var(--desktop-fall); }
+  }
+  #refRoot #sharedHeader .app-header { border-color: var(--workspace-rule) }
+  /* The error close button must not sit over Back on management pages. */
+  #refRoot[data-management-open] .desktop-notices {
+    inset-inline: 0;
+    margin-inline: auto;
+    max-width: min(32rem, 100% - 15rem);
+  }
+  #refRoot #sharedHeader .app-header .head-tools { gap: 10px }
+  #refRoot #sharedHeader .head-tools :is(.btn,.workspace-icon) {
+    border-radius: var(--radius-control);
+    font-size: 13px;
+    font-weight: 550;
+    gap: 8px;
+  }
+  #refRoot #sharedHeader .head-tools #refImport {
+    color: var(--on-accent);
+    background: var(--accent-fill);
+    border-color: var(--accent-fill);
+  }
+  #refRoot #sharedHeader .head-tools #refImport:hover { background: var(--accent-hover) }
+  #refRoot #sharedHeader .head-tools .source-state {
+    border-radius: var(--radius-control);
+    padding: 8px 10px;
+    gap: 7px;
+  }
+  #refRoot #sharedHeader .head-tools .source-state:hover { background: var(--hover); color: var(--text) }
+  #refRoot #sharedHeader .head-tools .source-state::before {
+    content: '';
+    background: currentColor;
+    flex: none;
+    height: 16px;
+    width: 16px;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' fill='none' stroke-width='1.8'%3E%3Cellipse cx='12' cy='5.5' rx='8' ry='3.5'/%3E%3Cpath d='M4 5.5v13a8 3.5 0 0 0 16 0v-13M4 12a8 3.5 0 0 0 16 0'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  #refRoot #sharedHeader .workspace-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: var(--header-muted);
+    padding: 0;
+    background: transparent;
+    cursor: pointer;
+    vertical-align: middle;
+  }
+  #refRoot #sharedHeader .workspace-icon:hover { color: var(--header-text); background: var(--hover) }
+  #refRoot #sharedHeader .workspace-icon:focus-visible,
+  #refRoot #desktopNavigation .workspace-link:focus-visible,
+  #refRoot #s1 .division-plot :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px }
+  #refRoot #desktopNavigation { display: contents }
+  #refRoot #sharedHeader #desktopNavigation :is(.rail-brand,.rail-section,.main-nav svg),
+  #refRoot #sharedHeader #navigationPlace { display: none }
+  #refRoot #sharedHeader .brand { min-width: 0 }
+  #refRoot #sharedHeader .brand-mark { background: var(--accent-fill); color: var(--on-accent) }
+  #refRoot #sharedHeader .head-tools #managementTabs { display: contents; }
+  #refRoot #sharedHeader .head-tools #managementTabs > :not(#refSettings),
+  #refRoot #sharedHeader .head-tools #refSettings > span:not(.update-badge) { display: none; }
+  #refRoot #sharedHeader .head-tools #refSettings {
+    width: 36px;
+    min-height: 36px;
+    padding: 0;
+    justify-content: center;
+    align-items: center;
+    position: relative;
+    display: inline-flex;
+    border: 1px solid var(--workspace-rule);
+    color: var(--header-text);
+    background: transparent;
+  }
+  #refRoot #sharedHeader .head-tools #refSettings:hover { background: var(--hover); }
+  #refRoot[data-basic-navigation] #sharedHeader .head-tools #refSettings::before {
+    content: "⚙";
+    font-size: 20px;
+  }
+  #refRoot #managementTabs .workspace-link { position: relative; }
+  #refRoot #toolsPage .tool-tabs .workspace-link svg { display: none; }
+  #refRoot #toolsPage > header { background: transparent!important; }
+  #refRoot #refNative .detail-workspace :is(.detail-settings,.detail-empty,.detail-example,.detail-comparison-totals) {
+    border-radius: var(--workspace-radius);
+    border-color: var(--desktop-panel-border);
+    box-shadow: var(--workspace-shadow);
+  }
+  #refRoot #toolsPage[data-kind="management"]:not(:has(#managementTabs,#unifiedReportRows:not([hidden]))) #toolsTitle {
+    position: static;
+    inline-size: auto;
+    block-size: auto;
+    white-space: normal;
+    overflow: visible;
+    clip-path: none;
+    font-weight: 650;
+    letter-spacing: -.03em;
+  }
+}
+
+/* The pinned filter layout already uses the free margin for its own sidebar.
+   Keep the horizontal controls there and in small windows. */
+@media screen and (min-width: 1100px) {
+  #refRoot:not([data-filter-placement="side"]) {
+    margin-inline-start: calc(var(--rail) * var(--desktop-ui-scale, 1));
+  }
+  /* Allow even a short report to reach the sticky header before the first rail click. */
+  #refRoot[data-summary-analytics]:not([data-filter-placement="side"]) #toolsPage {
+    min-block-size: calc((100dvh - var(--app-header-viewport-height, 60px) - var(--sticky-filter-height, 48px)) / var(--desktop-ui-scale, 1));
+  }
+  #refRoot:has(#navigationPlace [aria-expanded="false"]) { --rail: 68px }
+  #refRoot:not([data-filter-placement="side"]) #sharedHeader {
+    overflow: visible;
+    & .app-header { grid-template-columns: minmax(0, 1fr) minmax(0, auto); }
+    & .brand > :not(#navigationPlace) { display: none }
+    & #navigationPlace {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      color: var(--header-muted);
+      font-size: var(--figma-small-size);
+      font-weight: 450;
+      letter-spacing: 0;
+    }
+    & #navigationPlace strong { color: var(--header-text); font-weight: 600; }
+    & #navigationPlace strong::before {
+      content: '';
+      display: inline-block;
+      width: 5px;
+      height: 5px;
+      margin: 0 14px 2px 0;
+      border-block-start: 1.5px solid var(--muted);
+      border-inline-end: 1.5px solid var(--muted);
+      transform: rotate(45deg);
+    }
+    & #desktopNavigation {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 22px;
+      position: fixed;
+      inset: 0 auto 0 0;
+      inline-size: var(--rail);
+      background: var(--surface);
+      border-right: 1px solid var(--workspace-rule);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      padding: 0 12px 16px;
+      color: var(--text);
+    }
+    & #desktopNavigation .rail-brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-height: var(--figma-header-height);
+      padding-inline-start: 5px;
+      white-space: nowrap;
+    }
+    & #desktopNavigation .rail-brand strong {
+      font-size: 16px;
+      letter-spacing: -.04em;
+      font-weight: 700;
+    }
+    & .rail-version {
+      padding: 3px 5px;
+      font-size: 10px;
+      font-weight: 650;
+      color: var(--accent);
+      background: var(--workspace-tint);
+      border-radius: 5px;
+    }
+    & #desktopNavigation :is(nav,.rail-section) {
+      display: flex;
+      flex: none;
+      flex-flow: column nowrap;
+      align-items: stretch;
+      gap: 3px;
+      min-width: 0;
+      padding: 0;
+      margin: 0;
+    }
+    & #desktopNavigation .rail-section > span {
+      text-transform: uppercase;
+      letter-spacing: .09em;
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 10.5px;
+      padding: 0 12px 6px;
+    }
+    & #desktopNavigation .workspace-link {
+      border: 0;
+      color: var(--muted);
+      display: flex;
+      gap: 11px;
+      align-items: center;
+      justify-content: flex-start;
+      min-height: 40px;
+      padding: 8px 12px;
+      border-radius: var(--radius-control);
+      background: transparent;
+      font-size: 13.5px;
+      font-weight: 500;
+      text-align: start;
+      white-space: normal;
+      line-height: 1.3;
+    }
+    & #desktopNavigation .workspace-link::after { content: none }
+    & #desktopNavigation .workspace-link svg { display: block; flex: none; }
+    & #desktopNavigation .workspace-link:hover { background: var(--hover); color: var(--text) }
+    & #desktopNavigation .workspace-link[aria-current="page"] {
+      color: var(--accent);
+      background: var(--workspace-tint);
+      font-weight: 650;
+    }
+  }
+  #refRoot:has(#navigationPlace [aria-expanded="false"]) #sharedHeader #desktopNavigation {
+    & .rail-brand > :not(.brand-mark), & .rail-section > span, & nav span:not(.update-badge) { display: none }
+    & .workspace-link { padding: 8px 0; justify-content: center; }
+    & .rail-section { border-top: 1px solid var(--border); padding-top: 10px; }
+    gap: 10px;
+  }
+}
+@media screen and (max-width: 1099px) {
+  #refRoot #sharedHeader .app-header { min-height: 52px; }
+  #refRoot #sharedHeader .head-tools { gap: 5px }
+  #refRoot #sharedHeader .brand { gap: 6px }
+  #refRoot #sharedHeader .main-nav { gap: 12px }
+}
+@media screen and (max-width: 920px) {
+  #refRoot #sharedHeader .app-header {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, auto);
+    min-height: 52px;
+  }
+  #refRoot #sharedHeader .brand strong { display: none }
+  #refRoot #sharedHeader .app-header .main-nav { grid-column: 2; grid-row: 1; min-width: 0!important; }
+  #refRoot #sharedHeader .main-nav .workspace-link { font-size: 12px }
+  #refRoot #sharedHeader .app-header .head-tools { grid-row: 1; grid-column: 3; flex-wrap: nowrap; }
+}
+@media screen and (max-width: 690px) {
+  #refRoot #sharedHeader .app-header { grid-template-columns: auto minmax(0, 1fr) }
+  #refRoot #sharedHeader .app-header .head-tools { grid-column: 2; justify-content: flex-end }
+  #refRoot #sharedHeader .app-header .main-nav { grid-row: 2; grid-column: 1 / -1 }
+}
+
+@media screen {
+  #refRoot #s1 #summaryEmpty:not([hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: center;
+    align-items: center;
+    justify-items: start;
+    column-gap: 24px;
+    padding: clamp(22px, 3vw, 42px);
+    min-height: 216px;
+    border: 1px solid var(--desktop-panel-border);
+    border-radius: var(--workspace-radius);
+    background: linear-gradient(104deg, var(--surface) 35%, var(--workspace-tint));
+    box-shadow: var(--workspace-shadow);
+    & h2 { font-size: 22px; line-height: 1.25; margin: 0; }
+    & p { max-width: 460px; margin: 10px 0 22px; line-height: 1.5; }
+    & button { border-radius: var(--radius-control); font-size: 14px; padding-inline: 16px; }
+    & .empty-workbook {
+      grid-column: 2;
+      grid-row: 1 / 4;
+      color: var(--accent);
+      width: min(19vw, 190px);
+      margin-inline-end: 4vw;
+    }
+  }
+  #refRoot :is(#s1,#s2) main > .title-row h1 { letter-spacing: -.035em; font-weight: 680 }
+  #refRoot :is(#s1,#s2) main .report-range { font-size: 14px }
+  #refRoot :is(#s1,#s2) :is(.metric-card,.data-card,.insight-card,.kpi,.changes-card,.leaders .card,.division-plot) {
+    background: var(--surface);
+    border: 1px solid var(--desktop-panel-border);
+    border-radius: var(--workspace-radius);
+    box-shadow: var(--workspace-shadow);
+  }
+  #refRoot #s1 :is(.data-card .card-heading .btn,[data-print-report]):not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-size: var(--figma-small-size);
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--desktop-panel-border);
+    padding-inline: 12px;
+    min-height: 35px;
+    border-radius: var(--radius-control);
+  }
+  #refRoot #s1 :is(.data-card .card-heading .btn,[data-print-report]):enabled:hover { background: var(--hover); }
+  #refRoot #s1 :is(.data-card .card-heading .btn,[data-print-report]) svg { order: -1; width: 16px; }
+  #refRoot[data-theme] #reportShell > .report-filter { border-color: var(--desktop-panel-border); border-radius: min(12px, var(--workspace-radius)); }
+  #refRoot #reportShell .report-filter .filter-fold,
+  #refRoot #reportShell .report-filter .filter-fold:not([open]) > summary { border-radius: inherit; }
+  #refRoot #reportShell .report-filter:has(.filter-fold:not([open])) { overflow: clip; }
+  /* Opening the rail narrows the report without changing the viewport.
+     Stack the two sets of controls before select labels or dates are cut off. */
+  #refRoot:not([data-filter-sidebar]) #reportShell .filter-fold {
+    container: report-filters / inline-size;
+  }
+  @container report-filters (min-width: 551px) and (max-width: 1320px) {
+    #refRoot:not([data-filter-sidebar]) #reportShell .filter-content {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-areas: "periods periods" "options options" "dates dates" "shifts actions" "hint hint";
+    }
+    #refRoot #reportShell :is(.filter-periods,.filter-options) { gap: 8px; }
+  }
+  #refRoot:not([data-filter-sidebar]) #reportShell .filter-fold:not([open]) > summary {
+    grid-template-columns: 18px minmax(0,auto) minmax(0,1fr) auto;
+    min-height: var(--figma-filter-height);
+    gap: 10px;
+  }
+  #refRoot #reportShell .filter-fold:not([open]) .filter-summary { text-align: center; font-size: 13px; }
+  #refRoot #reportShell .filter-fold > summary { background: var(--surface); }
+  #refRoot #reportShell .filter-fold > summary > svg { order: -1; color: var(--accent); flex-shrink: 0; }
+  #refRoot #reportShell .filter-fold > summary:has(.filter-current-period:not(:empty)) .filter-current-period { font-weight: 550; }
+  #refRoot #reportShell .filter-fold[open] > summary > svg,
+  #refRoot[data-filter-sidebar] #reportShell .filter-fold > summary > svg { display: none; }
+  #refRoot #s1 .metric-symbol { display: none }
+  #refRoot #s1 .data-card table :is(th,td) {
+    box-shadow: inset 0 -1px 0 var(--workspace-rule);
+    padding-inline: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  #refRoot #s1 .data-card .table-viewport table th {
+    height: 40px;
+    color: var(--muted);
+    font-weight: 550;
+    background: var(--subtle);
+  }
+  #refRoot #s1 .data-card .table-viewport table td { padding-block: 9px; }
+  #refRoot #s1 .data-card .bar {
+    display: block;
+    width: min(100%, 68px);
+    height: 4px;
+    border-radius: 4px;
+    margin: 4px 0 0 auto;
+    background: var(--desktop-panel-border);
+  }
+  #refRoot #s1 .data-card .bar i { background: var(--accent-fill) }
+  #refRoot #s1 :is(.insight-card,.data-card,.division-plot) h2 { letter-spacing: -.02em; }
+  #refRoot #s1 .insight-card .insight-row {
+    border-bottom: 1px solid var(--workspace-rule)!important;
+    font-size: var(--figma-small-size);
+    padding-block: 10px;
+  }
+  #refRoot #s1 .insight-card .insight-row:last-child { border: 0!important; }
+  #refRoot #s1 .insight-card .insight-row strong {
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    text-wrap: balance;
+  }
+  #refRoot #s1 .insight-card .leader-list .mut { font-size: 14px; color: var(--muted); line-height: 1.6; }
+  #refRoot #s1 .insight-card #referenceAllChanges { align-self: flex-start; font-weight: 550; }
+  #refRoot #s1 .leader-directions, #refRoot #s1 .plot-switch {
+    display: inline-flex;
+    gap: 2px;
+    align-self: flex-start;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--subtle);
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  #refRoot #s1 .leader-directions .btn, #refRoot #s1 .plot-switch button {
+    cursor: pointer;
+    min-height: 28px;
+    padding: 5px 10px;
+    font: 550 12px/1.3 var(--font-body);
+    color: var(--muted);
+    background: transparent;
+    border-radius: 6px;
+    border: none;
+  }
+  #refRoot #s1 :is(.leader-directions,.plot-switch) button:hover { color: var(--text) }
+  #refRoot #s1 :is(.leader-directions,.plot-switch) button[aria-pressed="true"] {
+    color: var(--accent);
+    background: var(--surface);
+    box-shadow: 0 1px 3px var(--shadow-color);
+  }
+  #refRoot #s1 #divisionChart { min-width: 0; align-self: stretch; }
+  #refRoot #s1 #divisionChart:empty,
+  #refRoot #s1:has(#summaryEmpty:not([hidden])) #divisionChart,
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) #divisionChart { display: none; }
+  #refRoot #s1 .result-grid:has(.division-plot) .data-card { grid-column: 1 / -1; grid-row: 2; }
+  #refRoot #s1 .result-grid:has(.division-plot) .insight-card { grid-row: 1; grid-column: 2; }
+  #refRoot #s1 .division-plot {
+    --series-then: var(--workspace-blue);
+    --series-now: var(--workspace-green);
+    display: flex;
+    flex-direction: column;
+    padding: 16px 20px 18px;
+    height: 100%;
+    min-width: 0;
+    overflow: visible;
+  }
+  #refRoot #s1 .plot-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  #refRoot #s1 .plot-heading h2 { margin: 0; font-size: var(--figma-heading-size); font-weight: 620; color: var(--text); }
+  .plot-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 17px;
+    margin-block: 8px 2px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .plot-legend span, .plot-tip > div { display: inline-flex; align-items: center; gap: 7px; }
+  .plot-legend i, .plot-tip i {
+    flex: none;
+    border-radius: 3px;
+    width: 10px;
+    height: 10px;
+    background: var(--series-then);
+  }
+  .plot-legend span:last-child i, .plot-tip > div:last-child i { background: var(--series-now) }
+  .plot-area {
+    position: relative;
+    flex: 1;
+    min-height: 158px;
+    max-height: 340px;
+    margin: 20px 4px 34px 72px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .plot-scale, .plot-columns { position: absolute; inset: 0; }
+  .plot-scale > div { position: absolute; width: 100%; border-top: 1px dashed var(--desktop-panel-border); }
+  .plot-scale > div[data-zero="true"] { border-top: 1px solid var(--field-border); }
+  .plot-scale span {
+    color: var(--muted);
+    position: absolute;
+    top: 0;
+    transform: translateY(-50%);
+    right: calc(100% + 11px);
+    white-space: nowrap;
+    font-size: 11px;
+  }
+  .plot-columns { display: flex; }
+  .plot-pair {
+    flex: 1 1 0;
+    min-width: 0;
+    position: relative;
+    cursor: crosshair;
+    border-radius: 6px;
+  }
+  .plot-pair:is(:hover,:focus-visible) { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+  .plot-name {
+    position: absolute;
+    inset: calc(100% + 10px) 4px auto;
+    text-align: center;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .plot-bar {
+    position: absolute;
+    inline-size: min(30%, 38px);
+    right: calc(50% + 2px);
+    background: var(--series-then);
+    border-radius: 5px 5px 0 0;
+  }
+  .plot-bar:nth-child(2) { left: calc(50% + 2px); right: auto; background: var(--series-now); }
+  .plot-bar[data-down="true"] { border-radius: 0 0 5px 5px; }
+  .plot-bar[data-partial="true"] {
+    background-image: repeating-linear-gradient(-45deg, transparent 0 4px,
+      color-mix(in srgb, var(--surface) 55%, transparent) 4px 7px);
+  }
+  .plot-bar > span {
+    position: absolute;
+    bottom: 2px;
+    width: 100%;
+    font-size: 13px;
+    text-align: center;
+    color: var(--muted);
+  }
+  .plot-tip {
+    position: absolute;
+    top: 8px;
+    z-index: 2;
+    display: grid;
+    gap: 6px;
+    width: max-content;
+    max-width: min(30vw, 310px);
+    font-size: 12px;
+    padding: 12px 14px;
+    border-radius: 9px;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-menu);
+    pointer-events: none;
+    overflow-wrap: anywhere;
+  }
+  .plot-tip[data-align="end"] { right: 0 }
+  .plot-tip > div { flex-wrap: wrap; color: var(--muted); }
+  .plot-tip b { font-weight: 600; color: var(--text); margin-inline-start: auto; }
+  #refRoot #s1 .plot-note, #refRoot #s1 .plot-empty {
+    color: var(--muted);
+    font-size: 12px;
+    margin: 7px 0 0;
+  }
+  #refRoot #s1 .plot-empty { text-align: center; padding: 48px 0; font-size: 14px; }
+}
+@media screen and (min-width: 921px) {
+  #refRoot:not([data-filter-sidebar]) #s1 .metric-card {
+    position: relative;
+    min-width: 0;
+    padding: 17px 18px!important;
+  }
+  #refRoot:not([data-filter-sidebar]) #s1 .metric-card .metric-name { padding-right: 36px; font-weight: 500; }
+  #refRoot:not([data-filter-sidebar]) #s1 .metric-card .metric-symbol {
+    position: absolute;
+    inset: 13px 15px auto auto;
+    color: var(--accent);
+    background: var(--workspace-tint);
+    border-radius: 9px;
+    width: 31px;
+    height: 31px;
+    display: grid;
+    place-items: center;
+  }
+  #refRoot:not([data-filter-sidebar]) #s1 .metric-card[data-metric="count"] .metric-symbol {
+    color: var(--plot-3);
+    background: color-mix(in srgb, var(--plot-3) 13%, var(--surface));
+  }
+  #refRoot:not([data-filter-sidebar]) #s1 .metric-card[data-metric="average"] .metric-symbol {
+    color: var(--plot-1);
+    background: color-mix(in srgb, var(--plot-1) 13%, var(--surface));
+  }
+  #refRoot:not([data-filter-sidebar]) #s1 .metric-card .metric-value {
+    font-size: clamp(23px,2.08vw,32px);
+    letter-spacing: -.035em;
+    margin-block: 8px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  #refRoot:not([data-filter-sidebar]) #s1 .metric-card .metric-delta { line-height: 1.5; font-size: 12px; }
+  #refRoot:not([data-filter-sidebar]) #s1 .metric-card .metric-info { font-size: 12px; }
+}
+@media screen and (max-width: 920px) {
+  #refRoot #s1:not([data-full-summary]) #divisionChart { display: none; }
+  #refRoot #s1:not([data-full-summary]) .metric-card { border-radius: 0; box-shadow: none; }
+  #refRoot #s1:not([data-full-summary]) .metric-card:first-child { border-radius: 12px 12px 0 0 }
+  #refRoot #s1:not([data-full-summary]) .metric-card:last-child { border-radius: 0 0 12px 12px }
+  #refRoot #s1 .result-grid:has(.division-plot) .insight-card { grid-row: auto; grid-column: 1 / -1; }
+  #refRoot #s1 .result-grid:has(.division-plot) .data-card { grid-row: auto }
+}
+@media screen and (max-width: 850px) {
+  #refRoot:not([data-filter-sidebar]) #reportShell .filter-fold:not([open]) > summary {
+    grid-template-columns: 18px minmax(0,1fr) auto;
+    gap: 4px 8px;
+  }
+  #refRoot #reportShell .filter-fold:not([open]) .filter-summary { grid-column: 2 / -1; text-align: left; }
+}
+@media print {
+  #divisionChart, #desktopNavigation, #managementTabs, #navigationPlace, .metric-symbol { display: none!important; }
+}
+@media screen and (min-width: 1100px) and (max-height: 665px) {
+  #refRoot:not([data-filter-placement="side"]) #sharedHeader #desktopNavigation {
+    gap: 8px;
+    padding-bottom: 8px;
+    & .rail-brand { min-height: 48px; }
+    & :is(nav,.rail-section) { gap: 2px; }
+    & .rail-section { padding-top: 4px; }
+    & .rail-section > span { padding-bottom: 2px; }
+    & .workspace-link { min-height: 32px; padding-block: 5px; }
+  }
+}
+@media screen and (forced-colors: active) {
+  #refRoot #desktopNavigation .workspace-link[aria-current="page"],
+  #refRoot #styleChoices .style-option[aria-pressed="true"],
+  #refRoot #s1 .plot-switch button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  #divisionChart .division-plot { --series-then: CanvasText; --series-now: Highlight; }
+  #divisionChart :is(.plot-bar,.plot-legend i,.plot-tip i) { forced-color-adjust: none; }
+}

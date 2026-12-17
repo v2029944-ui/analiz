@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Анализ работ 2.0 Preview",
+  "version": "2.0.0-preview.4",
+  "mainBinaryName": "analiz-rabot-preview",
+  "identifier": "local.analiz.rabot.tauri.preview.ab",
+  "build": { "beforeBuildCommand": "node prepare.cjs --preview" },
+  "plugins": {
+    "analiz": { "dataModel": "parts-only" },
+    "updater": {
+      "endpoints": [
+        "https://github.com/v2029944-ui/HTML-test/releases/download/tauri-preview-updates/tauri-preview.json"
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": false,
+    "windows": {
+      "nsis": { "languages": ["Russian"], "installMode": "currentUser" }
+    }
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Анализ работ 2.0 Preview",
+        "width": 1320,
+        "height": 900,
+        "minWidth": 720,
+        "minHeight": 530,
+        "url": "index.html"
+      }
+    ]
+  }
+}

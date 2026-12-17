@@ -1,0 +1,166 @@
+/* Shared segmented controls for Dynamics, change directions and management. */
+#refRoot :is(#toolsPage,#s2 .change-directions) {
+  --tool-button-height:max(32px,calc(var(--control-height) - 8px));
+  --tool-button-radius:calc(var(--radius-control) * 1.5);
+  --tool-button-font-size:12px;
+  --tool-control-height:calc(var(--tool-button-height) + 2 * var(--figma-rule) + 2px);
+}
+@media (max-width:740px) {
+  #refRoot :is(#toolsPage,#s2 .change-directions) {--tool-button-font-size:14px}
+}
+#refRoot :is(
+  #toolsPage #refNative :is(#chartPanel,#upload,#storage,#databases) :is(
+    .chart-mode-controls,.chart-option-buttons,#unifiedUploadNav,.upload-sources,#qualitySourceButtons,.appearance-choice-buttons,#transferDirectionButtons
+  ),
+  #s2 .change-directions
+) {
+  display:flex;align-items:stretch;flex-wrap:wrap;max-width:100%;min-width:0;
+  min-height:var(--tool-control-height);margin:0;padding:var(--figma-rule);gap:var(--figma-rule);
+  border:1px solid var(--border);border-radius:calc(var(--tool-button-radius) + var(--figma-rule));
+  background:var(--field-bg);box-shadow:none;
+}
+#refRoot #toolsPage #refNative #chartPanel :is(.chart-mode-controls,.chart-option-buttons) {width:100%;flex-wrap:nowrap}
+#refRoot #toolsPage #refNative :is(#upload,#storage) :is(#unifiedUploadNav,.upload-sources,.appearance-choice-buttons) {width:fit-content}
+#refRoot #toolsPage #refNative #qualitySourceButtons {width:100%}
+#refRoot #toolsPage #refNative #storage .appearance-choice-buttons > label {flex:1 1 auto;min-width:0}
+#refRoot :is(
+  #toolsPage #refNative :is(#chartPanel,#upload,#storage,#databases) :is(
+    .chart-mode-controls,.chart-option-buttons,#unifiedUploadNav,.upload-sources,#qualitySourceButtons,.appearance-choice-buttons,#transferDirectionButtons
+  ),
+  #s2 .change-directions
+) :is(button,label > span) {
+  display:inline-flex;flex:1 1 auto;align-items:center;justify-content:center;
+  min-width:0;max-width:100%;height:auto;min-height:var(--tool-button-height);
+  margin:0;padding:var(--figma-rule) var(--figma-gap-xs);border:0;border-radius:var(--tool-button-radius);
+  background:transparent;color:var(--muted);box-shadow:none;
+  font-size:var(--tool-button-font-size);font-weight:500;line-height:1.2;text-align:center;
+  white-space:normal;overflow-wrap:normal;text-decoration:none;
+}
+#refRoot #toolsPage #refNative #chartPanel :is(.chart-mode-controls,.chart-option-buttons) button {min-width:min-content}
+#refRoot :is(
+  #toolsPage #refNative :is(#chartPanel,#upload,#storage,#databases) :is(
+    .chart-mode-controls,.chart-option-buttons,#unifiedUploadNav,.upload-sources,#qualitySourceButtons,.appearance-choice-buttons,#transferDirectionButtons
+  ),
+  #s2 .change-directions
+) :is(button[aria-pressed=true],input:checked + span) {color:var(--accent);background:var(--selected)}
+#refRoot #toolsPage #refNative #chartPanel #chartPeriodGroupingLabel:not(:disabled) button[value=""],
+#refRoot #toolsPage #refNative #chartPanel #chartPeriodGroupingLabel:disabled button:not([value=""]) {display:none}
+#refRoot #toolsPage #refNative #chartPanel #chartPeriodGroupingLabel:disabled button[aria-pressed=true] {
+  opacity:1;color:var(--muted);background:transparent;
+}
+#refRoot :is(
+  #toolsPage #refNative :is(#chartPanel,#upload,#storage,#databases) :is(
+    .chart-mode-controls,.chart-option-buttons,#unifiedUploadNav,.upload-sources,#qualitySourceButtons,.appearance-choice-buttons,#transferDirectionButtons
+  ),
+  #s2 .change-directions
+) :is(button:not([aria-pressed=true]):enabled:hover,label:hover input:not(:checked) + span) {color:var(--text);background:var(--hover)}
+#refRoot #toolsPage #refNative :is(#upload,#groups,#databases,#storage) :is(
+  .button:not(:where(.text-button,#sharedWorkspaceShortcut,:is(#unifiedUploadNav,.upload-sources) > button)),#groupExchange > summary,.import-file-button
+) {
+  display:inline-flex;align-items:center;justify-content:center;
+  min-height:var(--tool-button-height);padding:var(--figma-rule) var(--figma-gap-sm);border-radius:var(--tool-button-radius);
+  font-size:var(--tool-button-font-size);font-weight:500;line-height:1.2;text-align:center;
+}
+#refRoot #toolsPage #refNative :is(#upload,#groups,#databases,#storage) :is(
+  .button.secondary:not(:where(.danger-button,.text-button,#sharedWorkspaceShortcut,:is(#unifiedUploadNav,.upload-sources) > button)),
+  .report-open-action,#groupExchange > summary
+) {color:var(--accent);background:var(--selected);border:1px solid var(--border)}
+#refRoot #toolsPage #refNative :is(#upload,#groups,#databases,#storage) :is(
+  .button.primary:not(.danger-button),.import-file-button,
+  .button[aria-pressed=true]:not(:where(.danger-button,:is(#unifiedUploadNav,.upload-sources) > button)),#groupExchange[open] > summary
+) {color:var(--accent);background:var(--selected);border:1px solid var(--accent);box-shadow:none}
+#refRoot #toolsPage #refNative :is(#upload,#groups,#databases,#storage) :is(
+  .button:not(:where(.danger-button,.text-button,#sharedWorkspaceShortcut,:is(#unifiedUploadNav,.upload-sources) > button)):enabled:hover,
+  .file-label:hover,.import-file-wrap:hover .import-file-button,#groupExchange > summary:hover
+) {color:var(--text);background:var(--hover);border-color:var(--accent);text-decoration:none}
+#refRoot #toolsPage #refNative #upload .upload-file-picker .import-file-wrap {min-height:var(--tool-button-height);height:auto}
+#refRoot #toolsPage #refNative #upload .upload-file-picker .import-file-button {height:auto;white-space:normal}
+#refRoot #toolsPage #refNative :is(#chartPanel,#upload,#groups,#databases,#storage) :is(
+  .chart-option-buttons button:focus-visible,.chart-mode-controls button:focus-visible,.button:not(.text-button):focus-visible,
+  #qualitySourceButtons button:focus-visible,#transferDirectionButtons button:focus-visible,.appearance-choice-buttons input:focus-visible + span,
+  #groupExchange > summary:focus-visible,.import-file-wrap:focus-within .import-file-button
+) {outline:2px solid transparent;outline-offset:-2px;box-shadow:inset 0 0 0 2px var(--focus)}
+@media (forced-colors:active) {
+  #refRoot #toolsPage #refNative :is(#chartPanel,#upload,#groups,#databases,#storage) :is(
+    .chart-option-buttons button:focus-visible,.chart-mode-controls button:focus-visible,.button:not(.text-button):focus-visible,
+    #qualitySourceButtons button:focus-visible,#transferDirectionButtons button:focus-visible,.appearance-choice-buttons input:focus-visible + span,
+    #groupExchange > summary:focus-visible,.import-file-wrap:focus-within .import-file-button,
+    .chart-option-buttons button[aria-pressed=true],.chart-mode-controls button[aria-pressed=true],
+    #qualitySourceButtons button[aria-pressed=true],#transferDirectionButtons button[aria-pressed=true],.appearance-choice-buttons input:checked + span
+  ) {outline:2px solid Highlight;outline-offset:-2px}
+}
+
+#refRoot #toolsPage[data-kind="management"] > header .tool-tabs {
+  width:fit-content;max-width:100%;min-height:0;padding:0;gap:var(--figma-gap-xs);
+  background:transparent;border:0;border-block-end:1px solid var(--border);border-radius:0;
+}
+#refRoot #toolsPage[data-kind="management"] .tool-tabs button {
+  min-height:var(--tool-button-height);padding-block:var(--figma-rule);border-radius:0;
+}
+#refRoot #toolsPage[data-kind="management"] .tool-tabs button[aria-pressed=true] {
+  color:var(--accent);background:transparent;border-block-end-color:var(--accent-fill);
+}
+#refNative[data-panel="upload"] .analysis-choice-field {min-width:0}
+#refNative[data-panel="upload"] .analysis-choice-caption {
+  display:block;margin-block-end:var(--field-gap);font-size:var(--figma-label-size);font-weight:600;line-height:var(--label-leading);
+}
+#refRoot #refNative[data-panel="upload"] #qualityHeading ~ .extended-filters {
+  --quality-control-height:max(var(--figma-field-height),var(--tool-control-height));
+}
+@media (min-width:1001px) {
+  #refRoot #refNative[data-panel="upload"] #qualityHeading ~ .extended-filters {
+    grid-template-columns:minmax(max-content,1fr) repeat(3,minmax(0,1fr));
+  }
+}
+#refRoot #refNative[data-panel="upload"] #qualityHeading ~ .extended-filters > :is(label,.analysis-choice-field) {
+  display:grid;align-content:start;gap:var(--field-gap);font-size:var(--figma-label-size);line-height:var(--label-leading);
+}
+#refRoot #refNative[data-panel="upload"] #qualityHeading ~ .extended-filters .analysis-choice-caption {margin:0}
+#refRoot #toolsPage #refNative[data-panel="upload"] #upload :is(#qualityPeriodCalendar,#qualityOrg,#qualityType,#qualitySourceButtons) {
+  width:100%;margin:0;min-height:var(--quality-control-height);border-radius:var(--tool-button-radius);
+}
+#refRoot #toolsPage #refNative[data-panel="upload"] #upload #qualityPeriodCalendar {font-size:var(--figma-label-size)}
+#refNative[data-panel="upload"] #qualityPeriodCalendar:enabled::after {width:.55em;height:.55em;margin-inline-end:.15em}
+#refRoot #toolsPage #refNative #qualitySourceButtons button {
+  flex:1 1 0;min-height:calc(var(--quality-control-height) - 2 * var(--figma-rule) - 2px);
+}
+#refRoot #refNative[data-panel="upload"] #qualityHeading ~ .extended-filters > label > :is(select,.ref-calendar-field):focus:not(:focus-visible) {
+  outline:none;
+}
+#qualityPeriodHint:empty {display:none}
+#refRoot #refNative[data-panel="upload"] .quality-extra-filters:not([open]) {
+  grid-column:1/-1;justify-self:start;
+}
+
+#refRoot #toolsPage[data-kind="management"] :is(#upload,#groups,#databases,#storage) :is(
+  .panel,.upload-step,.upload-layout > section,.database-source,.appearance-category,.placement-setting,
+  .group-list-card,.group-details,#groupAuditPanel,#groupCatalog,.group-removal,.quality-data-card,.quality-stats
+) {border-radius:var(--tool-button-radius)}
+#refNative #groupWorkspace .group-details > summary {
+  min-height:var(--tool-button-height);padding-block:var(--figma-gap-xs);border-radius:inherit;
+}
+#refNative #groupWorkspace input[type=search],#refNative #storage #organizationFields input {
+  min-height:calc(var(--tool-button-height) + 4px);border-radius:var(--tool-button-radius);
+}
+
+@media screen {
+  #refNative:is([data-panel="upload"],[data-panel="groups"],[data-panel="storage"]) :is(.table-scroll,#reports) {
+    border-radius:var(--tool-button-radius);
+  }
+  #refNative:is([data-panel="upload"],[data-panel="groups"]) :is(.table-scroll,#reports):has(table) {
+    border:1px solid var(--border);
+  }
+  #refNative:is([data-panel="upload"],[data-panel="groups"]) :is(.table-scroll,#reports) > table {
+    border:0;border-radius:0;
+  }
+  #refNative:is([data-panel="upload"],[data-panel="groups"],[data-panel="storage"]) :is(.table-scroll,#reports,.preview-table) thead th {
+    vertical-align:middle;background:var(--subtle);color:var(--text);font-weight:600;line-height:1.3;overflow-wrap:normal;
+  }
+  #refNative #qualityTable table thead th {position:sticky;inset-block-start:0;z-index:1;white-space:nowrap}
+  #refNative #qualityTable table :is(th,td) {text-align:start}
+  #refNative #qualityTable table :is(th,td):nth-child(5) {text-align:end;font-variant-numeric:tabular-nums}
+  #refNative #reports .saved-reports-table :is(th,td).report-number {text-align:end;font-variant-numeric:tabular-nums}
+  #refNative:is([data-panel="upload"],[data-panel="groups"]) :is(.table-scroll,#reports) tbody tr:nth-child(even):not(.report-details-row) {background:var(--field-bg)}
+  #refNative #reports .saved-reports-table tbody tr.report-record:nth-child(4n+3) {background:var(--field-bg)}
+  #refNative #storage .preview-table :is(th,td):last-child {text-align:end}
+}

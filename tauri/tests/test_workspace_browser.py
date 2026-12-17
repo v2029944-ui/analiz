@@ -1,0 +1,677 @@
+"""Exercise the shipped desktop bundle with the standard local SQL transport fixture."""
+
+import os
+import re
+import unittest
+from unittest.mock import patch
+
+import test_period_dynamics_browser as browser
+from playwright.sync_api import expect
+
+
+class WorkspaceContract(unittest.TestCase):
+    setUpClass = classmethod(browser.PeriodDynamics.setUpClass.__func__)
+    serve = browser.PeriodDynamics.serve
+
+    def test_built_document_provides_workspace_hosts_before_any_script(self):
+        page = self.browser.new_page(java_script_enabled=False)
+        self.addCleanup(page.close)
+        page.route("https://desktop.local.test/**", self.serve)
+        page.goto("https://desktop.local.test/")
+        sources = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in (browser.ROOT / "tauri/workspace").glob("*.tsx")
+        )
+        ids = set(
+            re.findall(r"""(?:host|getElementById)\(\s*['"]([\w-]+)['"]""", sources)
+        )
+        ids.update(
+            (
+                "s1",
+                "toolsPage",
+                "sharedHeader",
+                "desktopNavigation",
+                "railAnalytics",
+                "railManagement",
+                "analyticsTabs",
+                "managementTabs",
+                "navigationPlace",
+                "refSettings",
+                "styleChoices",
+                "appearancePreset",
+                "divisionChart",
+            )
+        )
+        selectors = {
+            "#reportShell .filter-fold > summary": 1,
+            "#s1 .metric-card": 3,
+            "#s1 [data-print-report]": 1,
+            "#s1 .data-card .card-heading button": 1,
+            "#sharedHeader .head-tools": 1,
+            "#toolsPage > header": 1,
+            '#desktopNavigation [aria-current="page"]': 1,
+            "#managementTabs button#refSettings": 1,
+            "input#appearancePreset": 1,
+        }
+        for selector in re.findall(
+            r"""document\.querySelector(?:All)?(?:<[^>]+>)?\(\s*['"]([^'"]+)['"]""",
+            sources,
+        ):
+            selectors.setdefault(selector, 1)
+        for key in sorted(ids):
+            selectors["#" + key] = 1
+        for selector, count in selectors.items():
+            with self.subTest(selector=selector):
+                self.assertEqual(page.locator(selector).count(), count, selector)
+
+
+class Workspace(unittest.TestCase):
+    setUpClass = classmethod(browser.PeriodDynamics.setUpClass.__func__)
+    serve = browser.PeriodDynamics.serve
+
+    def setUp(self):
+        self.page = self.browser.new_page(viewport={"width": 1440, "height": 950})
+        self.addCleanup(self.page.close)
+        self.errors = []
+        self.page.on("pageerror", lambda error: self.errors.append(str(error)))
+        self.page.route("https://desktop.local.test/**", self.serve)
+        self.page.add_init_script(
+            path=str(browser.ROOT / "tests/fixtures/calendar-transport.js")
+        )
+        self.page.add_init_script(
+            path=str(browser.ROOT / "tests/fixtures/period-dynamics-desktop.js")
+        )
+
+    def tearDown(self):
+        self.assertEqual(self.errors, [])
+
+    def open(self):
+        self.page.goto("https://desktop.local.test/")
+        self.assertTrue(self.page.evaluate("window.appReady"))
+
+    def before_start(self, script):
+        def inject(route):
+            entry = (self.output / "tauri-unified-app.js").read_text(encoding="utf-8")
+            route.fulfill(content_type="text/javascript", body=script + "\n" + entry)
+
+        self.page.route("**/tauri-unified-app.js", inject)
+
+    def test_diagnostics_are_local_bounded_and_do_not_include_report_data(self):
+        self.open()
+        page = self.page
+        expect(page.locator(".division-plot")).to_be_visible()
+        screen = page.locator("#refRoot section.screen:visible").get_attribute("id")
+        panel = page.locator("#refNative").get_attribute("data-panel")
+        self.assertEqual(screen, "s1")
+        self.assertTrue(panel)
+        expected_route = f"{screen}/{panel}"
+        self.assertTrue(
+            page.evaluate("typeof analizWorkspace.diagnostics === 'function'")
+        )
+        page.evaluate("""async () => {
+            for (let i = 0; i < 53; i++) {
+                let attempted = false;
+                analizWorkspace.showChart({
+                    metric: 'amount',
+                    result: {get organization_ranges() {
+                        attempted = true;
+                        throw new TypeError('private-report-value-' + i);
+                    }},
+                });
+                while (!attempted) await new Promise(requestAnimationFrame);
+            }
+        }""")
+        expect(page.locator("#divisionChart [role=status]")).to_be_visible()
+        rows = page.evaluate("analizWorkspace.diagnostics()")
+        self.assertEqual(len(rows), 50)
+        self.assertNotIn("private-report-value", str(rows))
+        self.assertNotIn("https://", str(rows))
+        self.assertTrue(
+            all(r["kind"] == "caught" and r["label"] == "диаграмма" for r in rows)
+        )
+        for row in rows:
+            self.assertEqual(row["message"], "TypeError")
+            self.assertEqual(row["route"], expected_route)
+        self.assertTrue(all(r["time"] and r["componentStack"] for r in rows))
+        self.assertTrue(
+            page.evaluate("""() => {
+            const snapshot = analizWorkspace.diagnostics();
+            return Object.isFrozen(snapshot) && snapshot.every(Object.isFrozen);
+        }""")
+        )
+        page.locator('[data-page="s2"]').click()
+        page.locator('[data-page="s1"]').click()
+        expect(page.locator(".division-plot")).to_be_visible()
+
+    def test_detached_portal_target_does_not_break_navigation(self):
+        self.open()
+        page = self.page
+        expect(page.locator("#s1 [data-print-report] svg")).to_have_count(1)
+        page.evaluate("document.querySelector('#s1 [data-print-report]').remove()")
+        page.locator('[data-page="s2"]').click()
+        expect(page.locator("#s2")).to_be_visible()
+        page.locator('[data-page="s1"]').click()
+        expect(page.locator("#divisionChart .division-plot")).to_be_visible()
+        expect(page.locator("#refSettings svg")).to_be_visible()
+        self.assertTrue(
+            page.evaluate("""() => analizWorkspace.diagnostics?.().some(
+            e => e.kind === 'host' && e.message === 'print'
+        ) === true""")
+        )
+
+    def test_portals_are_resolved_once_and_repeated_mount_preserves_roots(self):
+        self.before_start("""{
+            const api = window.analizWorkspace;
+            window.analizWorkspace = {...api, mount(...args) {
+                const first = api.mount(...args);
+                window.sameView = () => api.mount(...args) === first;
+                return first;
+            }};
+            const select = document.querySelector.bind(document);
+            window.calendarLookups = 0;
+            document.querySelector = selector => {
+                if (selector === '#reportShell .filter-fold > summary') window.calendarLookups++;
+                return select(selector);
+            };
+        }""")
+        self.open()
+        page = self.page
+        expect(page.locator(".division-plot")).to_be_visible()
+        page.evaluate("window.firstToggle = document.querySelector('.workspace-icon')")
+        page.locator('[data-page="s2"]').click()
+        page.locator('[data-page="s1"]').click()
+        expect(page.locator(".division-plot")).to_be_visible()
+        self.assertEqual(page.evaluate("calendarLookups"), 1)
+        self.assertTrue(page.evaluate("sameView()"))
+        self.assertTrue(
+            page.evaluate("firstToggle === document.querySelector('.workspace-icon')")
+        )
+        expect(page.locator("#refSettings svg")).to_have_count(1)
+        expect(page.locator(".division-plot")).to_be_visible()
+
+    def test_summary_card_identity_survives_reordering(self):
+        self.open()
+        page = self.page
+        cards = page.locator("#s1 .metric-card")
+
+        def read_cards():
+            expect(page.locator(".division-plot")).to_be_visible()
+            return cards.evaluate_all("""nodes => nodes.map(card => [
+                card.querySelector('.metric-name').textContent,
+                card.querySelector('.metric-value').textContent,
+                card.querySelector('.metric-symbol path').getAttribute('d'),
+                getComputedStyle(card.querySelector('.metric-symbol')).color,
+            ])""")
+
+        original = read_cards()
+        self.before_start("""{
+            const grid = document.querySelector('#s1 .metrics-grid');
+            grid.prepend(grid.querySelectorAll('.metric-card')[2]);
+        }""")
+        self.open()
+        self.assertEqual(read_cards(), original[2:] + original[:2])
+
+    def test_plot_switch_leaves_table_metric_unchanged(self):
+        self.open()
+        page = self.page
+        plot = page.locator("#divisionChart")
+        expect(plot.locator(".division-plot")).to_be_visible()
+        metric = page.evaluate("referenceFilters.scope.metric")
+        self.assertIn(metric, ("amount", "count"))
+        button = plot.get_by_role(
+            "button", name="Количество" if metric == "amount" else "Сумма"
+        )
+        button.click()
+        expect(button).to_have_attribute("aria-pressed", "true")
+        self.assertEqual(page.evaluate("referenceFilters.scope.metric"), metric)
+
+    def test_confirmed_day_is_ready_to_apply_when_calendar_closes(self):
+        self.open()
+        page = self.page
+        browser.common_period(page, "День", "2024-02-01")
+        page.wait_for_function("referenceFilters.scope?.displayFrom === '2024-02-01'")
+        filters = browser.common_filters(page)
+        apply = filters.locator("[data-apply-filters]")
+        page.evaluate("""() => {
+            const calculate = calendarFixture.nativeFilterPeriods;
+            calendarFixture.nativeFilterPeriods = async request => {
+                if (request.current.from === '2024-02-02')
+                    await new Promise(done => { window.releaseDay = done; });
+                return calculate(request);
+            };
+        }""")
+        filters.locator('[data-date="start"]').click()
+        calendar = page.locator("dialog.period-calendar[open]")
+        calendar.locator('[data-stamp="2024-02-02"]').click()
+        calendar.get_by_role("button", name="Подтвердить", exact=True).click()
+        page.wait_for_function("typeof window.releaseDay === 'function'")
+        self.assertTrue(calendar.is_visible())
+        self.assertFalse(apply.is_enabled())
+        self.assertEqual(
+            page.evaluate("referenceFilters.scope.displayFrom"), "2024-02-01"
+        )
+        page.evaluate("window.releaseDay()")
+        expect(calendar).to_have_count(0)
+        self.assertTrue(apply.is_enabled())
+        browser.apply_filter_edits(page)
+        page.wait_for_function("referenceFilters.scope?.displayFrom === '2024-02-02'")
+        self.assertEqual(
+            page.evaluate("referenceFilters.scope.displayTo"), "2024-02-02"
+        )
+
+    def test_update_badge_keeps_the_original_button_after_delayed_start_and_resize(
+        self,
+    ):
+        self.before_start("""{
+            window.originalSettings = document.getElementById('refSettings');
+            const api = window.__TAURI__, invoke = api.core.invoke;
+            api.core.invoke = async (cmd, args) => {
+                if (cmd === 'shared_workspace_status')
+                    await new Promise(resolve => setTimeout(resolve, 60));
+                if (cmd === 'updater_configured') return true;
+                return invoke(cmd, args);
+            };
+            api.updater = {check: async () => ({version: '2.0.1', currentVersion: '2.0.0'})};
+        }""")
+        self.open()
+        page = self.page
+        button = page.locator("#refSettings")
+        badge = button.locator("#appUpdateBadge")
+        expect(badge).to_be_visible()
+        expect(button).to_have_attribute("aria-label", re.compile("обновление 2.0.1"))
+        self.assertTrue(button.evaluate("node => node === window.originalSettings"))
+        page.locator("#deferAppUpdate").click()
+        for width in (720, 1440):
+            page.set_viewport_size({"width": width, "height": 800})
+            button.click()
+            expect(badge).to_be_visible()
+            expect(button).to_have_attribute(
+                "aria-label", re.compile("обновление 2.0.1")
+            )
+            expect(page.locator("#appUpdateBadge")).to_have_count(1)
+
+    def test_navigation_render_failure_keeps_static_controls_and_chart(self):
+        self.before_start("""{
+            const select = document.querySelector.bind(document);
+            document.querySelector = selector => {
+                if (selector === '#reportShell .filter-fold > summary')
+                    throw Error('navigation render fault');
+                return select(selector);
+            };
+        }""")
+        self.open()
+        page = self.page
+        expect(page.locator("#refRoot")).to_have_attribute("data-basic-navigation", "")
+        expect(page.locator("#divisionChart .division-plot")).to_be_visible()
+        page.locator('[data-page="s2"]').click()
+        expect(page.locator("#s2")).to_be_visible()
+        page.locator('[data-page="s1"]').click()
+        page.locator('[data-page="comparison"]').click()
+        expect(page.locator("#comparison")).to_be_visible()
+        page.set_viewport_size({"width": 720, "height": 750})
+        page.locator("#refSettings").click()
+        expect(page.locator("#storage")).to_be_visible()
+        page.locator("#backBtn").click()
+        expect(page.locator("#comparison")).to_be_visible()
+
+    def test_navigation_recovers_on_next_route_after_temporary_render_failure(self):
+        self.before_start("""{
+            const select = document.querySelector.bind(document);
+            window.failNavigation = true;
+            window.settingsButton = document.getElementById('refSettings');
+            document.querySelector = selector => {
+                if (window.failNavigation && selector === '#reportShell .filter-fold > summary')
+                    throw Error('temporary navigation fault');
+                return select(selector);
+            };
+        }""")
+        page = self.page
+        errors = []
+        page.on(
+            "console",
+            lambda msg: errors.append(msg.text) if msg.type == "error" else None,
+        )
+        self.open()
+        settings = page.locator("#refSettings")
+        expect(page.locator("#refRoot[data-basic-navigation]")).to_have_count(1)
+        expect(settings.locator(".navigation-label")).to_have_count(1)
+        self.assertTrue(any("навигация" in error for error in errors), errors)
+        page.evaluate("window.failNavigation = false")
+        page.locator('[data-page="s2"]').click()
+        expect(page.locator("#s2")).to_be_visible()
+        expect(settings.locator("svg")).to_be_visible()
+        expect(page.locator("#refRoot[data-basic-navigation]")).to_have_count(0)
+        expect(page.locator(".workspace-link .navigation-label")).to_have_count(0)
+        self.assertTrue(settings.evaluate("node => node === window.settingsButton"))
+        settings.click()
+        expect(page.locator("#storage")).to_be_visible()
+        expect(settings).to_have_attribute("aria-expanded", "true")
+
+    def test_missing_decorative_anchor_keeps_full_navigation(self):
+        self.before_start("""{
+            const select = document.querySelector.bind(document);
+            document.querySelector = selector =>
+                selector === '#s1 [data-print-report]' ? null : select(selector);
+        }""")
+        self.open()
+        expect(self.page.locator("#s1 [data-print-report] svg")).to_have_count(0)
+        expect(self.page.locator("#refSettings svg")).to_be_visible()
+        self.page.locator("#refSettings").click()
+        expect(self.page.locator("#styleChoices [data-preset]")).to_have_count(6)
+
+    def test_failed_chart_does_not_unmount_navigation_and_recovers(self):
+        self.open()
+        page = self.page
+        chart = page.locator("#divisionChart")
+        expect(chart.locator(".division-plot")).to_be_visible()
+        page.evaluate("analizWorkspace.showChart({metric:'amount',result:null})")
+        expect(chart.get_by_role("status")).to_contain_text("диаграмм")
+        page.locator('[data-page="s2"]').click()
+        expect(page.locator("#s2")).to_be_visible()
+        page.locator('[data-page="s1"]').click()
+        expect(chart.locator(".division-plot")).to_be_visible()
+
+    def test_one_analytics_list_retains_active_section_and_scope_on_resize(self):
+        self.open()
+        page = self.page
+        tabs = page.locator("#analyticsTabs")
+        active = tabs.locator('[data-section="comparison"]')
+        expect(page.locator("#railAnalytics #analyticsTabs")).to_be_visible()
+        expect(page.locator("#toolsPage > header .tool-tabs:visible")).to_have_count(0)
+        for key in (
+            "chartPanel",
+            "structurePanel",
+            "usualPanel",
+            "regularityPanel",
+            "comparison",
+        ):
+            button = tabs.locator(f'[data-section="{key}"]')
+            button.focus()
+            page.keyboard.press("Enter")
+            expect(page.locator("#refNative")).to_have_attribute("data-panel", key)
+            expect(button).to_be_focused()
+            expect(button).to_have_attribute("aria-current", "page")
+            expect(page.locator("#toolsTitle")).to_be_in_viewport()
+        scope = page.evaluate("JSON.stringify(referenceFilters.scope)")
+        for width in (720, 1100, 1099, 1440):
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 850})
+                host = "#toolsPage" if width < 1100 else "#railAnalytics"
+                expect(page.locator(f"{host} #analyticsTabs")).to_be_visible()
+                expect(page.locator("#analyticsTabs button")).to_have_count(5)
+                expect(
+                    page.get_by_role("button", name="Динамика", exact=True)
+                ).to_have_count(1)
+                expect(active).to_have_attribute("aria-pressed", "true")
+                expect(active).to_be_focused()
+                expect(page.locator("#comparison")).to_be_visible()
+                self.assertEqual(
+                    scope, page.evaluate("JSON.stringify(referenceFilters.scope)")
+                )
+        for width in (320, 390, 680, 681, 690, 691, 720, 900, 901, 920, 921, 1100):
+            page.set_viewport_size({"width": width, "height": 530})
+            expect(tabs).to_be_visible()
+            self.assertTrue(
+                page.evaluate("""() => {
+                const rect = selector => document.querySelector(selector).getBoundingClientRect();
+                const nav = rect('#sharedHeader .main-nav'), tools = rect('#sharedHeader .head-tools');
+                return nav.right <= tools.left + 1 || nav.top >= tools.bottom - 1;
+            }"""),
+                width,
+            )
+        page.set_viewport_size({"width": 1440, "height": 850})
+        page.locator("#refSettings").click()
+        page.locator("#appearanceFilterPlacement").check()
+        page.locator("#backBtn").click()
+        expect(page.locator("#toolsPage #analyticsTabs")).to_be_visible()
+        expect(active).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#comparison")).to_be_visible()
+        tabs.locator('[data-section="chartPanel"]').click()
+        expect(page.locator("#chartPanel")).to_be_visible()
+
+    def test_one_settings_entry_follows_window_and_keeps_focus(self):
+        self.open()
+        page = self.page
+        settings = page.locator("#refSettings")
+        expect(settings).to_have_count(1)
+        expect(page.locator("#railManagement #refSettings")).to_be_visible()
+        page.get_by_role("button", name="Свернуть меню").click()
+        expect(settings).to_be_visible()
+        settings.focus()
+        page.keyboard.press("Enter")
+        expect(page.locator("#toolsTitle")).to_be_focused()
+        expect(page.locator("#toolsPage > header .tool-tabs:visible")).to_have_count(0)
+        expect(page.locator("#storage")).to_be_visible()
+        expect(page.locator("#styleChoices [data-preset]")).to_have_count(6)
+        expect(
+            page.locator("select#appearancePreset, #appearancePresetHelp")
+        ).to_have_count(0)
+        expect(page.get_by_text("Готовый стиль", exact=True)).to_have_count(0)
+        for width in (720, 920, 1099, 1100, 1440):
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 730})
+                host = "#toolsPage" if width < 1100 else "#railManagement"
+                expect(page.locator(f"{host} #refSettings")).to_be_visible()
+                expect(page.locator("#managementTabs button:visible")).to_have_count(4)
+                expect(
+                    page.get_by_role("button", name="Настройки", exact=True)
+                ).to_have_count(1)
+                self.assertTrue(
+                    page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                )
+        page.locator("#backBtn").click()
+        expect(settings).to_be_focused()
+        page.set_viewport_size({"width": 720, "height": 530})
+        expect(page.locator(".head-tools #refSettings")).to_be_visible()
+        expect(page.locator("#managementTabs button:visible")).to_have_count(1)
+        settings.click()
+        expect(page.locator("#storage")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(page.locator("#storage")).to_be_hidden()
+        expect(settings).to_be_focused()
+
+    def test_top_filters_fit_the_available_width_with_and_without_the_rail(self):
+        self.open()
+        page = self.page
+        fold = page.locator("#reportShell .filter-fold")
+        fold.locator("summary").click()
+        for width in (720, 851, 920, 1099, 1100, 1151, 1320, 1440, 1600, 1920):
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 730})
+                expect(fold).to_be_visible()
+                # Chromium's select can clip the selected label without reporting
+                # scroll overflow. Measure its text and leave room for the arrow.
+                bad = fold.evaluate("""root => {
+                    const ctx = document.createElement('canvas').getContext('2d');
+                    const clipped = [];
+                    for (const field of root.querySelectorAll('select, .date-field-trigger, .filter-picker')) {
+                        if (!field.offsetWidth) continue;
+                        if (field.matches('select')) {
+                            const style = getComputedStyle(field);
+                            ctx.font = style.font;
+                            const space = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+                            const label = field.selectedOptions[0].text;
+                            if (ctx.measureText(label).width + 16 > space) clipped.push(label);
+                        } else if (field.scrollWidth > field.clientWidth + 1 || field.scrollHeight > field.clientHeight + 1) {
+                            clipped.push(field.innerText);
+                        }
+                    }
+                    return clipped;
+                }""")
+                self.assertEqual(bad, [])
+                self.assertTrue(
+                    page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                )
+
+    def test_dismissible_error_does_not_cover_back_in_management(self):
+        self.open()
+        page = self.page
+        page.locator("#refSettings").click()
+        page.evaluate("showDesktopNotice('Получена некорректная страница.', 'error')")
+        notice = page.locator("#flash")
+        expect(notice).to_be_visible()
+        for width in (720, 1100, 1440):
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 910})
+                back = page.locator("#backBtn")
+                expect(back).to_be_in_viewport()
+                self.assertTrue(
+                    back.evaluate("""button => {
+                    const a = button.getBoundingClientRect();
+                    const b = document.querySelector('#flash').getBoundingClientRect();
+                    return a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom;
+                }""")
+                )
+        page.locator("#backBtn").click(timeout=2000)
+        expect(page.locator("#storage")).to_be_hidden()
+
+    def test_presets_persist_and_allow_the_existing_custom_palette(self):
+        self.open()
+        page = self.page
+        page.locator("#refSettings").click()
+        root = page.locator("#refRoot")
+        for theme in ("light", "dark"):
+            page.locator(
+                f'input[name="appearanceThemeChoice"][value="{theme}"]'
+            ).check()
+            radii = set()
+            for key in ("neon", "glass", "paper"):
+                with self.subTest(theme=theme, key=key):
+                    option = page.locator(f'#styleChoices [data-preset="{key}"]')
+                    option.click()
+                    expect(option).to_have_attribute("aria-pressed", "true")
+                    expect(
+                        page.locator('#styleChoices [aria-pressed="true"]')
+                    ).to_have_count(1)
+                    expect(root).to_have_attribute("data-theme", theme)
+                    expect(root).to_have_attribute("data-design", key)
+                    expect(root).to_have_attribute("data-palette", key)
+                    radii.add(
+                        page.locator("#storage .appearance-category").evaluate(
+                            "x => getComputedStyle(x).borderRadius"
+                        )
+                    )
+            self.assertEqual(len(radii), 3)
+        page.reload()
+        self.assertTrue(page.evaluate("window.appReady"))
+        expect(root).to_have_attribute("data-design", "paper")
+        page.locator("#refSettings").click()
+        expect(page.locator('#styleChoices [data-preset="paper"]')).to_have_attribute(
+            "aria-pressed", "true"
+        )
+        page.locator("#appearancePalette").select_option("minimal")
+        expect(page.locator('#styleChoices [aria-pressed="true"]')).to_have_count(0)
+        expect(root).to_have_attribute("data-design", "paper")
+        expect(root).to_have_attribute("data-palette", "minimal")
+
+    def test_comparison_observations_switch_without_a_new_read_and_clear_on_failure(
+        self,
+    ):
+        self.page.add_init_script("""{
+          const call=__TAURI__.core.invoke.bind(__TAURI__.core);
+          __TAURI__.core.invoke=async (name,args) => {
+            const reply=await call(name,args);
+            if(name==='native_analysis_compare'){
+              reply.divisions[0].before_observed=false;
+              reply.divisions[1].amount.base=-200;
+              reply.divisions[1].before_complete=false;
+              const [missing,partial]=reply.organization_ranges.before;
+              missing.complete=false;
+              missing.available_total={amount:null,count:null,average:null};
+              partial.available_total.amount=-200;
+              partial.complete=false;
+              reply.organization_ranges.after[0].available_total.amount=0;
+              reply.organization_ranges.after[0].available_total.count=12;
+            }
+            return reply;
+          };
+        }""")
+        self.open()
+        page = self.page
+        bars = page.locator("#divisionChart .plot-pair")
+        expect(bars).to_have_count(4)
+        expect(bars.first).to_contain_text("—0")
+        expect(
+            bars.nth(1).locator("[data-down=true][data-partial=true]")
+        ).to_have_count(1)
+        bars.first.focus()
+        tip = bars.first.locator(".plot-tip")
+        expect(tip).to_contain_text("Нет данных")
+        expect(tip).to_contain_text("0,00")
+        page.keyboard.press("Escape")
+        expect(tip).to_have_count(0)
+        reads = 'fixture.calls.filter(x=>["native_analysis_compare","native_analysis_organizations"].includes(x.command)).length'
+        before = page.evaluate(reads)
+        page.locator("#divisionChart").get_by_role("button", name="Количество").click()
+        bars.first.focus()
+        expect(tip).to_contain_text("12")
+        self.assertEqual(page.evaluate(reads), before)
+        page.evaluate('referenceResults.failScopeChange("Данные больше недоступны")')
+        expect(page.locator("#divisionChart")).to_be_empty()
+        expect(page.locator("#s1 .quality-notice")).to_contain_text(
+            "Данные больше недоступны"
+        )
+
+    def test_empty_database_offers_real_import_only(self):
+        self.page.add_init_script("""{
+          const call=__TAURI__.core.invoke.bind(__TAURI__.core);
+          __TAURI__.core.invoke=async (name,args) => {
+            if(name==='native_settings_bootstrap')return {revision:7,org_names:['А','Б','В','Г'],reports:0,groups:0};
+            if(name==='unified_period_options')return {rows:[],min:null,max:null,total_rows:0,next:null};
+            return call(name,args);
+          };
+        }""")
+        self.open()
+        page = self.page
+        expect(page.locator("#summaryEmpty")).to_be_visible()
+        expect(page.locator('[data-page="s1"]')).to_have_attribute(
+            "aria-current", "page"
+        )
+        expect(page.locator("#divisionChart")).to_be_hidden()
+        expect(page.locator("#s1 .metrics-grid")).to_be_hidden()
+        page.locator("#summaryImport").click()
+        expect(page.locator("#upload")).to_be_visible()
+        page.locator("#backBtn").click()
+        expect(page.locator("#summaryImport")).to_be_focused()
+        page.locator("#toolsPage").evaluate(
+            "el => el.scrollIntoView({block:'start',behavior:'instant'})"
+        )
+        before = page.evaluate("window.scrollY")
+        page.locator('#analyticsTabs [data-section="structurePanel"]').click()
+        expect(page.locator("#structurePanel")).to_be_visible()
+        self.assertAlmostEqual(page.evaluate("window.scrollY"), before, delta=2)
+
+
+class WorkspaceWithoutReact(unittest.TestCase):
+    serve = Workspace.serve
+    setUp = Workspace.setUp
+    tearDown = Workspace.tearDown
+    open = Workspace.open
+
+    @classmethod
+    def setUpClass(cls):
+        with patch.dict(os.environ, {"ANALIZ_WORKSPACE": "0"}):
+            browser.PeriodDynamics.setUpClass.__func__(cls)
+
+    def test_both_screens_and_tools_work_without_workspace_assets(self):
+        self.open()
+        page = self.page
+        self.assertFalse(page.evaluate("Boolean(window.analizWorkspace)"))
+        expect(page.locator("#refRoot")).to_have_attribute("data-basic-navigation", "")
+        for width in (1440, 720):
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 780})
+                page.locator('[data-page="s2"]').click()
+                expect(page.locator("#s2")).to_be_visible()
+                page.locator('[data-page="s1"]').click()
+                expect(page.locator("#s1 .metric-card")).to_have_count(3)
+                page.locator('[data-page="comparison"]').click()
+                expect(page.locator("#comparison")).to_be_visible()
+                page.locator("#refSettings").click()
+                expect(page.locator("#storage")).to_be_visible()
+                expect(page.locator("#managementTabs button:visible")).to_have_count(4)
+                self.assertTrue(
+                    page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                )
+                page.locator("#backBtn").click()
+                expect(page.locator("#comparison")).to_be_visible()

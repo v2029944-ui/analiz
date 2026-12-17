@@ -1,0 +1,230 @@
+# Signed Tauri releases reuse the existing updater key for every new version.
+# Default operation only checks keys. Publication requires explicit owner dispatch.
+name: Tauri signed Windows release
+
+on:
+  # Verify existing secrets automatically when this workflow is first merged.
+  # This event can never publish: the publish job requires workflow_dispatch inputs.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/tauri-signed-release.yml']
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Check keys, sign, publish, resume, or restore the previous channel manifest"
+        required: true
+        type: choice
+        default: check-keys
+        options: [check-keys, sign-only, publish, resume-publish, restore-channel]
+      version:
+        description: "Version to sign, publish or resume, e.g. 0.1.6"
+        type: string
+        required: false
+      signed_run_id:
+        description: "Verified signed run ID, required to resume and reusable for a new publication"
+        type: string
+        required: false
+      recovery_candidate_sha256:
+        description: "For restore-channel: full SHA-256 from the interrupted pending manifest name"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: tauri-signed-release
+  cancel-in-progress: false
+
+jobs:
+  signing-ready:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      configured: ${{ steps.keys.outputs.configured }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check existing secrets without exposing values
+        id: keys
+        shell: python
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          ANALIZ_UPDATER_PUBLIC_KEY: ${{ secrets.ANALIZ_UPDATER_PUBLIC_KEY }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          import os, sys
+          required = ('TAURI_SIGNING_PRIVATE_KEY', 'ANALIZ_UPDATER_PUBLIC_KEY')
+          missing = [k for k in required if not os.environ.get(k, '').strip()]
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf8') as out:
+              out.write('configured=' + ('false' if missing else 'true') + '\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf8') as out:
+              out.write('Missing: ' + ', '.join(missing) + '. No release published.\n'
+                        if missing else 'Existing signing secrets present. No values disclosed.\n')
+          if missing:
+              sys.exit('Signing secrets are missing; no release published')
+      - name: Confirm public key matches previous signed release 0.1.2
+        if: steps.keys.outputs.configured == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANALIZ_UPDATER_PUBLIC_KEY: ${{ secrets.ANALIZ_UPDATER_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p historical
+          gh release download tauri-v0.1.2 --repo "$GITHUB_REPOSITORY" \
+            --pattern 'Analiz-rabot-Tauri-Windows-x64-setup.exe.sig' --dir historical
+          node tauri/check-update-signing.cjs historical/Analiz-rabot-Tauri-Windows-x64-setup.exe.sig
+          echo 'Public key identity matches signed 0.1.2.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Require exact version, release notes and successful main Windows CI
+        if: (inputs.operation == 'publish' || inputs.operation == 'sign-only' || inputs.operation == 'resume-publish') && steps.keys.outputs.configured == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_VERSION: ${{ inputs.version }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Enter new version"; exit 1; }
+          main_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          [[ "$GITHUB_SHA" == "$main_sha" ]] || { echo "::error::Main moved"; exit 1; }
+          node - <<'NODE'
+          const fs=require('node:fs'),v=process.env.EXPECTED_VERSION;
+          const config=JSON.parse(fs.readFileSync('tauri/src-tauri/tauri.conf.json','utf8'));
+          const pkg=JSON.parse(fs.readFileSync('tauri/package.json','utf8'));
+          const cargo=fs.readFileSync('tauri/src-tauri/Cargo.toml','utf8').match(/^version\s*=\s*"([^"]+)"/m);
+          if(v!==config.version||v!==pkg.version||v!==cargo?.[1])throw Error('Versions differ');
+          require('./tauri/publish.cjs').releaseNotesFile(v);
+          if(config.plugins.updater.endpoints[0]!=='https://github.com/v2029944-ui/HTML-test/releases/download/tauri-updates/tauri-latest.json')
+            throw Error('Unexpected updater channel');
+          NODE
+          tag="tauri-v$EXPECTED_VERSION"
+          node -e 'require("./tauri/publish.cjs").preflight(process.env.OPERATION)'
+          verified_windows_ci() {
+            gh api "$1" | jq -er --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              first(.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main"
+                and (.event == "push" or .event == "workflow_dispatch")
+                and .head_repository.full_name == $repo and .status == "completed" and .conclusion == "success")) | .html_url'
+          }
+          if ! verification_url="$(verified_windows_ci "repos/$GITHUB_REPOSITORY/actions/workflows/tauri-windows.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success&per_page=100")"; then
+            # Include a full Windows workflow dispatched on main if the push did not start one.
+            # The filtered results can also omit a run already visible in the recent history.
+            verification_url="$(verified_windows_ci "repos/$GITHUB_REPOSITORY/actions/workflows/tauri-windows.yml/runs?per_page=100")" ||
+              { echo "::error::No successful Windows CI for this main commit"; exit 1; }
+          fi
+          echo "Approved $tag on verified commit $GITHUB_SHA ([Windows CI]($verification_url))" >> "$GITHUB_STEP_SUMMARY"
+
+  build-and-publish:
+    needs: signing-ready
+    if: (inputs.operation == 'sign-only' || (inputs.operation == 'publish' && inputs.signed_run_id == '')) && needs.signing-ready.outputs.configured == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 75
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: '1.100.0'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: 'tauri/src-tauri -> target'
+      - name: Install Tauri CLI
+        shell: pwsh
+        run: |
+          npm ci --prefix tauri --no-audit --no-fund --include=optional
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri CLI installation failed' }
+          node -e "require('./tauri/node_modules/@tauri-apps/cli'); require('./tauri/node_modules/@tauri-apps/cli-win32-x64-msvc')"
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri Windows native CLI verification failed' }
+      - name: Sign release with the existing key
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          ANALIZ_UPDATER_PUBLIC_KEY: ${{ secrets.ANALIZ_UPDATER_PUBLIC_KEY }}
+        run: npm --prefix tauri run build:signed:windows
+      - name: Verify the signed installer and update manifest
+        shell: pwsh
+        env:
+          ANALIZ_UPDATER_PUBLIC_KEY: ${{ secrets.ANALIZ_UPDATER_PUBLIC_KEY }}
+          EXPECTED_VERSION: ${{ inputs.version }}
+        run: |
+          $exe = "tauri/release/tauri-v$env:EXPECTED_VERSION/Analiz-rabot-Tauri-Windows-x64-setup.exe"
+          if (!(Test-Path $exe) -or !(Test-Path "$exe.sig")) { throw 'Missing signed release files' }
+          node tauri/check-update-signing.cjs "$exe.sig"
+          if ($LASTEXITCODE -ne 0) { throw 'Signing key mismatch' }
+          node -e "require('./tauri/publish.cjs').verifyBundle(require('node:path').dirname(process.argv[1]), process.env.EXPECTED_VERSION)" $exe
+          if ($LASTEXITCODE -ne 0) { throw 'Signed installer verification failed' }
+      - name: Install and launch the signed Windows installer
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+          REFERENCE_HEAD_SHA: ${{ github.sha }}
+        shell: powershell
+        run: |
+          $exe = "tauri/release/tauri-v$env:EXPECTED_VERSION/Analiz-rabot-Tauri-Windows-x64-setup.exe"
+          .\tauri\tests\windows_icon.ps1 -Candidate $exe -OutputDirectory tauri/test-artifacts -LaunchOnly
+      - name: Retain signed artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Tauri-signed-Windows
+          path: |
+            tauri/release/tauri-v*/*
+            tauri/test-artifacts/reference-windows-icons.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish signed GitHub Release and advance updater channel
+        if: inputs.operation == 'publish'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_VERSION: ${{ inputs.version }}
+          ANALIZ_UPDATER_PUBLIC_KEY: ${{ secrets.ANALIZ_UPDATER_PUBLIC_KEY }}
+        run: |
+          node tauri/publish.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Publication failed' }
+
+  publish-retained-bundle:
+    needs: signing-ready
+    if: (inputs.operation == 'restore-channel' || inputs.operation == 'resume-publish' || (inputs.operation == 'publish' && inputs.signed_run_id != '')) && needs.signing-ready.outputs.configured == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Continue publication using the retained signed installer
+        if: inputs.operation == 'publish' || inputs.operation == 'resume-publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_VERSION: ${{ inputs.version }}
+          SIGNED_RUN_ID: ${{ inputs.signed_run_id }}
+          OPERATION: ${{ inputs.operation }}
+          ANALIZ_UPDATER_PUBLIC_KEY: ${{ secrets.ANALIZ_UPDATER_PUBLIC_KEY }}
+        run: node tauri/publish.cjs "$OPERATION"
+      - name: Restore the verified previous manifest to a vacant channel
+        if: inputs.operation == 'restore-channel'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_CANDIDATE_SHA256: ${{ inputs.recovery_candidate_sha256 }}
+          ANALIZ_UPDATER_PUBLIC_KEY: ${{ secrets.ANALIZ_UPDATER_PUBLIC_KEY }}
+        run: node tauri/publish.cjs restore-channel

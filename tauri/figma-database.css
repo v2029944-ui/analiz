@@ -1,0 +1,108 @@
+#refRoot #refNative #databases {
+ --database-inset:var(--figma-panel-inset);
+ --database-border:var(--desktop-panel-border,var(--border));
+}
+@media (min-width:741px) {
+ #refRoot #refNative #databases {padding-block-start:var(--figma-gap)}
+}
+#refNative #databases :is(.database-sources,.database-backup-cards) {
+ display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));
+ gap:var(--figma-section-gap);margin:0;
+}
+#refNative #databases :is(.database-source,.panel) {
+ padding:20px var(--database-inset) 24px;background:var(--surface);
+ border:1px solid var(--database-border);border-radius:8px;
+}
+#refNative #databases .database-source {min-height:224px;gap:12px}
+#refNative #databases .database-source[data-selected=true] {border-color:var(--accent-fill)}
+#refNative #databases .database-source h3 {font-size:22px;font-weight:600;line-height:1.45}
+#refNative #databases :is(h2,p,.actions) {margin:0}
+#refNative #databases .database-source p {color:var(--muted);line-height:1.45}
+#refNative #databases .database-source p.database-selection {color:var(--accent);font-weight:500}
+#refNative #databases .database-selection:empty,
+#refNative #databases #sharedDatabaseCard[data-selected=true] .database-connect-help {display:none}
+#refNative #databases .database-source .database-connect-help {font-size:14px}
+#refNative #databases .database-source .database-path {
+ align-self:flex-start;max-inline-size:100%;padding:0;border:0;background:none;
+ color:var(--accent);font-size:14px;line-height:1.45;text-align:start;
+ text-decoration:underline;overflow-wrap:anywhere;
+}
+#refNative #databases .database-path:focus-visible {outline:2px solid var(--focus);outline-offset:2px}
+#refNative #databases #personalDatabaseCard[data-selected=true] #personalDatabasePath,
+#refNative #databases .database-source > :is(button:not(.database-path),.actions) {margin-top:auto}
+#refNative #databases #personalDatabaseCard[data-selected=true] #personalDatabasePath {margin-bottom:8px}
+#refNative #databases .database-switch-note {margin-top:20px;font-size:14px;line-height:1.45}
+@media (min-width:741px) {
+ #refNative #databases .database-switch-note {margin-block-start:calc(var(--figma-gap) + var(--figma-filter-corner))}
+}
+#refRoot #refNative #databases :is(.database-source,.database-backup-cards,#personalTransferPanel) .button.secondary {
+ min-height:36px;padding:7px 12px;border-radius:6px;font-size:14px;line-height:20px;font-weight:500;
+ color:var(--text);background:var(--field-bg);border-color:var(--field-border);
+}
+:root[data-theme=dark][data-palette=neon] #refRoot #refNative #databases :is(.database-source,.database-backup-cards,#personalTransferPanel) .button.secondary {
+ color:#d6e4f0;background:#243440;border-color:#53677c;
+}
+#refRoot #refNative #databases :is(.database-source,.database-backup-cards,#personalTransferPanel) .button.secondary:hover:enabled {
+ border-color:var(--accent);background:var(--hover);
+}
+#refNative #databases #personalDatabaseCard .database-selection:not(:empty) + p {margin-top:12px}
+#refNative #databases .database-backup-cards > section {min-height:234px;gap:12px}
+#refNative #databases :is(.database-backup-cards,.danger,#personalTransferPanel) h2 {font-size:20px;line-height:1.45;font-weight:600}
+#refNative #databases .database-backup-cards .actions {margin-top:auto;margin-bottom:8px}
+#refNative #databases .database-backup-cards p:empty {display:none}
+#refNative #databases :is(.database-backup-cards > section:nth-child(2),.danger) .muted {font-size:14px;line-height:1.45}
+#refNative #databases .panel.danger {display:grid;justify-items:start;gap:12px;min-height:196px;border-color:var(--negative-border);background:var(--negative-bg)}
+#refNative #databases .panel.danger > button {justify-self:end}
+#refNative #databases #personalTransferPanel .transfer-fields {
+ grid-template-columns:minmax(min(100%,16rem),1.35fr) repeat(2,minmax(0,1fr));
+ align-items:start;margin-block:24px 10px;
+}
+#refNative #personalTransferPanel :is(.analysis-choice-field,.transfer-fields > label) {min-inline-size:0}
+#refNative #personalTransferPanel :is(.analysis-choice-caption,.transfer-fields > label) {
+ font-size:var(--figma-label-size);font-weight:600;line-height:var(--label-leading);
+}
+#refNative #personalTransferPanel .analysis-choice-caption {display:block;margin-block-end:var(--field-gap)}
+#refRoot #toolsPage #refNative #databases #personalTransferPanel .ref-calendar-field {
+ min-height:var(--tool-control-height);justify-content:space-between;text-align:start;
+ background:var(--field-bg);border:1px solid var(--field-border);
+}
+@media(max-width:740px) {
+ #refNative #databases #personalTransferPanel .transfer-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+ #refNative #personalTransferPanel .analysis-choice-field {grid-column:1/-1}
+}
+#refNative #databases #personalTransferPanel .transfer-actions {margin-top:8px}
+#refNative #databases .database-secondary {display:grid;gap:6px;font-size:14px;color:var(--muted)}
+#refNative #databases #scheduledBackupControl {width:fit-content;color:var(--text)}
+#refNative #databases .database-help {margin:0;padding:0}
+#refNative #databases .database-help p {margin-block-start:8px}
+#refNative #databases #databaseRestoreDialog {
+ box-sizing:border-box;width:min(650px,calc(100vw - 32px));max-height:calc(100dvh - 32px);
+ margin:auto;padding:20px 23px 23px;font-size:15px;line-height:20px;color:var(--text);background:var(--surface);
+ border:1px solid var(--border);border-radius:10px;
+}
+#databaseRestoreDialog::backdrop {background:#080b10b8}
+#refNative #databases #databaseRestoreDialog h2 {font-size:22px;line-height:28px;font-weight:600}
+#refNative #databases #databaseRestoreIntro {margin:10px 0 20px;font-size:14px}
+#refNative #databases .database-file-label {font-size:13px;color:var(--muted)}
+#refNative #databases #databaseRestoreFile {font-size:14px;padding:10px 11px;margin:7px 0 20px;border:1px solid var(--border);border-radius:6px;background:var(--field-bg);overflow-wrap:anywhere}
+#refNative #databases #databaseRestoreCounts {margin-bottom:16px;font-weight:600}
+#refNative #databases #databaseRestoreDifference {padding:13px 12px;margin:28px 0 26px;color:var(--negative);background:var(--negative-bg);border-radius:8px}
+#refNative #databases #databaseRestoreComplete {margin-block:40px}
+#refNative #databases .database-dialog-actions {border-top:1px solid var(--border);padding-top:16px;margin-top:36px;justify-content:flex-end;gap:12px}
+#refNative #databases .database-dialog-actions > button {min-width:min(112px,100%);min-height:36px;height:auto;padding:7px 12px;font-size:14px;line-height:20px;font-weight:500;border-radius:6px}
+#refNative #databases #databaseRestoreDialog[open] {display:flex;flex-direction:column}
+#refNative #databases #databaseRestoreDialog:has(#databaseRestorePreview:not([hidden])) {min-height:min(355px,calc(100dvh - 32px))}
+#refNative #databases #databaseRestoreDialog:has(#databaseRestoreConfirm:not([hidden])) {min-height:min(304px,calc(100dvh - 32px))}
+#refNative #databases #databaseRestoreDialog:has(#databaseRestoreComplete:not([hidden])) {min-height:min(260px,calc(100dvh - 32px))}
+#refNative #databases #databaseRestoreConfirm,#refNative #databases #databaseRestoreComplete {margin-block-start:0}
+#refNative #databases #databaseRestoreComplete:not([hidden]) {margin-top:20px}
+#refNative #databases #databaseRestoreConfirm #databaseRestoreDifference {margin-top:8px}
+#refNative #databases #databaseRestoreDialog .database-dialog-actions {margin-top:auto}
+#refNative #databases #databaseRestoreDialog .database-dialog-actions > button:not(.secondary):not(#databaseRestoreDone) {min-width:min(168px,100%)}
+#refNative #databases #databaseRestoreDismiss {background:var(--field-bg);border-color:var(--desktop-action-border);color:var(--text)}
+#refNative #databases #databaseRestoreError {color:var(--negative);margin-block:12px}
+@media(max-width:640px) {
+ #refRoot #refNative #databases {--database-inset:16px}
+ #refNative #databases .database-source,#refNative #databases .database-backup-cards > section {min-height:0}
+ #refNative #databases .database-source > :is(button,.actions),#refNative #databases .database-backup-cards .actions {margin-top:8px}
+}

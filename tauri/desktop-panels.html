@@ -1,0 +1,313 @@
+<template id="styles">
+<link rel="stylesheet" href="tauri-base.css">
+<meta name="analiz-unified-sql" content="true">
+<link rel="stylesheet" href="tauri-app-status.css">
+<link rel="stylesheet" href="tauri-unified.css">
+<link rel="stylesheet" href="tauri-sql-row-scroll.css">
+<!-- @include headScripts -->
+<link rel="stylesheet" href="tauri-palette.css">
+<!-- @include referenceStyles -->
+</template>
+
+<template id="workspace">
+<section id="startupStatus" role="status">
+  <h1>Интерфейс недоступен</h1><p id="startupMessage">Откройте настольное приложение «Анализ работ». Этот HTML-файл требует ресурсов сборки и подключения SQLite.</p>
+</section><!-- @include shell -->
+</template>
+
+<template id="headerActions">
+    <div class="header-actions"><button id="reportsShortcut" class="button secondary reports-shortcut" title="Открыть отчёты, импорт и синхронизацию">Обновить отчёты</button><span class="privacy">Локальная база SQLite</span><label class="theme-picker"><span>Тема</span><select id="themeToggle" aria-label="Светлая или тёмная тема"><option value="system">Как на устройстве</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label></div>
+</template>
+
+<template id="sourcePeriod">
+          <label>Тип периода<select id="periodType"><option value="week">Недели</option><option value="month">Месяцы</option><option value="day">Дни</option><option value="year">Годы</option></select></label>
+</template>
+
+<template id="categoryCaption">
+              <span class="category-filter-control"><span><span id="categoryCount" aria-live="polite">0</span></span><span class="category-filter-arrow" aria-hidden="true"></span></span>
+</template>
+
+<template id="dateRange">
+        <div class="period-toolbar" aria-label="Общий период для выбранных подразделений"><label class="global-baseline">Сравнивать с<input id="analysisBasePeriod" type="date" aria-label="Общий базовый период"></label>
+          <label class="period-mode">Показать данные за<select id="overviewMode"><option value="single">Один период</option><option value="range">Диапазон периодов</option></select></label>
+          <label id="overviewSingle">Период<input id="overviewPeriod" type="date"></label>
+          <fieldset class="period-combo" id="overviewRange" aria-label="Общий диапазон" hidden>
+            <div class="overview-period-labels"><label for="rangeStart">С</label><label for="rangeEnd">По</label></div>
+            <div class="period-pair"><input id="rangeStart" data-range-boundary="start" type="date"><input id="rangeEnd" data-range-boundary="end" type="date"></div>
+</template>
+
+<template id="insightTitle">
+            <h3 id="overviewInsightsHeading">Изменения к базовому периоду</h3>
+</template>
+
+<template id="insightHelp">
+        <details class="quick-help"><summary>Как рассчитываются итоги и изменения?</summary><p class="muted small overview-footnote">Сумма / количество = общая сумма / суммарное количество. Показатель имеет смысл только при сопоставимых единицах количества выбранных работ. Изменения рассчитываются относительно выбранной в общих фильтрах базы сравнения. <span class="numeric-rise">Синий — рост</span>, <span class="numeric-fall">фиолетовый — снижение</span>: это направления, а не оценка эффективности. Зелёный и красный используются для подтверждённого состояния качества данных.</p></details>
+</template>
+
+<template id="charts">
+      <div class="work-view-switcher" role="group" aria-labelledby="workViewLabel"><label id="workViewLabel" for="workViewMode">Показать</label><select id="workViewMode"><option value="trend">Динамика работ и подразделений</option><option value="composition">Состав работ и доли</option></select><p id="workViewDescription" class="muted small">Изменение значений по выбранным периодам. Для долей переключите представление.</p></div>
+      <section class="panel" id="chartPanel" aria-labelledby="chartHeading">
+        <div class="sectionbar"><div><h2 id="chartHeading">Динамика работ и подразделений</h2><p id="chartDescription" class="muted small">Динамика отмеченных работ и групп за выбранный диапазон.</p></div>
+          <div class="chart-presentation">
+   <div><strong id="chartViewLabel">Отображение</strong><div class="segmented chart-mode-controls" role="group" aria-labelledby="chartViewLabel">
+     <button type="button" data-chart="bar" class="active" title="Сравнить значения по периодам">Диаграмма</button>
+     <button type="button" data-chart="table" title="Показать точные значения">Таблица</button>
+   </div><small id="chartSinglePeriodHint" hidden>Нужно выбрать несколько периодов</small></div>
+   <fieldset id="chartPeriodGroupingLabel" data-chart-choice="chartPeriodGrouping">
+    <legend>Шаг периода</legend><div class="segmented chart-option-buttons"><button type="button" value="day" aria-pressed="true">День</button><button type="button" value="week" aria-pressed="false">Неделя</button><button type="button" value="month" aria-pressed="false">Месяц</button><button type="button" value="" aria-pressed="false">По типу отчёта</button></div>
+    <input type="hidden" id="chartPeriodGrouping" value="day">
+
+  </fieldset>
+   <fieldset id="chartOrientationLabel" data-chart-choice="chartOrientation" hidden aria-describedby="chartOrientationHint">
+    <legend>Расположение столбцов</legend><div class="segmented chart-option-buttons"><button type="button" value="vertical" aria-pressed="true">Вертикально</button><button type="button" value="horizontal" aria-pressed="false">Горизонтально</button></div>
+    <input type="hidden" id="chartOrientation" value="vertical">
+    <small id="chartOrientationHint" hidden>Рейтинг за один период показывается горизонтально</small>
+  </fieldset>
+ </div><div class="chart-view-controls">
+            <fieldset id="chartBreakdownLabel" data-chart-choice="chartBreakdown">
+    <legend>Что показать на графике</legend><div class="segmented chart-option-buttons"><button type="button" value="works" aria-pressed="true">Работы и группы</button><button type="button" value="organizations" aria-pressed="false">Подразделения</button></div>
+    <input type="hidden" id="chartBreakdown" value="works">
+
+  </fieldset>
+            <fieldset id="chartOrgScopeLabel" data-chart-choice="chartOrgScope" hidden>
+    <legend>Какие услуги учитывать</legend><div class="segmented chart-option-buttons"><button type="button" value="all" aria-pressed="true">Все работы</button><button type="button" value="selected" aria-pressed="false">Отмеченные</button></div>
+    <input type="hidden" id="chartOrgScope" value="all">
+
+  </fieldset>
+            <div id="chartMetricsWrap" class="chart-metric-control"><span id="chartMetricsCaption">Показатели</span><div id="chartMetrics" class="multi-choices" role="group" aria-labelledby="chartMetricsCaption"></div></div>
+            <fieldset id="chartSeriesLayoutLabel" data-chart-choice="chartSeriesLayout" hidden>
+    <legend>Как расположить показатели</legend><div class="segmented chart-option-buttons"><button type="button" value="separate" aria-pressed="true">Отдельно (значения)</button><button type="button" value="combined" aria-pressed="false">Вместе (% макс.)</button></div>
+    <input type="hidden" id="chartSeriesLayout" value="separate">
+
+  </fieldset>
+          </div>
+        <label class="chart-range-field" id="chartPeriodSpacingLabel">
+   <span><span id="chartPeriodSpacingTitle">Расстояние между отметками</span><span id="chartPeriodSpacingValue" aria-hidden="true">90 px</span></span>
+   <input id="chartPeriodSpacing" type="range" min="24" max="176" step="1" value="90" aria-valuetext="90 px">
+ </label><label class="chart-range-field" id="chartHeightLabel">
+   <span><span id="chartHeightTitle">Высота графика</span><span id="chartHeightValue" aria-hidden="true">420 px</span></span>
+   <input id="chartHeight" type="range" min="230" max="640" step="10" value="420" aria-valuetext="420 px">
+ </label><label class="chart-coverage-switch"><input id="hideEmptyPeriods" type="checkbox" class="desktop-switch" role="switch">Скрыть пропуски и нулевые периоды</label><div id="chartTablePeriods" hidden><span class="analysis-choice-caption">Периоды таблицы</span><div id="chartTablePeriodPager"></div></div></div>
+        <details class="quick-help" id="chartNotes" hidden><summary>Настройки и шкалы графика</summary>
+          <div id="chartComparisonHint" class="chart-comparison-hint" hidden></div>
+          <div id="chartReadGuide" class="chart-read-guide" hidden></div>
+        </details>
+
+        <section class="detail-empty" data-detail-empty="chartPanel" hidden aria-live="polite"></section><div class="chart-and-filter">
+          <div class="chart-wrap"><div id="chartsContainer"></div><div id="dataTable" hidden></div><div id="chartOrgTotals"></div><p id="chartHelp" class="muted small"></p></div>
+        </div>
+      </section>
+            <section class="panel" id="structurePanel" hidden aria-labelledby="structureHeading">
+        <h2 id="structureHeading">Состав работ и доли</h2><div id="structurePeriodOverride" class="period-override" hidden><span>Локальный период изменён.</span><button id="structurePeriodReset" type="button" class="button secondary">Использовать общий период</button></div>
+        <p class="muted small">Доли и накопленный вклад ведущих услуг по выбранному показателю. Состав работ задаётся ниже; по умолчанию учитываются отмеченные услуги и группы.</p>
+        <div class="extended-filters">
+          <label>Базовый период<input id="structureBase" type="date"></label>
+          <label>Анализируемый период<input id="structureCurrent" type="date"></label>
+          <label>Показатель<select id="structureMetric"><option value="amount">Сумма</option><option value="count">Количество</option></select></label>
+          <label>Сколько услуг показать<select id="structureLimit"><option value="10">Топ-10</option><option value="20">Топ-20</option></select></label>
+          <label>Какие работы учитывать<select id="structureScope"><option value="selected">Только отмеченные работы</option><option value="all">Все работы</option></select></label>
+        </div>
+        <section class="detail-empty" data-detail-empty="structurePanel" hidden aria-live="polite"></section><div id="structureResults"></div>
+      </section>
+      <section class="panel" id="comparison" aria-labelledby="comparisonHeading">
+        <div class="sectionbar"><div><h2 id="comparisonHeading">Сравнение периодов и подразделений</h2></div></div>
+        <div class="section-filter-row"><label>Что сравниваем<select id="comparisonMode"><option value="periods">Периоды</option><option value="organizations">Подразделения</option></select></label></div>
+        <div id="comparisonPeriodOverride" class="period-override" hidden><span>Локальный период изменён.</span><button id="comparisonPeriodReset" type="button" class="button secondary">Использовать общий период</button></div><div id="periodComparisonFilters" class="comparison-filters">
+          <label>Интервалы сравнения<select id="periodComparisonScope"><option value="single">Два отдельных периода</option><option value="range">Два диапазона</option></select></label>
+          <div id="periodComparisonSingle" class="period-pair-comparison period-pair"><label>С чем сравниваем<input id="basePeriod" type="date"></label>
+          <label>Какой период анализируем<input id="currentPeriod" type="date"></label></div>
+          <div id="periodComparisonRanges" class="comparison-two-ranges" hidden>
+            <fieldset class="comparison-interval"><legend>Первый интервал — база</legend><div class="period-pair"><label>С<input id="baseRangeStart" data-range-boundary="start" type="date"></label><label>По<input id="baseRangeEnd" data-range-boundary="end" type="date"></label></div></fieldset>
+            <fieldset class="comparison-interval"><legend>Второй интервал</legend><div class="period-pair"><label>С<input id="currentRangeStart" data-range-boundary="start" type="date"></label><label>По<input id="currentRangeEnd" data-range-boundary="end" type="date"></label></div></fieldset>
+          </div>
+        </div>
+        <div id="orgComparisonFilters" class="comparison-filters" hidden>
+          <label>Временной интервал<select id="comparisonScope"><option value="single">Один период</option><option value="range">Диапазон периодов</option></select></label>
+          <label id="comparisonPeriodLabel">Общий период<input id="comparisonPeriod" type="date"></label>
+          <fieldset class="period-combo comparison-range" id="comparisonRangeGroup" hidden><legend>Один общий диапазон для подразделений</legend>
+            <div class="period-pair">
+              <label id="comparisonRangeStartLabel">С<input id="comparisonRangeStart" data-range-boundary="start" type="date"></label>
+              <label id="comparisonRangeEndLabel">По<input id="comparisonRangeEnd" data-range-boundary="end" type="date"></label>
+            </div>
+          </fieldset>
+
+          <details class="comparison-advanced"><summary>Настроить процентное сравнение</summary><label>Базовое подразделение<select id="comparisonBaseOrg"></select></label><p class="muted small">Проценты остальных подразделений рассчитываются относительно выбранного. При нулевой базе процент не рассчитывается.</p></details>
+        </div>
+        <fieldset class="multi-filter"><legend>Показатели сравнения</legend><div id="comparisonMetrics" class="multi-choices"></div></fieldset>
+        <section class="detail-empty" data-detail-empty="comparison" hidden aria-live="polite"></section><div class="kpis" id="kpis"></div>
+        <p id="comparisonHelp" class="muted small"></p>
+        <details class="quick-help"><summary>Как читать сравнение?</summary>
+          <p>При сравнении периодов первое значение — база, второе — анализируемый период. При сравнении подразделений даты общие для всех, а базовое подразделение задаётся в дополнительных параметрах. Прочерк означает отсутствие сопоставимых данных, а не ноль.</p>
+        </details>
+        <div id="comparisonCoverage" role="status" aria-live="polite"></div>
+
+        <section id="comparisonDynamics" class="extended-section" aria-labelledby="comparisonDynamicsHeading" hidden>
+          <h3 id="comparisonDynamicsHeading">Динамика по периодам</h3>
+          <p class="muted small">Пропуски разрывают линию графика.</p>
+          <div id="comparisonDynamicsPlots"></div>
+        </section>
+        <div id="comparisonCharts" role="region" aria-label="Графики сравнения"></div>
+        <div id="comparisonTable"></div>
+        <section id="contributions" class="extended-section" aria-labelledby="contributionsHeading">
+          <h3 id="contributionsHeading">Вклад работ в изменение итогов</h3>
+          <p class="muted small">Учитываются те же отмеченные работы и группы, что в сравнении выше. При выборе «Все работы» учитывается полный состав. Группы не удваивают итог.</p>
+          <details class="quick-help"><summary>Как рассчитывается вклад?</summary><p class="muted small">Процент услуги рассчитан от модуля её базы; доля вклада — от общего изменения и может быть отрицательной или больше 100%. При нуле процент не рассчитывается.</p>
+
+          <p class="muted small">Сверка вкладов проверяет согласованность расчёта, а не корректность исходного Excel. Замечания источника смотрите в контроле качества.</p></details>
+          <div id="contributionCheck"></div>
+          <div id="contributionResults"></div>
+          <div class="change-pagination"><button id="contributionPrev" class="button secondary" title="Предыдущая страница: Вклад работ">← Предыдущая</button><span id="contributionPage" class="muted small" aria-live="polite"></span><button id="contributionNext" class="button secondary" title="Следующая страница: Вклад работ">Следующая →</button></div>
+        </section>
+
+      </section>
+</template>
+
+<template id="deviations">
+      <section class="panel" id="usualPanel" aria-labelledby="usualHeading">
+        <h2 id="usualHeading">Отклонения от обычного уровня</h2>
+        <p class="muted small">Сравнение выбранных работ с обычным уровнем за предыдущие 4 или 8 отчётных периодов.</p>
+        <details class="quick-help"><summary>Как рассчитывается обычный уровень?</summary>
+          <p><strong>Обычный уровень:</strong> для количества и суммы — среднее по доступным полным предыдущим периодам, без анализируемого. Например, 10, 20, 10 и 20 единиц количества дают среднее 15. Сумма / количество вычисляется отдельно: вся сумма за полные предыдущие периоды / суммарное количество в этих периодах. Для интерпретации нужны сопоставимые единицы количества выбранных работ.</p>
+          <p><strong>Отклонение:</strong> значение сейчас − обычный уровень. <strong>Отклонение, %:</strong> отклонение / модуль обычного уровня × 100%. При нулевом обычном уровне процент не вычисляется.</p>
+          <p><strong>Необычно выше/ниже:</strong> числовое отклонение достигает указанного процентного порога (по умолчанию 30%); при нулевой базе любое ненулевое отклонение отмечается отдельно, без процента. Для оценки нужны не менее двух полных предыдущих периодов. Это простой порог, а не статистический прогноз.</p><p><span class="numeric-rise">Синий — необычно выше</span>, <span class="numeric-fall">фиолетовый — необычно ниже</span>. Цвет обозначает направление, а не оценку эффективности.</p>
+          <p><strong>Пропуски:</strong> период без полного отчёта хотя бы одного выбранного подразделения исключается из среднего, а не считается нулём. Если услуга отсутствует в полном отчёте, её значение за этот период — ноль. Отрицательные значения могут быть корректировками: «выше» и «ниже» означают направление числа, не оценку эффективности.</p>
+        </details>
+        <div class="extended-filters">
+          <label>Анализируемый период<input id="usualPeriod" type="date"></label>
+          <div class="pattern-window"><label>Окон для среднего<input id="usualWindow" type="number" min="1" max="120" step="1" value="4" title="Длина каждого окна равна анализируемому диапазону."></label><div class="button-row"><button id="usualWindow4" type="button" class="button secondary" aria-label="Окон для среднего: 4">4</button>
+    <button id="usualWindow8" type="button" class="button secondary" aria-label="Окон для среднего: 8">8</button></div></div>
+          <label>Необычное отклонение, %<input title="Порог для статуса «Необычно выше/ниже». Например, 30 означает отклонение на 30% или больше от модуля среднего." id="usualPercent" type="number" min="0" step="any" value="30"></label>
+          <fieldset class="multi-filter"><legend>Показатели отклонений</legend><div id="usualMetrics" class="multi-choices"></div></fieldset>
+        </div>
+
+        <section class="detail-empty" data-detail-empty="usualPanel" hidden aria-live="polite"></section><div id="usualCoverage" role="status" aria-live="polite"></div><div id="usualResults"></div>
+<div class="change-pagination"><button id="usualPrev" class="button secondary" title="Предыдущая страница: Отклонения от среднего">← Предыдущая</button><span id="usualPage" class="muted small" aria-live="polite"></span><button id="usualNext" class="button secondary" title="Следующая страница: Отклонения от среднего">Следующая →</button></div>
+      </section>
+</template>
+
+<template id="frequency">
+      <section class="panel" id="regularityPanel" aria-labelledby="regularityHeading">
+        <h2 id="regularityHeading">Частота выполнения работ</h2>
+        <p class="muted small">Частота — доля полных периодов с выполнением услуги, а не число выполненных работ. Подразделения, работы и диапазон берутся из общих фильтров.</p>
+        <details class="quick-help"><summary>Как определяются признаки активности?</summary>
+          <p><strong>Часто</strong> — выполнялась в 75% или более полных периодов (нужны хотя бы 2). <strong>Редко</strong> — в 25% или менее (нужны хотя бы 4 полных периода и хотя бы одно выполнение). <strong>Заметно реже</strong> — частота упала минимум вдвое относительно предыдущего равного диапазона; нужны хотя бы по 2 полных периода в обоих диапазонах и хотя бы 2 периода с прежней активностью. <strong>Перестала встречаться</strong> — была в предыдущем диапазоне, но ни разу в полностью загруженном текущем. <strong>Долго без выполнений</strong> — после последней отмеченной активности прошло указанное число периодов подряд с доступными отчётами.</p>
+          <p><strong>Важно:</strong> отсутствие отчёта не означает отсутствие услуги. Пропуски не считаются нулём и мешают подтвердить исчезновение. «Впервые» означает только первое появление в загруженной истории. Активность — ненулевое количество или сумма, в том числе корректировки, а не оценка важности услуги.</p>
+        </details>
+        <div class="extended-filters">
+          <label>Какие работы показать<select id="regularityStatus"><option value="all">Все услуги</option><option value="frequent">Часто</option><option value="rare">Редко</option><option value="rarer">Заметно реже</option><option value="disappeared">Перестала встречаться</option><option value="new">Впервые в загруженной истории</option><option value="dormant">Долго без выполнений</option></select></label>
+          <div class="pattern-window"><label>Исторических периодов<input id="regularityGap" type="number" min="1" max="120" step="1" value="4" title="Также порог признака «Долго без выполнений»."></label></div><label><input type="checkbox" class="desktop-switch" role="switch" id="regularityUseBaseline" checked> Сравнить с выбранным базовым периодом</label>
+          <label>Поиск услуги или группы<input id="regularitySearch" type="search" placeholder="Введите часть названия"></label>
+        </div>
+
+        <section class="detail-empty" data-detail-empty="regularityPanel" hidden aria-live="polite"></section><div id="regularityCoverage" role="status" aria-live="polite"></div><div id="regularityResults"></div>
+<div class="change-pagination"><button id="regularityPrev" class="button secondary" title="Предыдущая страница: Редкость услуг">← Предыдущая</button><span id="regularityPage" class="muted small" aria-live="polite"></span><button id="regularityNext" class="button secondary" title="Следующая страница: Редкость услуг">Следующая →</button></div>
+      </section>
+</template>
+
+<template id="changeFilters">
+        <h2 id="changesHeading">Изменения между соседними периодами</h2>
+        <p class="muted small">Изменения услуг по каждому подразделению. Группы учитываются совместно, остальные работы — отдельно.</p>
+        <details class="quick-help"><summary>Как читать результаты изменений?</summary><p>«Сильные изменения» показывает заметные отклонения с учётом процентного и абсолютного порога. «Все работы» показывает полный список. Рост числа — это изменение показателя, а не оценка эффективности. Нажмите на название услуги, чтобы увидеть её историю.</p></details>
+        <div id="changesPeriodOverride" class="period-override" hidden><span>Локальный период изменён. Анализ изменений сопоставляет соседние периоды.</span><button id="changesPeriodReset" type="button" class="button secondary">Использовать общий период</button></div><div class="changes-filters">
+          <label>Тип периода<select id="changesType"><option value="week">Недели</option><option value="month">Месяцы</option><option value="day">Дни</option></select></label>
+          <label>Способ сравнения<select id="changesMethod"><option value="previous">С предыдущим периодом</option><option value="range">Внутри диапазона</option></select></label>
+          <div id="changeDatePair" class="period-pair change-date-pair single">
+            <label id="changesFromLabel" hidden>С<input id="changesFrom" data-range-boundary="start" type="date"></label>
+            <label><span id="changesToText">Текущий период</span><input id="changesTo" type="date"></label>
+          </div>
+          <fieldset class="multi-filter"><legend>Подразделения</legend><div id="changesOrganizations" class="multi-choices"></div></fieldset>
+          <fieldset class="multi-filter"><legend>Показатели изменений</legend><div id="changesMetrics" class="multi-choices"></div></fieldset>
+        </div>
+        <details class="change-sensitivity">
+          <summary>Чувствительность анализа</summary>
+          <p id="changesSensitivityExample" class="muted small"></p>
+          <div class="changes-filters changes-thresholds">
+            <label>Порог изменения, %<input id="changesPercent" type="number" min="0" max="200" step="5" value="30" required></label>
+            <label>Минимум изменения количества<input id="changesCountMin" type="number" min="0" step="any" value="5"></label>
+            <label>Минимум изменения суммы<input id="changesAmountMin" type="number" min="0" step="any" value="1000"></label>
+          </div>
+          <p class="muted small">Значительно: одновременно достигнуты процентный и абсолютный пороги. При базе 0 проверяется только абсолютное изменение. Малая база — модуль базового значения меньше абсолютного порога либо база равна 0; такие изменения вынесены отдельно.</p>
+          <p class="muted small">Процент = (стало − было) / |было| × 100%. При отрицательных значениях показывается предупреждение; изменение не трактуется как рост выручки. Пороги не скрывают записи в режиме «Все работы». Отдельный список наблюдения «Малая база» показывает изменения по процентному порогу и переходы от нуля, даже если абсолютный порог не достигнут.</p>
+        </details>
+        <details class="changes-more-options" id="changesMoreOptions"><summary>Дополнительно: режим, поиск и сортировка <span id="changesActiveFilter" class="muted small" aria-live="polite"></span></summary><div class="changes-filters change-toolbar">
+          <label>Режим<select id="changesMode"><option value="strong">Сильные изменения</option><option value="all">Все работы</option></select></label>
+          <label>Поиск работы или группы<input id="changesSearch" type="search" placeholder="Название услуги или группы"></label>
+          <label>Показать<select id="changesDirection"><option value="all">Все направления</option><option value="up">Рост</option><option value="down">Снижение</option><option value="significant-up">Значительный рост</option><option value="significant-down">Значительное снижение</option><option value="new">Новые</option><option value="gone">Нет выполнений</option><option value="small">Малая база</option><option value="negative">Отрицательные значения</option><option value="unchanged">Без изменений</option></select></label>
+          <label>Сортировка<select id="changesSort"><option value="significance-count">Сначала самые заметные · количество</option><option value="significance-amount">Сначала самые заметные · сумма</option><option value="absolute-count">Абс. изменение количества</option><option value="absolute-amount">Абс. изменение суммы</option><option value="percent-count">Процент количества</option><option value="percent-amount">Процент суммы</option><option value="current-count">Количество: больше сначала</option><option value="current-amount">Сумма: больше сначала</option><option value="name">Название</option></select></label>
+        </div></details>
+        <p class="muted small">Сильные изменения достигают одновременно процентного и абсолютного порогов. Услуги с малой базой показаны отдельно. Каждая строка относится к конкретной паре периодов. <span class="numeric-rise">Синий — рост</span>, <span class="numeric-fall">фиолетовый — снижение</span>; это направление числа, а не оценка эффективности.</p>
+      </div>
+      <section class="detail-empty" data-detail-empty="changes" hidden aria-live="polite"></section><div id="changesWarnings" class="change-warnings" role="status" aria-live="polite"></div>
+</template>
+
+<template id="upload">
+    <section id="upload" class="view"><div class="panel database-destination" id="sharedWorkspacePanel"><div>Отчёты сохраняются в выбранную базу <strong id="sharedWorkspaceMode" role="status">Проверка подключения…</strong></div><button type="button" class="button secondary" id="sharedWorkspaceShortcut">Управление базами</button></div><details id="additionalMetrics" class="panel group-section"><summary>Другие показатели — трудозатраты и план / факт</summary>
+<p class="muted small">Независимые виды отчётов со своими полями и единицами измерения. Их показатели не прибавляются к суммам выполненных работ.</p>
+<section><h3>Расчёт показателей</h3>
+<div class="metric-controls">
+<label>Вид отчёта<select id="metricKindSelect"></select></label>
+<label>С<input id="metricKindFrom" type="date"></label>
+<label>По<input id="metricKindTo" type="date"></label>
+<button type="button" id="metricKindCalculate" class="button secondary">Рассчитать</button></div>
+<p id="metricKindCount" class="muted small">Пустые даты при расчёте означают всю историю.</p>
+<div id="metricKindTotals" class="metric-results"></div></section>
+<section><h3>Импорт XLSX или JSON</h3>
+<div class="metric-controls">
+<label>Шаблон XLSX<select id="metricXlsxProfile"></select></label>
+<button type="button" id="metricKindChooseXlsx" class="button secondary">Импорт XLSX</button>
+<button type="button" id="metricKindChoose" class="button secondary">Импорт JSON</button>
+</div>
+<p class="muted small">Для XLSX укажите обе даты периода в полях «С» и «По» выше и выберите шаблон. Перед записью проверьте значения: импорт не заменяет существующие отчёты. Лимит XLSX — 30 МиБ, JSON — 8 МиБ, не более 10 000 строк в отчёте.</p>
+<p id="metricKindFile" class="muted small">Файл ещё не выбран.</p>
+<div id="metricKindPreview" class="metric-results"></div>
+<p id="metricKindStatus" class="status muted" role="status" aria-live="polite">Загрузка видов отчётов…</p><button type="button" id="metricKindApply" class="button primary" disabled>Подтвердить импорт</button></section></details>
+</template>
+
+<template id="importType">
+          <input type="hidden" id="importFormat">
+          <label>Период отчёта<select id="importType"><option value="day">День</option><option value="week" selected>Неделя</option><option value="month">Месяц</option></select></label>
+</template>
+
+<template id="sheetHelp">
+          <p class="muted small">Приложение сверит значения с итогами Excel. Пустой период останется пропуском.</p>
+</template>
+
+<template id="calendar">
+
+        <div class="calendar-toolbar" aria-label="Выбор года">
+</template>
+
+<template id="groupActions">
+        <div class="actions"><button id="createGroup" class="button primary" type="button">Создать группу</button><details id="groupExchange"><summary>Обмен файлами</summary><div class="actions"><button id="exportGroups" class="button secondary" title="Скачать список групп без отчётов">Скачать группы в JSON</button><label class="button secondary file-label">Заменить группы из JSON…<input type="file" id="importGroups" accept=".json,application/json" class="group-file-input"></label><label class="button secondary file-label">Добавить справочник услуг из Excel<input id="catalogFile" type="file" accept=".xlsx" class="group-file-input"></label></div><p class="muted small">Файл JSON содержит названия групп и входящие работы, без отчётов. Импорт заменяет текущий список групп после подтверждения.</p></details></div>
+</template>
+
+<template id="auditPeriod">
+          <fieldset class="group-audit-dates"><legend>Период проверки выполнений</legend><div class="period-pair"><label>Дата начала<input id="groupAuditFrom" data-range-boundary="start" type="date"></label><label>Дата окончания<input id="groupAuditTo" data-range-boundary="end" type="date"></label></div><span class="muted small" id="groupAuditScope"></span></fieldset>
+
+          <label>Поиск по названиям<input id="groupAuditSearch" type="search" placeholder="Услуга или группа"></label>
+        </div>
+        <div id="groupAuditCoverage" role="status" aria-live="polite"></div><div id="groupAuditResults"></div><div class="audit-load-error" id="groupAuditError" hidden><p>Не удалось загрузить результаты проверки</p><p class="muted small" role="alert"></p><button type="button" class="button secondary" id="groupAuditRetry">Повторить загрузку</button></div>
+</template>
+
+<template id="databases">
+    <!-- @include databasePanel --><section id="storage" class="view">
+</template>
+
+<template id="appearance">
+            <input type="hidden" id="appearancePreset"><div id="styleChoices"></div><label>Масштаб интерфейса<select id="appearanceSize"><option value="80">80%</option><option value="90">90%</option><option value="standard">100%</option></select></label>
+            <label>Тема<select id="appearanceTheme"><option value="system">Как на устройстве</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label>
+            <label>Цветовая палитра<select id="appearancePalette"><option value="minimal">Синий</option><option value="neon">Бирюзовый и фиолетовый</option><option value="glass">Сиреневый и голубой</option><option value="corporate">Тёмно-синий и графит</option><option value="paper">Терракотовый и оливковый</option><option value="industrial">Жёлтый и графит</option></select></label>
+          </div></fieldset>
+          <label class="placement-setting"><span id="filterPlacementLabel">Закреплять фильтр слева</span><input type="checkbox" role="switch" id="appearanceFilterPlacement" aria-labelledby="filterPlacementLabel" aria-describedby="filterPlacementHint"><small class="muted" id="filterPlacementHint"><span class="when-unpinned">Выключено: фильтр сверху. При включении размещается слева, если хватает места.</span><span class="when-pinned">Включено: фильтр слева, если хватает места. В узком окне фильтр сверху.</span></small></label>
+        </div>
+        <p id="appearanceDescription" class="muted small" role="status" aria-live="polite"></p>
+</template>
+
+<template id="updates">
+      <section id="onlineUpdates" class="panel" aria-labelledby="appInfoHeading"><div class="app-info-heading"><h2 id="appInfoHeading">Приложение и обновления</h2><span id="appVersion" class="app-version" role="status"></span></div></section>
+</template>
+
+<template id="scripts">
+  <footer>Анализ работ · SQLite</footer>
+<!-- @include bodyScripts -->
+</template>

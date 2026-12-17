@@ -1,0 +1,27 @@
+'use strict';
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {manifest, file, manifestName} = require('../preview-release.cjs');
+const config = require('../src-tauri/tauri.preview.conf.json');
+const stable = require('../src-tauri/tauri.conf.json');
+
+test('the preview setup and updater use a dedicated binary, versioned asset and isolated channel', () => {
+  const result = manifest(config, ' test-signature ');
+  assert.equal(config.bundle.windows.nsis.installMode, 'currentUser');
+  assert.notEqual(config.productName, stable.productName);
+  assert.equal(result.version, config.version);
+  assert.deepEqual(result.platforms, {'windows-x86_64': {
+    url: 'https://github.com/v2029944-ui/HTML-test/releases/download/tauri-preview-v' + config.version + '/' + file,
+    signature: 'test-signature',
+  }});
+  assert.equal(manifestName, 'tauri-preview.json');
+});
+
+test('the preview packager refuses stable metadata, mixed endpoints and missing signatures', () => {
+  for (const changed of [{identifier: stable.identifier}, {version: '1.13.23'}, {version: '2.0.0'},
+    {mainBinaryName: 'analiz-rabot-tauri'}, {plugins: stable.plugins},
+    {plugins: {updater: {endpoints: [...config.plugins.updater.endpoints, ...stable.plugins.updater.endpoints]}}}]) {
+    assert.throws(() => manifest({...config, ...changed}, 'test-signature'), /Preview/);
+  }
+  assert.throws(() => manifest(config, '   '), /подпись/);
+});

@@ -1,0 +1,181 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const bridge=fs.readFileSync(path.join(__dirname,'../bridge.js'),'utf8');
+const filename=path.join(__dirname,'../app-status.js');
+const statusSource=()=>fs.existsSync(filename)?fs.readFileSync(filename,'utf8'):'';
+function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return{promise,resolve,reject};}
+function setup({mounts=true,version=deferred(),operations=null,observerThrows=false}={}){
+ const ids={},listeners={},events=[],pending=[],observers=[],warnings=[];
+ function node(tag='div'){
+  const classes=new Set();
+  return {tagName:tag.toUpperCase(),children:[],attributes:{},dataset:{},hidden:false,textContent:'',className:'',
+   classList:{toggle(name,on){if(on)classes.add(name);else classes.delete(name);},contains:name=>classes.has(name)},
+   append(...children){this.children.push(...children);for(const child of children)if(child.id)ids[child.id]=child;},
+   getAttribute(k){return this.attributes[k]??null;},setAttribute(k,v){this.attributes[k]=String(v);},removeAttribute(k){delete this.attributes[k];}};
+ }
+ const main=node('main'),header=node('header'),headerActions=node('div');header.append(headerActions);
+ if(mounts)for(const id of ['appVersion','appActivity','appActivityText']){ids[id]=node();ids[id].id=id;}
+ const document={getElementById:id=>ids[id]||null,createElement:node,
+  querySelector:selector=>selector==='#sqlMain'||selector==='main'?main:selector==='header .header-actions'?headerActions:selector==='header'?header:null};
+ const window={__TAURI__:{core:{invoke(command){const request=deferred();pending.push({command,...request});return request.promise;}},dialog:{open:async()=>null},app:{getVersion:()=>version.promise}},
+  addEventListener(name,fn){(listeners[name]??=[]).push(fn);},
+  dispatchEvent(event){events.push(event);for(const fn of listeners[event.type]||[])fn(event);if(observerThrows)throw Error('observer failed');},tauriOperations:operations};
+ class CustomEvent{constructor(type,init){this.type=type;this.detail=init.detail;}}
+ const timers=new Map();let nextTimer=0;
+ const runTimers=(elapsed=Infinity)=>{
+  for(const [id,{fn,delay}] of timers){
+   if(delay>elapsed)continue;
+   timers.delete(id);fn();
+  }
+ };
+ class MutationObserver{constructor(callback){this.callback=callback;}observe(){if(!observers.includes(this.callback))observers.push(this.callback);}}
+ const context={window,document,console:{warn:(...args)=>warnings.push(args)},CustomEvent,MutationObserver,setInterval(){},clearInterval(){},setTimeout(fn,delay){timers.set(++nextTimer,{fn,delay});return nextTimer;},clearTimeout(id){timers.delete(id);}};
+ function loadBridge(){vm.runInNewContext(bridge,context);}
+ function loadStatus(){vm.runInNewContext(statusSource(),context);}
+ return{runTimers,notifyDom:()=>observers.forEach(callback=>callback()),window,document,ids,main,headerActions,events,pending,version,warnings,loadBridge,loadStatus};
+}
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+test('installed version comes from runtime independently of available updater version',async()=>{
+ const ui=setup();ui.window.availableUpdate={version:'99.0.0'};ui.loadStatus();
+ ui.version.resolve('1.6.2');await flush();
+ assert.equal(ui.ids.appVersion.textContent,'Версия 1.6.2');
+});
+test('missing or failed runtime version is truthful and does not throw',async()=>{
+ const ui=setup();ui.window.__TAURI__.app=null;ui.loadStatus();await flush();
+ assert.match(ui.ids.appVersion.textContent,/недоступна/i);
+ const failed=setup();failed.loadStatus();failed.version.reject(Error('IPC failed'));await flush();
+ assert.match(failed.ids.appVersion.textContent,/недоступна/i);
+});
+test('bridge activity remains visible until concurrent reads and writes settle, including rejection',async()=>{
+ const ui=setup();ui.loadBridge();ui.loadStatus();ui.version.resolve('1.6.2');
+ assert.equal(ui.ids.appActivity.hidden,true);
+ const read=ui.window.desktopAPI.nativeReportPage(1,{});
+ assert.equal(ui.ids.appActivity.classList.contains('app-activity-read'),true);
+ const save=ui.window.desktopAPI.nativeSetRuleChecked('Отчёт.xlsx',{type:'day',start:'2025-01-01'},7,'C:/Reports','test-signature');
+ assert.equal(ui.ids.appActivity.hidden,false);
+ assert.equal(ui.ids.appActivity.classList.contains('app-activity-read'),false);
+ assert.equal(ui.main.attributes['aria-busy'],'true');
+ assert.match(ui.ids.appActivityText.textContent,/Сохран|Загруз/i);
+ assert.equal(ui.events.length,2);
+ assert.equal(ui.events[1].detail.reads,1);assert.equal(ui.events[1].detail.saves,1);
+ ui.pending[0].resolve([]);await read;
+ assert.equal(ui.ids.appActivity.hidden,false);
+ assert.match(ui.ids.appActivityText.textContent,/Сохран/i);
+ const rejected=assert.rejects(save,/disk full/);ui.pending[1].reject(Error('disk full'));await rejected;
+ assert.equal(ui.ids.appActivity.hidden,true);
+ assert.equal(ui.main.attributes['aria-busy'],'false');
+ assert.equal(ui.events.length,4);
+ assert.equal(ui.events[3].detail.reads,0);assert.equal(ui.events[3].detail.saves,0);
+});
+test('status initializes from pending operations that began before it loaded',()=>{
+ const ui=setup({operations:{reads:2,saves:0,updating:false}});ui.loadStatus();assert.equal(ui.ids.appActivity.hidden,true);ui.runTimers();
+ assert.equal(ui.ids.appActivity.hidden,false);assert.match(ui.ids.appActivityText.textContent,/Загруз/i);
+ assert.equal(ui.main.attributes['aria-busy'],'true');
+ ui.version.resolve('1.6.2');
+});
+test('observer exceptions never replace original IPC errors or corrupt operation counts',async()=>{
+ const ui=setup({observerThrows:true});ui.loadBridge();
+ const read=ui.window.desktopAPI.nativeRevision();
+ assert.equal(ui.pending.length,1);assert.equal(ui.window.tauriOperations.reads,1);
+ const rejected=assert.rejects(read,/original database error/);ui.pending[0].reject(Error('original database error'));await rejected;
+ assert.equal(ui.window.tauriOperations.reads,0);assert.equal(ui.events.length,2);
+ assert.equal(ui.warnings.length,1);
+ assert.equal(ui.warnings[0][1].code,'operation-notification-failed');
+ assert.equal(ui.warnings[0][1].command,'native_read_revision');
+ assert.doesNotMatch(JSON.stringify(ui.warnings),/observer failed|original database error/);
+ ui.window.tauriOperations.updating=true;
+ await assert.rejects(ui.window.desktopAPI.nativeRevision(),/обновления/);
+ assert.equal(ui.events.length,2);assert.equal(ui.pending.length,1);
+});
+test('notices distinguish incomplete results, missing data and errors',()=>{
+ const ui=setup(),flash=ui.ids.flash=ui.document.createElement('div');
+ ui.loadStatus();
+ for(const [severity,expected] of [['warning',['warning']],[true,['error']],['info',['info']],['error',['error']],['success',[]],[false,[]]]){
+  ui.window.showDesktopNotice('Сообщение',severity);
+  assert.deepEqual(['warning','error','info'].filter(name=>flash.classList.contains(name)),expected);
+  assert.equal(flash.children[0].textContent,'Сообщение');
+  assert.equal(flash.hidden,false);
+ }
+ ui.window.clearDesktopNotice();
+ assert.equal(flash.hidden,true);
+ assert.equal(flash.children[0].textContent,'');
+ ui.window.showDesktopNotice('Новая база','info');
+ assert.equal(flash.children[0].textContent,'Новая база');
+ assert.equal(flash.hidden,false);
+});
+test('classic shell receives accessible version and activity mounts without HTML injection',async()=>{
+ const ui=setup({mounts:false});ui.loadStatus();ui.version.resolve('1.6.2');await flush();
+ assert.equal(ui.ids.appVersion?.textContent,'Версия 1.6.2');
+ assert.equal(ui.ids.appActivity?.attributes.role,'status');
+ assert.equal(ui.ids.appActivity?.attributes['aria-live'],'polite');
+ assert.equal(ui.ids.appActivity?.hidden,true);
+ assert.ok(ui.ids.appActivityText);assert.equal(ui.headerActions.children.includes(ui.ids.appVersion),true);
+});
+test('no DOM mounts or Tauri API does not throw',()=>{
+ assert.doesNotThrow(()=>vm.runInNewContext(statusSource(),{window:{},document:{getElementById:()=>null,querySelector:()=>null}}));
+});
+
+test('dismissing an activity notification preserves the operation and resets for the next one',async()=>{
+ const ui=setup();ui.loadBridge();ui.loadStatus();
+ const read=ui.window.desktopAPI.nativeRevision();
+ ui.runTimers();const dismiss=ui.ids.appActivity.children.find(n=>n.className==='status-dismiss');
+ dismiss.onclick();
+ assert.equal(ui.ids.appActivity.hidden,true);
+ assert.equal(ui.main.attributes['aria-busy'],'true');
+ assert.equal(ui.window.tauriOperations.reads,1);
+ ui.pending[0].resolve(1);await read;
+ assert.equal(ui.main.attributes['aria-busy'],'false');
+ const next=ui.window.desktopAPI.nativeRevision();ui.runTimers();
+ assert.equal(ui.ids.appActivity.hidden,false);
+ ui.pending[1].resolve(1);await next;
+});
+
+test('ordinary reads below one second stay busy without flashing a notification',async()=>{
+ const ui=setup();ui.loadBridge();ui.loadStatus();
+ const read=ui.window.desktopAPI.nativeRevision();ui.runTimers(850);
+ assert.equal(ui.ids.appActivity.hidden,true);
+ assert.equal(ui.main.attributes['aria-busy'],'true');
+ ui.pending[0].resolve(1);await read;ui.runTimers();
+ assert.equal(ui.ids.appActivity.hidden,true);assert.equal(ui.main.attributes['aria-busy'],'false');
+});
+
+test('the indicator names the active stage and removes it when that request finishes',async()=>{
+ const ui=setup();ui.loadBridge();ui.loadStatus();
+ const prepare=ui.window.desktopAPI.nativeAnalysisIndexPage(1,'day');
+ const picker=ui.window.desktopAPI.unifiedWorkPickerAtPage(1,'',0);
+ ui.runTimers();
+ assert.equal(ui.ids.appActivity.classList.contains('app-activity-read'),false);
+ assert.equal(ui.ids.appActivityText.textContent,'Подготавливаем отчёты для анализа…');
+ ui.pending[0].resolve({});await prepare;
+ assert.equal(ui.ids.appActivityText.textContent,'Загружаем работы и группы…');
+ assert.equal(ui.ids.appActivity.classList.contains('app-activity-read'),true);
+ ui.pending[1].resolve({});await picker;
+ assert.equal(ui.ids.appActivity.hidden,true);
+});
+
+test('the active report describes the work and stays busy after IPC until rendering finishes',async()=>{
+ const ui=setup();
+ for(const id of ['refNative','chartsContainer','regularityResults'])ui.ids[id]=ui.document.createElement('div');
+ ui.ids.refNative.dataset.panel='chartPanel';
+ ui.window.unifiedUI={state:{chart:'table'}};
+ ui.loadBridge();ui.loadStatus();
+ ui.ids.chartsContainer.setAttribute('aria-busy','true');
+ ui.notifyDom();
+ const read=ui.window.desktopAPI.nativeRevision();
+ ui.runTimers(1000);
+ assert.equal(ui.ids.appActivity.hidden,false);
+ assert.equal(ui.ids.appActivity.classList.contains('app-activity-read'),true);
+ assert.equal(ui.ids.appActivityText.textContent,'Обновляем таблицу значений…');
+ ui.pending[0].resolve(1);await read;
+ assert.equal(ui.ids.appActivity.hidden,false);
+ ui.ids.refNative.dataset.panel='regularityPanel';
+ ui.notifyDom();
+ assert.equal(ui.ids.appActivity.hidden,true);
+ ui.ids.regularityResults.setAttribute('aria-busy','true');
+ ui.notifyDom();ui.runTimers();
+ assert.equal(ui.ids.appActivityText.textContent,'Рассчитываем частоту…');
+ ui.ids.regularityResults.setAttribute('aria-busy','false');
+ ui.notifyDom();
+ assert.equal(ui.ids.appActivity.hidden,true);
+});

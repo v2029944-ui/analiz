@@ -1,0 +1,308 @@
+/* Featured desktop styles reuse the saved design and palette. A palette
+   change in Settings can still recolour the current panel geometry. */
+@media screen {
+  #refRoot #s1 .insight-row .insight-percent {
+    display: block;
+    font-size: 12px;
+    line-height: 1.45;
+    font-weight: 500;
+    text-align: end;
+  }
+  #refRoot #s1 .insight-card .insight-row { align-items: center; }
+  #refRoot #s1 .insight-card .insight-row strong { text-align: end; }
+  #refRoot #refNative #storage { --settings-radius: var(--workspace-radius); }
+  #refRoot #refNative #storage .appearance-category { grid-column: 1 / -1; }
+  #refRoot #refNative #storage .appearance-category .appearance-grid {
+    display: grid;
+    grid-template-columns: auto auto minmax(230px, 1fr);
+    align-items: start;
+    column-gap: clamp(16px, 3.5vw, 72px);
+  }
+  #refRoot #refNative #storage #styleChoices { grid-column: 1 / -1; }
+  #refRoot #refNative #storage .appearance-category .appearance-choices { padding-block-end: 0; }
+  #refRoot .style-options {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+  #refRoot #styleChoices .style-option {
+    cursor: pointer;
+    display: grid;
+    align-content: start;
+    justify-items: stretch;
+    gap: 6px;
+    white-space: normal;
+    text-align: start;
+    height: auto;
+    width: 100%;
+    min-width: 0;
+    padding: 12px 12px 16px;
+    border-radius: 13px;
+    border: 1px solid var(--desktop-panel-border);
+    color: var(--muted);
+    background: var(--surface);
+    font: 400 13px/1.4 var(--font-body);
+    box-shadow: none;
+  }
+  #refRoot #styleChoices .style-option:hover { border-color: var(--accent); }
+  #refRoot #styleChoices .style-option[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 1px var(--accent);
+    border-color: var(--accent);
+    background: var(--workspace-tint);
+  }
+  #refRoot #styleChoices button:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 3px;
+  }
+  #refRoot .style-option strong {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--text);
+    font-size: 16px;
+    font-weight: 600;
+    margin-block-start: 6px;
+  }
+  #refRoot .style-option strong svg { color: var(--accent); }
+  .style-sample {
+    --sample-bg: #e9f2f5;
+    --sample-panel: #fff;
+    --sample-rail: #132537;
+    --sample-ink: #008479;
+    --sample-other: #4d87c0;
+    --sample-radius: 4px;
+    display: grid;
+    grid-template-columns: 22% 1fr 26%;
+    grid-template-rows: 34% 1fr;
+    gap: 5%;
+    height: clamp(84px, 8vw, 121px);
+    padding: 5% 5% 5% 0;
+    border-radius: 7px;
+    background: var(--sample-bg);
+    overflow: hidden;
+    box-shadow: inset 0 0 0 1px #15273e0c;
+  }
+  .style-sample[data-style="glass"] {
+    --sample-bg: linear-gradient(140deg,#d8dcff,#e8dafa 55%,#c9e8ff);
+    --sample-panel: #ffffffdf;
+    --sample-rail: #f7f5ff;
+    --sample-ink: #704ed3;
+    --sample-other: #3984bc;
+    --sample-radius: 8px;
+  }
+  .style-sample[data-style="paper"] {
+    --sample-bg: #f2ecdf;
+    --sample-panel: #fffdf8;
+    --sample-rail: #e4dac4;
+    --sample-ink: #a13c2e;
+    --sample-other: #60723d;
+    --sample-radius: 0;
+  }
+  #refRoot[data-theme="dark"] {
+    & .style-sample[data-style="neon"] {
+      --sample-bg: #101722;
+      --sample-panel: #233145;
+      --sample-ink: #5cd9cb;
+      --sample-other: #80b7ff;
+    }
+    & .style-sample[data-style="glass"] {
+      --sample-bg: linear-gradient(140deg,#1c1d35,#3b2b57 55%,#203858);
+      --sample-panel: #434665;
+      --sample-rail: #2c2c47;
+      --sample-ink: #c3b7ff;
+      --sample-other: #80d1f8;
+    }
+    & .style-sample[data-style="paper"] {
+      --sample-bg: #241f1b;
+      --sample-panel: #423a31;
+      --sample-rail: #302a24;
+      --sample-ink: #f2ad8b;
+      --sample-other: #b5ce85;
+    }
+  }
+  .style-sample :is(.sample-rail,.sample-table) {
+    display: flex;
+    flex-flow: column;
+    gap: 12%;
+    padding: 18% 15%;
+    background: var(--sample-panel);
+    border-radius: var(--sample-radius);
+  }
+  .style-sample .sample-rail {
+    grid-row: 1 / -1;
+    background: var(--sample-rail);
+    margin-block: -42%;
+    border-radius: 0;
+    padding-block: 48%;
+  }
+  .style-sample i { display: block; border-radius: var(--sample-radius); }
+  .style-sample :is(.sample-rail,.sample-table) i { height: 9%; background: var(--sample-other); opacity: .45; }
+  .style-sample .sample-rail i:first-child { background: var(--sample-ink); height: 14%; opacity: 1; }
+  .style-sample .sample-metrics { grid-column: span 2; display: flex; gap: 5%; }
+  .style-sample .sample-metrics i, .style-sample .sample-graph {
+    background: var(--sample-panel);
+    border-radius: var(--sample-radius);
+    flex: 1;
+  }
+  .style-sample[data-style="glass"] .sample-metrics i:first-child { background: var(--sample-ink); }
+  .style-sample[data-style="paper"] .sample-metrics i { border-top: 2px solid var(--sample-ink); }
+  .style-sample .sample-graph { display: flex; align-items: end; padding: 8%; gap: 3%; }
+  .sample-graph i { background: var(--sample-ink); flex: 1; height: 87%; border-radius: var(--sample-radius) var(--sample-radius) 0 0; }
+  .sample-graph i:nth-child(odd) { background: var(--sample-other); height: 60%; }
+  .sample-graph i:nth-child(even) { margin-inline-end: 4%; }
+  .sample-graph i:nth-child(2) { height: 44%; }
+  .sample-graph i:nth-child(3) { height: 73%; }
+  .sample-graph i:nth-child(5) { height: 25%; }
+  .sample-graph i:nth-child(6) { height: 53%; }
+}
+@media screen {
+  #refRoot #styleChoices .style-option:not(:has(.style-sample)) { padding: 10px 13px; }
+  #refRoot #styleChoices .style-option:not(:has(.style-sample)) strong {
+    font-size: 14px;
+    font-weight: 500;
+    margin: 0;
+  }
+  @container (max-width: 860px) {
+    #refRoot #refNative #storage .appearance-category .appearance-grid {
+      grid-template-columns: repeat(2,minmax(0,1fr));
+    }
+    #refRoot #refNative #storage .appearance-grid label:has(#appearancePalette) { grid-column: 1 / -1; }
+    #refRoot #styleChoices .style-option { padding: 8px; }
+  }
+  @container (max-width: 590px) {
+    #refRoot #refNative #storage .appearance-category .appearance-grid,
+    #refRoot .style-options { grid-template-columns: 1fr; }
+  }
+}
+@media print {
+  #styleChoices { display: none!important; }
+}
+
+@media screen {
+  /* Север — crisp panels and a midnight navigation bar. */
+  #refRoot[data-design="neon"] {
+    --workspace-radius: 12px;
+    --radius-control: 8px;
+    --workspace-shadow: none;
+    --font-numeric: var(--font-body);
+    & #s1 .metric-card .metric-symbol { border-radius: 8px; }
+    & #s1 .plot-bar:not([data-partial="true"]) {
+      background-image: linear-gradient(transparent, #0e446a1c);
+    }
+  }
+
+  /* Ирис — translucent lilac surfaces and pill-shaped controls. */
+  #refRoot[data-design="glass"] {
+    --workspace-radius: 21px;
+    --workspace-shadow: 0 8px 24px -12px var(--shadow-color);
+    --desktop-panel-border: color-mix(in srgb, var(--text) 8%, var(--surface));
+    & #sharedHeader .app-header { --window-caption-background: var(--bg); }
+    & #reportShell .report-filter { border-radius: 18px; box-shadow: var(--workspace-shadow); }
+    & #sharedHeader :is(.brand-mark,.head-tools .btn,.workspace-icon),
+    & #s1 :is(.plot-switch,.leader-directions,.plot-switch button,.leader-directions button,.metric-card .metric-symbol),
+    & #s1 :is(.data-card .card-heading .btn,[data-print-report]):not([hidden]) { border-radius: 40px; }
+    & #s1 .plot-bar { border-radius: 18px 18px 0 0; }
+    & #s1 .plot-bar[data-down="true"] { border-radius: 0 0 18px 18px; }
+    & #s1 .plot-bar:not([data-partial="true"]) {
+      background-image: linear-gradient(to top, #4723ad26, transparent), linear-gradient(108deg, #ffffff28, transparent);
+    }
+    & #s1 :is(.plot-legend,.plot-tip) i { border-radius: 50%; }
+    & #s1 .metric-card .metric-symbol { color: var(--accent); background: var(--workspace-tint); }
+  }
+  #refRoot[data-palette="glass"] {
+    --workspace-blue: var(--plot-6);
+    --workspace-green: var(--plot-4);
+  }
+  #refRoot[data-design="glass"][data-palette="glass"] {
+    --glass-bg: radial-gradient(ellipse 65% 75% at 8% 0%, #9676ff24, transparent),
+      radial-gradient(ellipse 60% 55% at 100% 40%, #65baff2b, transparent);
+    --ui-bg: var(--glass-bg) var(--bg) fixed;
+    & #sharedHeader .app-header { background: var(--bg); }
+    & #s1 .metric-card[data-metric="count"] {
+      background: linear-gradient(128deg, var(--surface) 42%, color-mix(in srgb, var(--plot-6) 9%, var(--surface)));
+    }
+    & #s1 .metric-card[data-metric="average"] {
+      background: linear-gradient(128deg, var(--surface) 42%, color-mix(in srgb, var(--plot-1) 9%, var(--surface)));
+    }
+  }
+  /* Терракота — warm stock, square edges and printed rules. */
+  #refRoot[data-design="paper"] {
+    --workspace-radius: 3px;
+    --workspace-shadow: none;
+    --workspace-blue: var(--plot-1);
+    --desktop-panel-border: var(--border);
+    --workspace-rule: var(--border);
+    & #reportShell .report-filter { border-radius: var(--workspace-radius); }
+    & :is(#s1,#s2) main .title-row h1,
+    & #s1 :is(.card,.plot-heading) h2,
+    & #s2 :is(.changes-card,.leaders .card) h2 {
+      font-family: var(--font-heading);
+      font-weight: 600;
+      letter-spacing: -.015em;
+    }
+    & #s1 .plot-bar, & #s1 .bar, & #s1 .plot-legend i,
+    & #s1 .metric-card .metric-symbol, & #s1 :is(.plot-switch,.leader-directions),
+    & #s1 :is(.plot-switch,.leader-directions) button { border-radius: 1px; }
+    & #s1 .plot-scale > div { border-top-style: solid; }
+    & #s1 .metric-card .metric-symbol { background: transparent; color: var(--accent); }
+    & #s1 .data-card .table-viewport table thead th { border-block: 1px solid var(--border); }
+    & #s1 .data-card .table-viewport table tbody tr:nth-child(even):not(:hover) {
+      background: color-mix(in srgb, var(--subtle) 50%, var(--surface));
+    }
+    & #s1 .metric-card .metric-value { font-family: var(--font-heading); }
+  }
+}
+@media screen and (min-width: 921px) {
+  #refRoot[data-design="paper"]:not([data-filter-sidebar]) #s1 .metric-card {
+    border-top: 3px solid var(--accent);
+    & .metric-value { letter-spacing: -.015em; font-size: clamp(25px,2.35vw,36px); }
+  }
+  #refRoot[data-design="glass"][data-palette="glass"]:not([data-filter-sidebar]) #s1 .metric-card:first-child {
+    --text: #fff;
+    --muted: #ecebff;
+    --accent: #fff;
+    --desktop-rise: #b2ffee;
+    --desktop-fall: #ffe1ce;
+    --workspace-tint: #ffffff26;
+    background:
+      linear-gradient(105deg, #443884 0%, transparent 82%),
+      repeating-radial-gradient(circle at 120% 115%, transparent 0 15px, #ffffff17 16px 17px),
+      linear-gradient(118deg, #443884, #5d48ac 64%, #5445b4);
+    border-color: #ffffff38;
+    box-shadow: 0 10px 24px -14px #4938ac88;
+    & .metric-delta :is(.mut,.metric-base), & .metric-info { color: var(--muted)!important; }
+  }
+}
+@media screen and (min-width: 1100px) {
+  #refRoot[data-design="neon"][data-palette="neon"]:not([data-filter-placement="side"]) #sharedHeader #desktopNavigation {
+    --text: #f0f7ff;
+    --muted: #b7c7d9;
+    --accent: #6fe9db;
+    --hover: #203247;
+    --focus: #8fded9;
+    --workspace-tint: #1b414b;
+    --border: #2a394e;
+    background: #132235;
+    border-color: var(--border);
+    & .brand-mark { background: #5cd9cb; color: #10212b; }
+    & .workspace-link[aria-current="page"] { background: var(--workspace-tint); color: var(--accent); }
+  }
+  #refRoot[data-theme="dark"][data-design="neon"][data-palette="neon"]:not([data-filter-placement="side"]) #sharedHeader #desktopNavigation {
+    background: #131d2b;
+  }
+  #refRoot[data-design="glass"]:not([data-filter-placement="side"]) #sharedHeader #desktopNavigation {
+    & .workspace-link { border-radius: 25px; }
+    & .workspace-link[aria-current="page"] {
+      color: var(--on-accent);
+      background: var(--accent-fill);
+      box-shadow: 0 5px 14px -7px var(--shadow-color);
+    }
+  }
+  #refRoot[data-design="paper"]:not([data-filter-placement="side"]) #sharedHeader #desktopNavigation {
+    background: var(--subtle);
+    & .rail-brand strong { font-family: var(--font-heading); font-size: 18px; letter-spacing: -.015em; }
+    & .rail-section { border-top: 1px solid var(--border); padding-top: 15px; }
+    & .workspace-link { border-radius: 0; }
+    & .workspace-link[aria-current="page"] { background: var(--surface); box-shadow: inset 3px 0 var(--accent); }
+  }
+}

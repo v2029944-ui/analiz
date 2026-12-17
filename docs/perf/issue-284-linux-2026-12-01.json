@@ -1,0 +1,496 @@
+{
+  "issue": 284,
+  "baseline_sha": "0bc7973ee0d7dc0d4c70eac539beb7ae61bb305a",
+  "integrated_candidate_sha": "28602d14e6b8ae3cffddf4188c70bd71b15cb747",
+  "measured_at": "2026-12-01",
+  "machine": {
+    "kernel": "Linux 6.18.57",
+    "architecture": "x86_64",
+    "cpu": "AMD EPYC 9V74",
+    "available_cpus": 5,
+    "hypervisor": "KVM"
+  },
+  "analytics_fixture": {
+    "reports": 400,
+    "rows": 200000,
+    "organizations_selected": [
+      "A",
+      "B"
+    ],
+    "database_bytes": 32055296,
+    "before": [
+      "2024-01-01",
+      "2024-01-20"
+    ],
+    "after": [
+      "2024-01-21",
+      "2024-02-09"
+    ],
+    "pages_per_query": 10,
+    "range_page_size": 50,
+    "name_search_terms": [
+      "Р",
+      "Ра",
+      "Раб",
+      "Рабо",
+      "Работ",
+      "Работа",
+      "Работа 4",
+      "Работа 49"
+    ],
+    "work_series_requested": 10,
+    "trials_per_branch": 5
+  },
+  "startup_indexing": {
+    "baseline": {
+      "median_ms": 55.67,
+      "sqlite_commits": 40
+    },
+    "candidate": {
+      "median_ms": 8.361,
+      "sqlite_commits": 1
+    },
+    "candidate_sha": "8e79ee4d842c3ee60b9aed8962d9b05723becc4c",
+    "reports": 20,
+    "rows_per_report": 64,
+    "trials_per_branch": 27,
+    "matching_sha256": "8b333beb4766232edcaacb44976d1cd22fab4873833510ea32719e4996854ae3"
+  },
+  "analytics": {
+    "reference": {
+      "baseline_median_ms": 803.4,
+      "candidate_median_ms": 179.235,
+      "speedup": 4.48,
+      "matching_sha256": "45283a6ec0789f4b703479590ef49e297ec31fea3346b88e0665123000dedfd1",
+      "samples": {
+        "baseline": [
+          {
+            "elapsed_ms": 938.406,
+            "first_request_ms": 75.781,
+            "sha256": "45283a6ec0789f4b703479590ef49e297ec31fea3346b88e0665123000dedfd1"
+          },
+          {
+            "elapsed_ms": 854.817,
+            "first_request_ms": 71.877,
+            "sha256": "45283a6ec0789f4b703479590ef49e297ec31fea3346b88e0665123000dedfd1"
+          },
+          {
+            "elapsed_ms": 755.735,
+            "first_request_ms": 112.88,
+            "sha256": "45283a6ec0789f4b703479590ef49e297ec31fea3346b88e0665123000dedfd1"
+          },
+          {
+            "elapsed_ms": 711.031,
+            "first_request_ms": 79.831,
+            "sha256": "45283a6ec0789f4b703479590ef49e297ec31fea3346b88e0665123000dedfd1"
+          },
+          {
+            "elapsed_ms": 803.4,
+            "first_request_ms": 69.985,
+            "sha256": "45283a6ec0789f4b703479590ef49e297ec31fea3346b88e0665123000dedfd1"
+          }
+        ],
+        "integrated": [
+          {
+            "elapsed_ms": 179.318,
+            "first_request_ms": 86.921,
+            "sha256": "45283a6ec0789f4b703479590ef49e297ec31fea3346b88e0665123000dedfd1"
+          },
+          {
+            "elapsed_ms": 150.521,
+            "first_request_ms": 67.88,
+            "sha256": "45283a6ec0789f4b703479590ef49e297ec31fea3346b88e0665123000dedfd1"
+          },
+          {
+            "elapsed_ms": 179.235,
+            "first_request_ms": 88.685,
+            "sha256": "45283a6ec0789f4b703479590ef49e297ec31fea3346b88e0665123000dedfd1"
+          },
+          {
+            "elapsed_ms": 171.666,
+            "first_request_ms": 81.699,
+            "sha256": "45283a6ec0789f4b703479590ef49e297ec31fea3346b88e0665123000dedfd1"
+          },
+          {
+            "elapsed_ms": 218.764,
+            "first_request_ms": 136.177,
+            "sha256": "45283a6ec0789f4b703479590ef49e297ec31fea3346b88e0665123000dedfd1"
+          }
+        ]
+      }
+    },
+    "unified": {
+      "baseline_median_ms": 1142.609,
+      "candidate_median_ms": 384.478,
+      "speedup": 2.97,
+      "matching_sha256": "7091470bf062b2f32da497a8f3858331546e1a7997a6c39aef978c47aeef70f3",
+      "samples": {
+        "baseline": [
+          {
+            "elapsed_ms": 1142.609,
+            "first_request_ms": 127.191,
+            "sha256": "7091470bf062b2f32da497a8f3858331546e1a7997a6c39aef978c47aeef70f3"
+          },
+          {
+            "elapsed_ms": 1106.787,
+            "first_request_ms": 145.206,
+            "sha256": "7091470bf062b2f32da497a8f3858331546e1a7997a6c39aef978c47aeef70f3"
+          },
+          {
+            "elapsed_ms": 1406.319,
+            "first_request_ms": 107.275,
+            "sha256": "7091470bf062b2f32da497a8f3858331546e1a7997a6c39aef978c47aeef70f3"
+          },
+          {
+            "elapsed_ms": 1408.703,
+            "first_request_ms": 115.796,
+            "sha256": "7091470bf062b2f32da497a8f3858331546e1a7997a6c39aef978c47aeef70f3"
+          },
+          {
+            "elapsed_ms": 1137.249,
+            "first_request_ms": 158.938,
+            "sha256": "7091470bf062b2f32da497a8f3858331546e1a7997a6c39aef978c47aeef70f3"
+          }
+        ],
+        "integrated": [
+          {
+            "elapsed_ms": 525.977,
+            "first_request_ms": 109.49,
+            "sha256": "7091470bf062b2f32da497a8f3858331546e1a7997a6c39aef978c47aeef70f3"
+          },
+          {
+            "elapsed_ms": 487.794,
+            "first_request_ms": 305.185,
+            "sha256": "7091470bf062b2f32da497a8f3858331546e1a7997a6c39aef978c47aeef70f3"
+          },
+          {
+            "elapsed_ms": 348.448,
+            "first_request_ms": 131.883,
+            "sha256": "7091470bf062b2f32da497a8f3858331546e1a7997a6c39aef978c47aeef70f3"
+          },
+          {
+            "elapsed_ms": 384.478,
+            "first_request_ms": 185.184,
+            "sha256": "7091470bf062b2f32da497a8f3858331546e1a7997a6c39aef978c47aeef70f3"
+          },
+          {
+            "elapsed_ms": 314.258,
+            "first_request_ms": 129.931,
+            "sha256": "7091470bf062b2f32da497a8f3858331546e1a7997a6c39aef978c47aeef70f3"
+          }
+        ]
+      }
+    },
+    "range": {
+      "baseline_median_ms": 202.928,
+      "candidate_median_ms": 21.89,
+      "speedup": 9.27,
+      "matching_sha256": "57b6bfab4e6cad1fa221b09f3719e909f2324693c1ee7002ec13d5e49aa65c1d",
+      "samples": {
+        "baseline": [
+          {
+            "elapsed_ms": 210.241,
+            "first_request_ms": 46.116,
+            "sha256": "57b6bfab4e6cad1fa221b09f3719e909f2324693c1ee7002ec13d5e49aa65c1d"
+          },
+          {
+            "elapsed_ms": 202.928,
+            "first_request_ms": 44.241,
+            "sha256": "57b6bfab4e6cad1fa221b09f3719e909f2324693c1ee7002ec13d5e49aa65c1d"
+          },
+          {
+            "elapsed_ms": 188.047,
+            "first_request_ms": 22.314,
+            "sha256": "57b6bfab4e6cad1fa221b09f3719e909f2324693c1ee7002ec13d5e49aa65c1d"
+          },
+          {
+            "elapsed_ms": 220.457,
+            "first_request_ms": 26.075,
+            "sha256": "57b6bfab4e6cad1fa221b09f3719e909f2324693c1ee7002ec13d5e49aa65c1d"
+          },
+          {
+            "elapsed_ms": 175.414,
+            "first_request_ms": 17.308,
+            "sha256": "57b6bfab4e6cad1fa221b09f3719e909f2324693c1ee7002ec13d5e49aa65c1d"
+          }
+        ],
+        "integrated": [
+          {
+            "elapsed_ms": 37.908,
+            "first_request_ms": 36.171,
+            "sha256": "57b6bfab4e6cad1fa221b09f3719e909f2324693c1ee7002ec13d5e49aa65c1d"
+          },
+          {
+            "elapsed_ms": 31.809,
+            "first_request_ms": 29.643,
+            "sha256": "57b6bfab4e6cad1fa221b09f3719e909f2324693c1ee7002ec13d5e49aa65c1d"
+          },
+          {
+            "elapsed_ms": 21.89,
+            "first_request_ms": 19.831,
+            "sha256": "57b6bfab4e6cad1fa221b09f3719e909f2324693c1ee7002ec13d5e49aa65c1d"
+          },
+          {
+            "elapsed_ms": 20.781,
+            "first_request_ms": 18.936,
+            "sha256": "57b6bfab4e6cad1fa221b09f3719e909f2324693c1ee7002ec13d5e49aa65c1d"
+          },
+          {
+            "elapsed_ms": 21.068,
+            "first_request_ms": 18.921,
+            "sha256": "57b6bfab4e6cad1fa221b09f3719e909f2324693c1ee7002ec13d5e49aa65c1d"
+          }
+        ]
+      }
+    },
+    "summary": {
+      "baseline_median_ms": 426.923,
+      "candidate_median_ms": 91.314,
+      "speedup": 4.68,
+      "matching_sha256": "92bdca82195419953c2398cea5e24592d36ca89beec29981eb198526e000fc9c",
+      "samples": {
+        "baseline": [
+          {
+            "elapsed_ms": 402.154,
+            "first_request_ms": 50.158,
+            "sha256": "92bdca82195419953c2398cea5e24592d36ca89beec29981eb198526e000fc9c"
+          },
+          {
+            "elapsed_ms": 426.923,
+            "first_request_ms": 49.445,
+            "sha256": "92bdca82195419953c2398cea5e24592d36ca89beec29981eb198526e000fc9c"
+          },
+          {
+            "elapsed_ms": 402.791,
+            "first_request_ms": 42.538,
+            "sha256": "92bdca82195419953c2398cea5e24592d36ca89beec29981eb198526e000fc9c"
+          },
+          {
+            "elapsed_ms": 533.748,
+            "first_request_ms": 90.464,
+            "sha256": "92bdca82195419953c2398cea5e24592d36ca89beec29981eb198526e000fc9c"
+          },
+          {
+            "elapsed_ms": 543.494,
+            "first_request_ms": 59.103,
+            "sha256": "92bdca82195419953c2398cea5e24592d36ca89beec29981eb198526e000fc9c"
+          }
+        ],
+        "integrated": [
+          {
+            "elapsed_ms": 89.103,
+            "first_request_ms": 52.941,
+            "sha256": "92bdca82195419953c2398cea5e24592d36ca89beec29981eb198526e000fc9c"
+          },
+          {
+            "elapsed_ms": 92.789,
+            "first_request_ms": 49.757,
+            "sha256": "92bdca82195419953c2398cea5e24592d36ca89beec29981eb198526e000fc9c"
+          },
+          {
+            "elapsed_ms": 82.634,
+            "first_request_ms": 47.137,
+            "sha256": "92bdca82195419953c2398cea5e24592d36ca89beec29981eb198526e000fc9c"
+          },
+          {
+            "elapsed_ms": 199.21,
+            "first_request_ms": 166.364,
+            "sha256": "92bdca82195419953c2398cea5e24592d36ca89beec29981eb198526e000fc9c"
+          },
+          {
+            "elapsed_ms": 91.314,
+            "first_request_ms": 58.069,
+            "sha256": "92bdca82195419953c2398cea5e24592d36ca89beec29981eb198526e000fc9c"
+          }
+        ]
+      }
+    },
+    "summary-leaders": {
+      "baseline_median_ms": 717.034,
+      "candidate_median_ms": 375.581,
+      "speedup": 1.91,
+      "matching_sha256": "c4edd68b8f49486e5dddb404d5ae4f54fe965d4c6ab61abfd1b72d88b84c48e7",
+      "samples": {
+        "baseline": [
+          {
+            "elapsed_ms": 664.366,
+            "first_request_ms": 71.546,
+            "sha256": "c4edd68b8f49486e5dddb404d5ae4f54fe965d4c6ab61abfd1b72d88b84c48e7"
+          },
+          {
+            "elapsed_ms": 666.969,
+            "first_request_ms": 81.779,
+            "sha256": "c4edd68b8f49486e5dddb404d5ae4f54fe965d4c6ab61abfd1b72d88b84c48e7"
+          },
+          {
+            "elapsed_ms": 956.848,
+            "first_request_ms": 69.173,
+            "sha256": "c4edd68b8f49486e5dddb404d5ae4f54fe965d4c6ab61abfd1b72d88b84c48e7"
+          },
+          {
+            "elapsed_ms": 742.334,
+            "first_request_ms": 108.81,
+            "sha256": "c4edd68b8f49486e5dddb404d5ae4f54fe965d4c6ab61abfd1b72d88b84c48e7"
+          },
+          {
+            "elapsed_ms": 717.034,
+            "first_request_ms": 67.869,
+            "sha256": "c4edd68b8f49486e5dddb404d5ae4f54fe965d4c6ab61abfd1b72d88b84c48e7"
+          }
+        ],
+        "integrated": [
+          {
+            "elapsed_ms": 340.666,
+            "first_request_ms": 72.892,
+            "sha256": "c4edd68b8f49486e5dddb404d5ae4f54fe965d4c6ab61abfd1b72d88b84c48e7"
+          },
+          {
+            "elapsed_ms": 667.292,
+            "first_request_ms": 107.009,
+            "sha256": "c4edd68b8f49486e5dddb404d5ae4f54fe965d4c6ab61abfd1b72d88b84c48e7"
+          },
+          {
+            "elapsed_ms": 442.473,
+            "first_request_ms": 112.15,
+            "sha256": "c4edd68b8f49486e5dddb404d5ae4f54fe965d4c6ab61abfd1b72d88b84c48e7"
+          },
+          {
+            "elapsed_ms": 375.581,
+            "first_request_ms": 81.88,
+            "sha256": "c4edd68b8f49486e5dddb404d5ae4f54fe965d4c6ab61abfd1b72d88b84c48e7"
+          },
+          {
+            "elapsed_ms": 345.883,
+            "first_request_ms": 79.504,
+            "sha256": "c4edd68b8f49486e5dddb404d5ae4f54fe965d4c6ab61abfd1b72d88b84c48e7"
+          }
+        ]
+      }
+    },
+    "names": {
+      "baseline_median_ms": 497.133,
+      "candidate_median_ms": 93.273,
+      "speedup": 5.33,
+      "matching_sha256": "8381752af338f1ca6cd27fe96d3b087981b1db9e2263fb1217dc1a46bb81614e",
+      "samples": {
+        "baseline": [
+          {
+            "elapsed_ms": 653.066,
+            "first_request_ms": 64.735,
+            "sha256": "8381752af338f1ca6cd27fe96d3b087981b1db9e2263fb1217dc1a46bb81614e"
+          },
+          {
+            "elapsed_ms": 484.315,
+            "first_request_ms": 55.982,
+            "sha256": "8381752af338f1ca6cd27fe96d3b087981b1db9e2263fb1217dc1a46bb81614e"
+          },
+          {
+            "elapsed_ms": 497.133,
+            "first_request_ms": 65.926,
+            "sha256": "8381752af338f1ca6cd27fe96d3b087981b1db9e2263fb1217dc1a46bb81614e"
+          },
+          {
+            "elapsed_ms": 501.553,
+            "first_request_ms": 80.496,
+            "sha256": "8381752af338f1ca6cd27fe96d3b087981b1db9e2263fb1217dc1a46bb81614e"
+          },
+          {
+            "elapsed_ms": 454.256,
+            "first_request_ms": 58.612,
+            "sha256": "8381752af338f1ca6cd27fe96d3b087981b1db9e2263fb1217dc1a46bb81614e"
+          }
+        ],
+        "integrated": [
+          {
+            "elapsed_ms": 97.054,
+            "first_request_ms": 67.514,
+            "sha256": "8381752af338f1ca6cd27fe96d3b087981b1db9e2263fb1217dc1a46bb81614e"
+          },
+          {
+            "elapsed_ms": 93.273,
+            "first_request_ms": 65.654,
+            "sha256": "8381752af338f1ca6cd27fe96d3b087981b1db9e2263fb1217dc1a46bb81614e"
+          },
+          {
+            "elapsed_ms": 348.192,
+            "first_request_ms": 102.652,
+            "sha256": "8381752af338f1ca6cd27fe96d3b087981b1db9e2263fb1217dc1a46bb81614e"
+          },
+          {
+            "elapsed_ms": 87.78,
+            "first_request_ms": 60.954,
+            "sha256": "8381752af338f1ca6cd27fe96d3b087981b1db9e2263fb1217dc1a46bb81614e"
+          },
+          {
+            "elapsed_ms": 82.45,
+            "first_request_ms": 56.713,
+            "sha256": "8381752af338f1ca6cd27fe96d3b087981b1db9e2263fb1217dc1a46bb81614e"
+          }
+        ]
+      }
+    },
+    "work-series": {
+      "baseline_median_ms": 67.289,
+      "candidate_median_ms": 31.909,
+      "speedup": 2.11,
+      "matching_sha256": "34b8b15e0e22a016cff3f8eb1562dfe030ad4627341f7d43cdb8541229168228",
+      "samples": {
+        "baseline": [
+          {
+            "elapsed_ms": 67.289,
+            "first_request_ms": 67.289,
+            "sha256": "34b8b15e0e22a016cff3f8eb1562dfe030ad4627341f7d43cdb8541229168228"
+          },
+          {
+            "elapsed_ms": 83.225,
+            "first_request_ms": 83.225,
+            "sha256": "34b8b15e0e22a016cff3f8eb1562dfe030ad4627341f7d43cdb8541229168228"
+          },
+          {
+            "elapsed_ms": 104.358,
+            "first_request_ms": 104.358,
+            "sha256": "34b8b15e0e22a016cff3f8eb1562dfe030ad4627341f7d43cdb8541229168228"
+          },
+          {
+            "elapsed_ms": 63.99,
+            "first_request_ms": 63.99,
+            "sha256": "34b8b15e0e22a016cff3f8eb1562dfe030ad4627341f7d43cdb8541229168228"
+          },
+          {
+            "elapsed_ms": 61.786,
+            "first_request_ms": 61.786,
+            "sha256": "34b8b15e0e22a016cff3f8eb1562dfe030ad4627341f7d43cdb8541229168228"
+          }
+        ],
+        "integrated": [
+          {
+            "elapsed_ms": 73.798,
+            "first_request_ms": 73.798,
+            "sha256": "34b8b15e0e22a016cff3f8eb1562dfe030ad4627341f7d43cdb8541229168228"
+          },
+          {
+            "elapsed_ms": 33.999,
+            "first_request_ms": 33.999,
+            "sha256": "34b8b15e0e22a016cff3f8eb1562dfe030ad4627341f7d43cdb8541229168228"
+          },
+          {
+            "elapsed_ms": 31.909,
+            "first_request_ms": 31.909,
+            "sha256": "34b8b15e0e22a016cff3f8eb1562dfe030ad4627341f7d43cdb8541229168228"
+          },
+          {
+            "elapsed_ms": 28.015,
+            "first_request_ms": 28.015,
+            "sha256": "34b8b15e0e22a016cff3f8eb1562dfe030ad4627341f7d43cdb8541229168228"
+          },
+          {
+            "elapsed_ms": 28.217,
+            "first_request_ms": 28.217,
+            "sha256": "34b8b15e0e22a016cff3f8eb1562dfe030ad4627341f7d43cdb8541229168228"
+          }
+        ]
+      }
+    }
+  },
+  "scope": "Release-mode storage queries against the same isolated SQLite fixture. Each trial includes a fresh application-level cache and excludes serialization time. These measurements do not cover the installed UI, Windows disks, cold OS caches or SMB."
+}

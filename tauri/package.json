@@ -1,0 +1,40 @@
+{
+  "name": "analiz-rabot-tauri",
+  "version": "2.0.0-preview.4",
+  "private": true,
+  "engines": {
+    "node": ">=24.22.3 <25"
+  },
+  "scripts": {
+    "build": "npm run prepare:frontend",
+    "prepare:frontend": "node prepare.cjs",
+    "icons": "tauri icon assets/icon.svg --output src-tauri/icons",
+    "dev": "npm run prepare:frontend && npm run icons && tauri dev",
+    "build:windows": "npm run prepare:frontend && npm run icons && tauri build",
+    "build:preview": "npm run prepare:frontend && npm run icons && tauri build --config src-tauri/tauri.preview.conf.json --bundles nsis -- --locked",
+    "build:preview:installer": "npm run build:preview",
+    "build:preview:signed": "node preview-release.cjs",
+    "test:frontend": "node --test tests/*.test.cjs",
+    "check:knip": "knip",
+    "sync:version": "node scripts/sync-version.cjs",
+    "check:versions": "node --test tests/versions.test.cjs",
+    "build:signed:windows": "node release.cjs",
+    "generate:ipc": "node check-ipc.cjs --write",
+    "check:ipc": "node check-ipc.cjs && tsc --project tsconfig.ipc.json && tsc --project tsconfig.workspace.json"
+  },
+  "dependencies": {
+    "typescript": "5.9.3"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "knip": "6.56.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "allowScripts": {
+    "esbuild": true
+  }
+}

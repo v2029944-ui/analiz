@@ -1,0 +1,94 @@
+.sql-page-content {box-sizing:border-box;min-width:0;max-width:100%;max-block-size:min(72dvh,52rem);overflow:auto;overscroll-behavior:contain;overflow-anchor:none;scrollbar-gutter:stable}
+.sql-page-content[data-page-axis=x] {max-block-size:none;scrollbar-gutter:auto}
+:is(.sql-pager,.change-pagination,.unified-pager) {--sql-page-button-size:28px}
+.sql-pager {display:flex;align-items:center;flex-wrap:wrap;gap:.4em .9em;margin-block:.4em;max-width:100%;font:500 13px/1.2 var(--font-body,system-ui,sans-serif);font-variant-numeric:tabular-nums;color:var(--muted,#aebccb)}
+.sql-pager-controls {display:inline-flex;align-items:center;gap:.3em}
+:is(.sql-pager,#sheet .sql-pager,#toolsPage .sql-pager) :is(.sql-pager-controls,.sql-page-options) button {
+  display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:auto;min-width:var(--sql-page-button-size);
+  min-height:var(--sql-page-button-size);padding:2px 6px;margin:0;border:1px solid transparent;border-radius:5px;
+  background:var(--subtle,#26303a);color:var(--text,#eaf0f6);font:inherit;line-height:1.2;cursor:pointer;
+}
+:is(.sql-pager,#sheet .sql-pager,#toolsPage .sql-pager) .sql-pager-controls button {height:var(--sql-page-button-size)}
+:is(.sql-pager,#sheet .sql-pager,#toolsPage .sql-pager) :is([data-page-action=previous],[data-page-action=next],[data-page-action=apply],[data-page-action=cancel]) {
+  width:var(--sql-page-button-size);height:var(--sql-page-button-size);padding:0;font-size:1rem;flex:none;
+}
+.sql-pager .sql-pager-controls [data-page-action=choose],.sql-pager .sql-page-options [aria-current=page] {background:var(--ui-accent,var(--accent-fill,#f5c542))!important;color:var(--ui-accent-ink,var(--on-accent,#201b10))!important;font-weight:650}
+.sql-pager [data-page-action=choose]::after {content:'';height:.35em;width:.35em;margin-inline-start:.5em;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-.09em) rotate(45deg)}
+.sql-pager .sql-pager-controls [aria-disabled=true] {opacity:.5;cursor:default}
+.sql-pager [data-page-total] {padding-inline:.2em;white-space:nowrap}
+.sql-pager .sql-page-options {
+  position:fixed;inset:auto;margin:0;padding:.5rem;box-sizing:border-box;width:15rem;
+  max-width:calc((100vw - 8px) / var(--sql-menu-zoom,1));max-height:calc((100dvh - 8px) / var(--sql-menu-zoom,1));
+  overflow:auto;color:var(--text,#eaf0f6);background:var(--surface,#1b222c);
+  border:1px solid var(--border,#455367);border-radius:9px;box-shadow:0 .35em 1.4em #0006;font:inherit;
+}
+.sql-page-entry {display:flex;align-items:center;gap:.3rem}
+:is(.sql-pager,#sheet .sql-pager,#toolsPage .sql-pager) .sql-page-entry label {display:flex;align-items:center;gap:.35rem;flex:1;min-width:0;margin:0;font:inherit;color:inherit}
+:is(.sql-pager,#sheet .sql-pager,#toolsPage .sql-pager) .sql-page-entry input {
+  box-sizing:border-box;min-width:0;width:4.75em;flex:1;font:inherit;color:inherit;
+  background:var(--field-bg,#151b22);border:1px solid var(--field-border,#455367);border-radius:5px;
+  min-height:var(--sql-page-button-size);padding:.15em .3em;
+}
+.sql-page-choices {
+  --sql-choice-columns:5;
+  display:grid;grid-template-columns:repeat(var(--sql-choice-columns),minmax(0,1fr));
+  gap:.25rem;margin-top:.35rem;padding:3px;max-height:min(8.5rem,36dvh);
+  overflow:auto;align-content:start;overscroll-behavior:contain;scrollbar-gutter:stable;
+}
+.sql-page-choices[data-layout=medium] {--sql-choice-columns:3}
+.sql-page-choices[data-layout=wide] {--sql-choice-columns:2}
+:is(.sql-pager,#sheet .sql-pager,#toolsPage .sql-pager) .sql-page-choices button {
+  width:100%;min-width:0;padding:2px 3px;overflow-wrap:anywhere;white-space:normal;
+}
+:is(.sql-pager,#sheet .sql-pager,#toolsPage .sql-pager) .sql-page-choices [data-page-action=page] {
+  height:var(--sql-page-button-size);padding-block:0;
+}
+:is(.sql-pager,#sheet .sql-pager,#toolsPage .sql-pager) .sql-page-options [data-page-action=ranges] {margin-block-start:.35rem}
+.sql-pager [data-page-action=ranges][hidden] {display:none!important}
+.sql-pager :is(button,input):focus-visible {outline:2px solid var(--focus,#f5c542);outline-offset:1px}
+.sql-pager [role=alert] {color:var(--danger,#ec9d99)}
+.sql-pager-controls button[hidden],.sql-obsolete-control[hidden],.sql-pager[hidden],.sql-pager-controls[hidden] {display:none!important}
+@media print {.sql-pager {display:none!important}.sql-page-content {max-block-size:none!important;min-height:0!important;overflow:visible!important}}
+
+/* Keep the period available to assistive technology. */
+.sql-caption-source {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+@media screen {
+  /* A table with an inner horizontal viewport also scrolls vertically there.
+     Keeping a second scroll container outside it prevents sticky headers. */
+  .sql-page-content[data-page-axis=y]:has(> :is(.table-scroll,.metric-table)) {
+    max-block-size:none;
+    overflow:visible;
+    scrollbar-gutter:auto;
+  }
+  :is(.table-scroll,.table-viewport) {
+    max-block-size:min(72dvh,52rem);
+    overflow:auto;
+  }
+  .table-scroll-with-track::-webkit-scrollbar:horizontal {height:0}
+  .table-horizontal-scroll {
+    position:sticky;top:calc(var(--app-header-height,0px) + var(--sticky-filter-height,0px));
+    z-index:4;max-width:100%;overflow-x:scroll;overflow-y:hidden;
+    overscroll-behavior-x:contain;background:var(--field-bg);
+  }
+  .table-horizontal-scroll > span {display:block;height:1px}
+  .table-horizontal-scroll::-webkit-scrollbar {height:10px}
+  .table-horizontal-scroll::-webkit-scrollbar-thumb {background:var(--scroll-thumb);border-radius:var(--radius-control)}
+  :is(.table-scroll,.table-viewport,.sql-page-content) > table {
+    border-collapse:separate;
+    border-spacing:0;
+  }
+  :is(.table-scroll,.table-viewport,.sql-page-content) > table > thead {
+    position:sticky;
+    inset-block-start:0;
+    z-index:3;
+    background:var(--subtle);
+  }
+  #groupAuditResults .audit-table > thead {
+    inset-block-start:var(--audit-heading-inset,0px);
+  }
+  .table-scroll > .table > thead th {
+    position:static;
+    inset-block-start:auto;
+  }
+}
+@media print {.table-horizontal-scroll {display:none!important}}

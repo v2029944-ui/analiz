@@ -1,0 +1,2 @@
+# Python 3.12. Browser/installed WebView2 regression tests.
+playwright==1.62.0

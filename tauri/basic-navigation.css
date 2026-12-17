@@ -1,0 +1,17 @@
+/* Text navigation uses the same shell and controller without the React rail. */
+#refRoot #desktopNavigation,
+#refRoot #headerTools #managementTabs { display: contents; }
+#refRoot #desktopNavigation :is(.rail-brand, .rail-section),
+#refRoot #headerTools #managementTabs > :not(#refSettings),
+#refRoot :is(#navigationPlace, #divisionChart, #styleChoices) { display: none; }
+#refRoot #refSettings { position: relative; }
+#refRoot #toolsHeader .tool-tabs[hidden] { display: none; }
+#refRoot #toolsHeader .tool-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+#refRoot #toolsHeader button[aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
+@media screen and (max-width: 1100px) {
+  #refRoot #sharedHeader .app-header { display: grid; grid-template-columns: 1fr auto; }
+  #refRoot #sharedHeader .main-nav { grid-column: 1 / -1; grid-row: 2; }
+}
+@media print {
+  #refRoot #desktopNavigation, #refRoot #managementTabs { display: none; }
+}

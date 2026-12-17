@@ -1,0 +1,95 @@
+name: Preview renderer and performance
+on:
+  workflow_call:
+    outputs:
+      review:
+        value: ${{ jobs.renderer.outputs.review }}
+permissions:
+  contents: read
+jobs:
+  renderer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      review: ${{ steps.compare.outputs.review }}
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - name: Check Preview versions and lockfiles
+        run: npm --prefix tauri run check:versions
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Prepare Chromium and PDF text extraction
+        run: |
+          python -m pip install -r tauri/tests/requirements.txt
+          if ($LASTEXITCODE) { throw 'Playwright unavailable' }
+          python -m playwright install chromium
+          if ($LASTEXITCODE) { throw 'Chromium unavailable' }
+          # An Xpdf binary on PATH may lack Poppler's bounding-box output.
+          $pdf = Get-Command pdftotext.exe -ErrorAction SilentlyContinue
+          if (!$pdf -or ((& $pdf.Source -h 2>&1 | Out-String) -notmatch '-bbox\b')) {
+            choco install poppler --yes --no-progress
+            if ($LASTEXITCODE) { throw 'Poppler installation failed' }
+            $pdf = Get-ChildItem "$env:ChocolateyInstall/lib/poppler*" -Recurse -Filter pdftotext.exe |
+              Select-Object -First 1
+            if (!$pdf -or ((& $pdf.FullName -h 2>&1 | Out-String) -notmatch '-bbox\b')) {
+              throw 'Poppler with -bbox is required for A4 text bounds'
+            }
+            $pdf.DirectoryName >> $env:GITHUB_PATH
+          }
+          exit 0
+      - name: Check Node, IPC, workspace, F-32 and period dynamics
+        run: |
+          npm ci --prefix tauri --no-audit --no-fund --include=optional
+          if ($LASTEXITCODE) { throw 'Frontend installation failed' }
+          ./tauri/tests/quality_fast.ps1 -OutputDirectory qa-results
+      - name: Select PR base, preceding push or first parent
+        id: baseline
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          $base = $env:BASE_SHA
+          if (!$base -or $base -match '^0+$') { $base = git rev-parse 'HEAD^1' }
+          if ($base -notmatch '^[a-f0-9]{40}$') { throw 'No comparison commit' }
+          "sha=$base" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.baseline.outputs.sha }}
+          path: qa-base
+          persist-credentials: false
+      - name: Prepare reference UI from the selected commit
+        working-directory: qa-base
+        run: |
+          npm ci --prefix tauri --no-audit --no-fund --include=optional
+          if ($LASTEXITCODE) { throw 'Baseline installation failed' }
+          npm --prefix tauri run prepare:frontend
+      - name: Compare pixels and timed results from one browser
+        id: compare
+        env:
+          BASE_SHA: ${{ steps.baseline.outputs.sha }}
+        run: |
+          python tauri/tests/quality_pair.py --before qa-base/tauri/web --base-id $env:BASE_SHA --after tauri/web --head-id $env:GITHUB_SHA --output qa-results/pair
+          if ($LASTEXITCODE -eq 3 -and (Test-Path qa-results/pair/pixels.json)) {
+            # Separate review gate keeps the installed and Rust checks running.
+            "review=required" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          if ($LASTEXITCODE) { throw 'Renderer comparison failed' }
+          "review=passed" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: Preview-renderer
+          path: qa-results/
+          if-no-files-found: error
+          retention-days: 14

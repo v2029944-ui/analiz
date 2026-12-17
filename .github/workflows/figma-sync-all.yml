@@ -1,0 +1,58 @@
+name: figma-sync-all
+
+on:
+  workflow_dispatch:
+    inputs:
+      file_key:
+        required: true
+        type: string
+      page:
+        required: false
+        type: string
+        description: "Фильтр по имени страницы, пусто = все"
+      scale:
+        required: false
+        default: "2"
+        type: string
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Fetch whole Figma file
+        env:
+          FIGMA_TOKEN: ${{ secrets.FIGMA_TOKEN }}
+          FILE_KEY: ${{ inputs.file_key }}
+        run: |
+          curl -fsS -H "X-Figma-Token: $FIGMA_TOKEN" \
+            "https://api.figma.com/v1/files/$FILE_KEY" \
+            -o "$RUNNER_TEMP/figma-file.json"
+
+      - name: Split and render
+        env:
+          FIGMA_TOKEN: ${{ secrets.FIGMA_TOKEN }}
+          FILE_KEY: ${{ inputs.file_key }}
+          PAGE_FILTER: ${{ inputs.page }}
+          SCALE: ${{ inputs.scale }}
+          FIGMA_FILE: ${{ runner.temp }}/figma-file.json
+        run: node scripts/split-figma.mjs
+
+      - name: Commit
+        run: |
+          git config user.name "figma-sync"
+          git config user.email "figma-sync@users.noreply.github.com"
+          git add design
+          if git diff --cached --quiet; then
+            echo "No changes"
+          else
+            git commit -m "chore(design): sync Figma screens"
+            git push
+          fi
