@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: "24.22.3"
@@ -53,21 +53,21 @@ jobs:
           npm ci --prefix tauri --no-audit --no-fund --include=optional
           if ($LASTEXITCODE) { throw 'Frontend installation failed' }
           ./tauri/tests/quality_fast.ps1 -OutputDirectory qa-results
+      - name: Test renderer baseline selection
+        run: python -m unittest discover -s tauri/tests -p test_preview_baseline.py -v
       - name: Select PR base, preceding push or first parent
         id: baseline
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          $base = $env:BASE_SHA
-          if (!$base -or $base -match '^0+$') { $base = git rev-parse 'HEAD^1' }
-          if ($base -notmatch '^[a-f0-9]{40}$') { throw 'No comparison commit' }
-          "sha=$base" >> $env:GITHUB_OUTPUT
+        run: python tauri/tests/preview_baseline.py
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.baseline.outputs.mode == 'compare'
         with:
           ref: ${{ steps.baseline.outputs.sha }}
           path: qa-base
           persist-credentials: false
       - name: Prepare reference UI from the selected commit
+        if: steps.baseline.outputs.mode == 'compare'
         working-directory: qa-base
         run: |
           npm ci --prefix tauri --no-audit --no-fund --include=optional
@@ -78,6 +78,14 @@ jobs:
         env:
           BASE_SHA: ${{ steps.baseline.outputs.sha }}
         run: |
+          if ('${{ steps.baseline.outputs.mode }}' -eq 'initial') {
+            python tauri/tests/quality_pair.py --initial --after tauri/web --head-id $env:GITHUB_SHA --output qa-results/initial
+            if ($LASTEXITCODE) { throw 'Initial renderer capture failed' }
+            "review=initial" >> $env:GITHUB_OUTPUT
+            "Root commit. Metrics and screenshots saved without a prior revision." >> $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
+          if (!$env:BASE_SHA) { throw 'Missing comparison commit' }
           python tauri/tests/quality_pair.py --before qa-base/tauri/web --base-id $env:BASE_SHA --after tauri/web --head-id $env:GITHUB_SHA --output qa-results/pair
           if ($LASTEXITCODE -eq 3 -and (Test-Path qa-results/pair/pixels.json)) {
             # Separate review gate keeps the installed and Rust checks running.

@@ -9,7 +9,7 @@ function manifest(version,tag,signature){
   if(!signature.trim())throw Error('Отсутствует подпись установщика.');
   const notes=fs.readFileSync(releaseNotesFile(version),'utf8').trim();
   return {version,notes,pub_date:new Date().toISOString(),platforms:{
-    'windows-x86_64':{signature:signature.trim(),url:'https://github.com/v2029944-ui/HTML-test/releases/download/'+tag+'/'+ARTIFACT}
+    'windows-x86_64':{signature:signature.trim(),url:'https://github.com/v2029944-ui/analiz/releases/download/'+tag+'/'+ARTIFACT}
   }};
 }
 function build(){

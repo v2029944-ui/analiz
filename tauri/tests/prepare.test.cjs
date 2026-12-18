@@ -94,7 +94,7 @@ test('Tauri build copies the current canonical interface and native XLSX control
  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 });
 
-test('all HTML-test reporting period types are supported by native Tauri SQLite',()=>{
+test('all Analiz reporting period types are supported by native Tauri SQLite',()=>{
   const root=path.resolve(__dirname,'../..');
   const html=require('../../tests/browser-source.cjs').browserSource(fs.readFileSync(path.join(root,'index.html'),'utf8'));
   const rust=fs.readFileSync(path.join(root,'tauri/src-tauri/src/storage.rs'),'utf8');

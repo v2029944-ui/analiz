@@ -28,3 +28,28 @@ for (const [step, key] of [
     assert.ok(condition?.includes(ref), 'Missing ' + branch + ' in ' + key);
   });
 }
+
+test('Windows verification keeps native tests and packaging mandatory on cold runners', () => {
+  const jobs = workflow.split(/^  (?=[\w-]+:\r?$)/m);
+  const job = id => jobs.find(block => block.startsWith(id + ':'));
+  const rust = job('windows-rust'), installer = job('windows-package');
+  for (const block of [rust, installer]) {
+    assert.match(block, /needs: quick-checks/);
+    assert.match(block, /timeout-minutes: 65\b/);
+  }
+  for (const crate of ['src-tauri', 'import-core', 'storage-core']) {
+    assert.ok(rust.includes('cargo test --locked --manifest-path tauri/' + crate + '/Cargo.toml'));
+  }
+  assert.match(rust, /storage::shared_folder::tests/);
+  for (const command of ['windows_icon.ps1','windows_shared_smoke.py','windows_smoke.py']) {
+    assert.ok(installer.includes(command), command);
+  }
+  const gate = job('verify-and-build');
+  assert.match(gate, /needs: \[quick-checks, windows-rust, windows-package, preview-native\]/);
+  assert.match(gate, /if: always\(\)/);
+  for (const id of ['quick-checks', 'windows-rust', 'windows-package', 'preview-native']) {
+    assert.ok(gate.includes('needs.' + id + '.result'));
+  }
+  assert.match(gate, /"\$result" == success .*exit 1/);
+  assert.match(gate, /"\$REVIEW" == passed \|\| "\$REVIEW" == initial .*exit 1/);
+});

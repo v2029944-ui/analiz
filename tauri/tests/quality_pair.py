@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 from quality_performance import benchmark
-from quality_pixels import compare, digest
+from quality_pixels import SHOTS, compare, digest
 from test_period_dynamics_browser import ROOT, PeriodDynamics
 
 HERE = Path(__file__).resolve().parent
@@ -66,9 +66,14 @@ def examine(browser, web, out, delay):
 def run(args):
     if args.ipc_ms < 0 or args.ipc_ms > 100:
         raise ValueError("Use 0..100 ms of synthetic IPC delay")
+    if args.initial:
+        if args.before or args.base_id:
+            raise ValueError("An initial capture takes only one revision")
+    elif not args.before or not args.base_id or args.head_id == args.base_id:
+        raise ValueError("Comparison requires two different revisions")
     args.output.mkdir(parents=True, exist_ok=False)
     data = {
-        "revisions": [args.base_id, args.head_id],
+        "revisions": [args.head_id] if args.initial else [args.base_id, args.head_id],
         "system": platform.platform(),
         "synthetic_ipc_delay_ms": args.ipc_ms,
         "http_cache": "disabled by Playwright routing",
@@ -79,6 +84,16 @@ def run(args):
             executable_path=os.environ.get("ANALIZ_QA_BROWSER")
         )
         data["browser"] = browser.version
+        if args.initial:
+            folder = args.output / "after"
+            data["after"] = examine(browser, args.after.resolve(), folder, args.ipc_ms)
+            data["comparison"] = "no-parent"
+            data["screenshots"] = {name: digest((folder / name).read_bytes()) for name in SHOTS}
+            (args.output / "performance.json").write_text(
+                json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
+            )
+            browser.close()
+            return
         for side, web in (("before", args.before), ("after", args.after)):
             data[side] = examine(
                 browser, web.resolve(), args.output / side, args.ipc_ms
@@ -105,9 +120,10 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--before", type=Path, required=True)
+    parser.add_argument("--initial", action="store_true")
+    parser.add_argument("--before", type=Path)
     parser.add_argument("--after", type=Path, required=True)
-    parser.add_argument("--base-id", required=True)
+    parser.add_argument("--base-id")
     parser.add_argument("--head-id", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--ipc-ms", type=int, default=0)

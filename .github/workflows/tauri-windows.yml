@@ -44,7 +44,68 @@ jobs:
   preview-native:
     needs: quick-checks
     uses: ./.github/workflows/preview-native.yml
-  verify-and-build:
+  # A cold build needs separate runners for the debug tests and release installers.
+  windows-rust:
+    needs: quick-checks
+    runs-on: windows-latest
+    timeout-minutes: 65
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.22.3"
+          package-manager-cache: false
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100.0"
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: "tauri/src-tauri -> target"
+          cache-on-failure: true
+      - name: Install Tauri CLI
+        shell: pwsh
+        run: |
+          npm ci --prefix tauri --no-audit --no-fund --include=optional
+          if ($LASTEXITCODE -ne 0) { throw 'Locked Tauri CLI installation failed' }
+          Push-Location tauri
+          try {
+            node -e "require('./node_modules/@tauri-apps/cli'); require('./node_modules/@tauri-apps/cli-win32-x64-msvc')"
+            if ($LASTEXITCODE -ne 0) { throw 'Locked Windows Tauri CLI is missing' }
+          } finally { Pop-Location }
+      - name: Prepare frontend and icons for the locked Rust tests
+        shell: pwsh
+        run: |
+          npm --prefix tauri run prepare:frontend
+          if ($LASTEXITCODE) { throw 'Rust test frontend preparation failed' }
+          npm --prefix tauri run icons
+          if ($LASTEXITCODE) { throw 'Rust test icon generation failed' }
+      - name: Test SQLite migration and safe folder access
+        run: cargo test --locked --manifest-path tauri/src-tauri/Cargo.toml
+      - name: Test streamed native XLSX import core
+        run: cargo test --locked --manifest-path tauri/import-core/Cargo.toml
+      - name: Test bounded SQLite read model
+        run: cargo test --locked --manifest-path tauri/storage-core/Cargo.toml
+      - name: Test independent clients through a disposable Windows SMB share
+        shell: pwsh
+        run: |
+          $shareName = 'AnalizTest' + [guid]::NewGuid().ToString('N')
+          $directory = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP $shareName)
+          $account = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+          New-SmbShare -Name $shareName -Path $directory.FullName -FullAccess $account -ErrorAction Stop | Out-Null
+          try {
+            $env:ANALIZ_TEST_SMB_PARENT = '\\localhost\' + $shareName
+            cargo test --locked --manifest-path tauri/storage-core/Cargo.toml storage::shared_folder::tests
+            if ($LASTEXITCODE -ne 0) { throw "Shared-folder tests failed" }
+          } finally {
+            Remove-SmbShare -Name $shareName -Force
+            Remove-Item -LiteralPath $directory.FullName -Recurse -Force
+          }
+
+  windows-package:
     needs: quick-checks
     runs-on: windows-latest
     timeout-minutes: 65
@@ -84,28 +145,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Frontend preparation failed' }
           npm --prefix tauri run icons
           if ($LASTEXITCODE -ne 0) { throw 'Tauri icon generation failed' }
-      - name: Test SQLite migration and safe folder access
-        run: cargo test --locked --manifest-path tauri/src-tauri/Cargo.toml
-      - name: Test streamed native XLSX import core
-        run: cargo test --locked --manifest-path tauri/import-core/Cargo.toml
-      - name: Test bounded SQLite read model
-        run: cargo test --locked --manifest-path tauri/storage-core/Cargo.toml
-      - name: Test independent clients through a disposable Windows SMB share
-        shell: pwsh
-        run: |
-          $shareName = 'AnalizTest' + [guid]::NewGuid().ToString('N')
-          $directory = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP $shareName)
-          $account = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-          New-SmbShare -Name $shareName -Path $directory.FullName -FullAccess $account -ErrorAction Stop | Out-Null
-          try {
-            $env:ANALIZ_TEST_SMB_PARENT = '\\localhost\' + $shareName
-            cargo test --locked --manifest-path tauri/storage-core/Cargo.toml storage::shared_folder::tests
-            if ($LASTEXITCODE -ne 0) { throw "Shared-folder tests failed" }
-          } finally {
-            Remove-SmbShare -Name $shareName -Force
-            Remove-Item -LiteralPath $directory.FullName -Recurse -Force
-          }
-
       - name: Build Windows installer
         if: github.ref != 'refs/heads/work/tauri-dropdown-updates-20261117'
         run: npm --prefix tauri run build:windows -- -- --locked
@@ -116,7 +155,7 @@ jobs:
           $setups = @(Get-ChildItem "tauri/src-tauri/target/release/bundle/nsis/*.exe")
           if ($setups.Count -ne 1) { throw "Expected exactly one unsigned CI installer." }
           New-Item -ItemType Directory -Force "tauri/test-artifacts" | Out-Null
-          Copy-Item $setups[0].FullName "tauri/test-artifacts/setup.exe"
+          Move-Item -LiteralPath $setups[0].FullName -Destination "tauri/test-artifacts/setup.exe"
       - name: Build signed preview without publishing a release
         if: github.ref == 'refs/heads/work/tauri-dropdown-updates-20261117'
         env:
@@ -131,8 +170,20 @@ jobs:
           $setups = @(Get-ChildItem "tauri/src-tauri/target/release/bundle/nsis/*.exe")
           if ($setups.Count -ne 1) { throw "Expected exactly one signed preview installer." }
           New-Item -ItemType Directory -Force "tauri/test-artifacts" | Out-Null
-          Copy-Item $setups[0].FullName "tauri/test-artifacts/setup.exe"
           Copy-Item ($setups[0].FullName + ".sig") "tauri/test-artifacts/setup.exe.sig"
+          Move-Item -LiteralPath $setups[0].FullName -Destination "tauri/test-artifacts/setup.exe"
+      - name: Build isolated 2.x installer fixture for in-place icon checks
+        working-directory: tauri
+        shell: pwsh
+        run: |
+          # The fixture has a distinct embedded version and is never distributed.
+          npx tauri build --config tests/icon-fixture.json --bundles nsis -- --locked
+          if ($LASTEXITCODE) { throw 'Icon fixture build failed' }
+          $setups = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe')
+          if ($setups.Count -ne 1) { throw 'Expected one fixture installer' }
+          $target = Join-Path $env:RUNNER_TEMP 'icon-fixture.exe'
+          Move-Item -LiteralPath $setups[0].FullName -Destination $target
+          "ICON_FIXTURE_SHA256=$((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash)" >> $env:GITHUB_ENV
       - name: Verify Windows icons on a clean install and an in-place upgrade
         id: windows_icons
         continue-on-error: true
@@ -267,3 +318,25 @@ jobs:
           path: tauri/test-artifacts/reference-screens.html
           if-no-files-found: error
           retention-days: 14
+
+  # Retain the required check name. Failure, cancellation and skipped dependencies
+  # must not become a successful verification when this job runs with always().
+  verify-and-build:
+    needs: [quick-checks, windows-rust, windows-package, preview-native]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all verification suites on this revision
+        env:
+          RENDERER: ${{ needs.quick-checks.result }}
+          REVIEW: ${{ needs.quick-checks.outputs.review }}
+          RUST: ${{ needs.windows-rust.result }}
+          WINDOWS: ${{ needs.windows-package.result }}
+          PREVIEW: ${{ needs.preview-native.result }}
+        run: |
+          set -euo pipefail
+          for result in "$RENDERER" "$RUST" "$WINDOWS" "$PREVIEW"; do
+            [[ "$result" == success ]] || { echo "::error::Required job result is $result"; exit 1; }
+          done
+          [[ "$REVIEW" == passed || "$REVIEW" == initial ]] || { echo "::error::Visual review is unresolved"; exit 1; }

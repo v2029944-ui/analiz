@@ -104,6 +104,15 @@ function uploadFault(f, overrides = {}) {
     identify: ({name}) => name.includes('.pending-'), ...overrides});
 }
 
+test('another repository cannot publish or change the standalone channel', t => {
+  const f = fixture(t);
+  assert.equal(f.env.GITHUB_REPOSITORY, 'v2029944-ui/analiz');
+  f.env.GITHUB_REPOSITORY = 'v2029944-ui/other-project';
+  assert.throws(() => f.preflight('publish'), /main/);
+  assert.throws(() => f.publish('publish', id), /main/);
+  assert.deepEqual(f.writes, []);
+});
+
 test('new release publishes verified versioned files before advancing the channel', t => {
   const f = fixture(t);
   f.publish();
