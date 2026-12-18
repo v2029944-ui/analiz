@@ -29,14 +29,29 @@ if (!$installer.WaitForExit(180000) -or $installer.ExitCode -ne 0 -or !(Test-Pat
 python -c "import pathlib,sys; b=pathlib.Path(sys.argv[1]).read_bytes().lower(); sys.exit('Diagnostic or obsolete build') if any(x in b for x in (b'analiz_smoke_data_root',b'v2029944-ui/html-test')) else None" $exe
 if ($LASTEXITCODE) { throw 'Installed executable failed isolation checks' }
 $document = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty),([System.Windows.Automation.ControlType]::Document)
+# Sample native updater connections on the disposable runner. No packet data,
+# addresses or unrelated process information is written to the artifact.
+function Test-PreviewConnections([int]$Owner) {
+    $connections = @(Get-NetTCPConnection -ErrorAction Stop | Where-Object {
+        $_.OwningProcess -eq $Owner -and $_.RemotePort -gt 0 -and
+        ![System.Net.IPAddress]::IsLoopback([System.Net.IPAddress]::Parse($_.RemoteAddress))
+    })
+    return $connections.Count
+}
+Import-Module NetTCPIP -ErrorAction Stop
+$observations = @()
 foreach ($run in 1,2) {
     $app = Start-Process -FilePath $exe -WorkingDirectory $dest -PassThru
     try {
+        $samples = 0
+        $external = 0
         $ready = $false
         for ($i=0; $i -lt 240; $i++) {
             Start-Sleep -Milliseconds 250
             $app.Refresh()
             if ($app.HasExited) { throw "Early Preview exit on run $run" }
+            $external += Test-PreviewConnections $app.Id
+            $samples++
             if ($app.MainWindowHandle -eq [IntPtr]::Zero -or !(Test-Path -LiteralPath $db -PathType Leaf)) { continue }
             $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
             if ($window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $document)) {
@@ -45,6 +60,18 @@ foreach ($run in 1,2) {
             }
         }
         if (!$ready -or (Test-Path -LiteralPath $legacy)) { throw "Preview profile or WebView2 failure on run $run" }
+        # Include the full 15-second updater check interval after UI readiness.
+        $elapsed = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            if ($app.HasExited) { throw 'Preview exited during network observation' }
+            $external += Test-PreviewConnections $app.Id
+            $samples++
+            Start-Sleep -Milliseconds 250
+        } while ($elapsed.Elapsed.TotalSeconds -lt 16)
+        if ($samples -lt 8) { throw 'Insufficient TCP observations' }
+        if ($external) { throw 'Unexpected outbound TCP connection from unsigned Preview' }
+        $observations += @{launch=$run; samples=$samples; afterReadyMs=$elapsed.ElapsedMilliseconds; externalTcpObserved=$external}
+        Write-Host "Preview launch $run native TCP observations $samples, no non-loopback connections observed"
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000) -or $app.ExitCode -ne 0) {
             throw "Preview did not close normally on run $run"
         }
@@ -66,6 +93,7 @@ if (!$uninstall.WaitForExit(180000) -or $uninstall.ExitCode -ne 0 -or (Test-Path
     version=$config.version
     model=$config.plugins.analiz.dataModel
     launches=2
+    nativeTcpSamples=$observations
     installerSha256=$hash
     diagnostic=$false
     signed=$false
