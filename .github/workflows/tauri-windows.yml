@@ -42,16 +42,24 @@ jobs:
       - name: Require approval for changed screenshots
         run: throw 'Inspect the Preview-renderer artifact and approve exact pairs in tauri/tests/visual-approvals.json.'
   preview-native:
-    needs: quick-checks
+    # Independent checkout. All results remain mandatory at the final gate.
     uses: ./.github/workflows/preview-native.yml
   # A cold build needs separate runners for the debug tests and release installers.
   windows-rust:
-    needs: quick-checks
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [app, storage]
+    outputs:
+      app: ${{ steps.verified.outputs.app }}
+      storage: ${{ steps.verified.outputs.storage }}
     runs-on: windows-latest
     timeout-minutes: 65
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -64,8 +72,13 @@ jobs:
       - name: Cache Rust
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: "tauri/src-tauri -> target"
-          cache-on-failure: true
+          prefix-key: d028-${{ github.event.pull_request.number || github.ref }}-${{ matrix.lane }}-${{ hashFiles('tauri/*/Cargo.lock', 'tauri/*/Cargo.toml', '**/.cargo/config*', '.github/workflows/tauri-windows.yml') }}
+          workspaces: |
+            tauri/src-tauri -> target
+            tauri/import-core -> target
+            tauri/storage-core -> target
+          cache-on-failure: false
+          cache-bin: false
       - name: Install Tauri CLI
         shell: pwsh
         run: |
@@ -77,6 +90,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Locked Windows Tauri CLI is missing' }
           } finally { Pop-Location }
       - name: Prepare frontend and icons for the locked Rust tests
+        id: prepare
         shell: pwsh
         run: |
           npm --prefix tauri run prepare:frontend
@@ -84,12 +98,26 @@ jobs:
           npm --prefix tauri run icons
           if ($LASTEXITCODE) { throw 'Rust test icon generation failed' }
       - name: Test SQLite migration and safe folder access
-        run: cargo test --locked --manifest-path tauri/src-tauri/Cargo.toml
+        id: app_tests
+        if: matrix.lane == 'app'
+        run: |
+          cargo test --locked --manifest-path tauri/src-tauri/Cargo.toml | Tee-Object -FilePath "$env:RUNNER_TEMP/src-tauri.log"
+          if ($LASTEXITCODE) { throw "src-tauri tests failed" }
       - name: Test streamed native XLSX import core
-        run: cargo test --locked --manifest-path tauri/import-core/Cargo.toml
+        id: import_tests
+        if: matrix.lane == 'app'
+        run: |
+          cargo test --locked --manifest-path tauri/import-core/Cargo.toml | Tee-Object -FilePath "$env:RUNNER_TEMP/import-core.log"
+          if ($LASTEXITCODE) { throw "import-core tests failed" }
       - name: Test bounded SQLite read model
-        run: cargo test --locked --manifest-path tauri/storage-core/Cargo.toml
+        id: storage_tests
+        if: matrix.lane == 'storage'
+        run: |
+          cargo test --locked --manifest-path tauri/storage-core/Cargo.toml | Tee-Object -FilePath "$env:RUNNER_TEMP/storage-core.log"
+          if ($LASTEXITCODE) { throw "storage-core tests failed" }
       - name: Test independent clients through a disposable Windows SMB share
+        id: share_tests
+        if: matrix.lane == 'storage'
         shell: pwsh
         run: |
           $shareName = 'AnalizTest' + [guid]::NewGuid().ToString('N')
@@ -98,20 +126,34 @@ jobs:
           New-SmbShare -Name $shareName -Path $directory.FullName -FullAccess $account -ErrorAction Stop | Out-Null
           try {
             $env:ANALIZ_TEST_SMB_PARENT = '\\localhost\' + $shareName
-            cargo test --locked --manifest-path tauri/storage-core/Cargo.toml storage::shared_folder::tests
+            cargo test --locked --manifest-path tauri/storage-core/Cargo.toml storage::shared_folder::tests | Tee-Object -FilePath "$env:RUNNER_TEMP/share.log"
             if ($LASTEXITCODE -ne 0) { throw "Shared-folder tests failed" }
           } finally {
             Remove-SmbShare -Name $shareName -Force
             Remove-Item -LiteralPath $directory.FullName -Recurse -Force
           }
+      - name: Require successful steps and fresh evidence
+        id: verified
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: node tauri/tests/windows-ci.cjs ${{ matrix.lane }}
 
   windows-package:
-    needs: quick-checks
+    if: github.ref != 'refs/heads/work/tauri-dropdown-updates-20261117'
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [shared, desktop]
+    outputs:
+      shared: ${{ steps.verified.outputs.shared }}
+      desktop: ${{ steps.verified.outputs.desktop }}
     runs-on: windows-latest
     timeout-minutes: 65
-    steps:
+    steps: &package-steps
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -124,8 +166,10 @@ jobs:
       - name: Cache Rust
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          prefix-key: d028-${{ github.event.pull_request.number || github.ref }}-${{ matrix.lane }}-${{ hashFiles('tauri/*/Cargo.lock', 'tauri/*/Cargo.toml', '**/.cargo/config*', '.github/workflows/tauri-windows.yml') }}
           workspaces: "tauri/src-tauri -> target"
-          cache-on-failure: true
+          cache-on-failure: false
+          cache-bin: false
       - name: Install Tauri CLI
         shell: pwsh
         run: |
@@ -137,18 +181,25 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Locked Windows Tauri CLI is missing' }
           } finally { Pop-Location }
       - name: Check frontend bridge and prepare HTML
+        id: frontend
         shell: pwsh
         run: |
-          node --test tauri/tests/*.test.cjs tests/test_*.cjs
+          node --test --test-reporter=spec tauri/tests/*.test.cjs tests/test_*.cjs | Tee-Object -FilePath "$env:RUNNER_TEMP/node.log"
           if ($LASTEXITCODE -ne 0) { throw 'Node regression tests failed' }
           npm --prefix tauri run prepare:frontend
           if ($LASTEXITCODE -ne 0) { throw 'Frontend preparation failed' }
           npm --prefix tauri run icons
           if ($LASTEXITCODE -ne 0) { throw 'Tauri icon generation failed' }
+      - name: Reject a stale installer or report before building
+        id: fresh
+        run: |
+          if ((Test-Path tauri/test-artifacts) -or (Test-Path tauri/src-tauri/target/release/bundle/nsis/*.exe)) { throw "Stale build output" }
       - name: Build Windows installer
+        id: unsigned_build
         if: github.ref != 'refs/heads/work/tauri-dropdown-updates-20261117'
         run: npm --prefix tauri run build:windows -- -- --locked
       - name: Preserve unsigned CI installer before GUI test build
+        id: unsigned_save
         if: github.ref != 'refs/heads/work/tauri-dropdown-updates-20261117'
         shell: pwsh
         run: |
@@ -156,7 +207,9 @@ jobs:
           if ($setups.Count -ne 1) { throw "Expected exactly one unsigned CI installer." }
           New-Item -ItemType Directory -Force "tauri/test-artifacts" | Out-Null
           Move-Item -LiteralPath $setups[0].FullName -Destination "tauri/test-artifacts/setup.exe"
+          "ORDINARY_HASH=$((Get-FileHash -LiteralPath tauri/test-artifacts/setup.exe).Hash)" >> $env:GITHUB_ENV
       - name: Build signed preview without publishing a release
+        id: signed_build
         if: github.ref == 'refs/heads/work/tauri-dropdown-updates-20261117'
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -164,6 +217,7 @@ jobs:
           ANALIZ_UPDATER_PUBLIC_KEY: ${{ secrets.ANALIZ_UPDATER_PUBLIC_KEY }}
         run: npm --prefix tauri run build:signed:windows
       - name: Preserve signed preview before building test-only WebView2 bundle
+        id: signed_save
         if: github.ref == 'refs/heads/work/tauri-dropdown-updates-20261117'
         shell: pwsh
         run: |
@@ -172,7 +226,10 @@ jobs:
           New-Item -ItemType Directory -Force "tauri/test-artifacts" | Out-Null
           Copy-Item ($setups[0].FullName + ".sig") "tauri/test-artifacts/setup.exe.sig"
           Move-Item -LiteralPath $setups[0].FullName -Destination "tauri/test-artifacts/setup.exe"
+          "ORDINARY_HASH=$((Get-FileHash -LiteralPath tauri/test-artifacts/setup.exe).Hash)" >> $env:GITHUB_ENV
       - name: Build isolated 2.x installer fixture for in-place icon checks
+        id: fixture
+        if: matrix.lane != 'desktop'
         working-directory: tauri
         shell: pwsh
         run: |
@@ -185,6 +242,7 @@ jobs:
           Move-Item -LiteralPath $setups[0].FullName -Destination $target
           "ICON_FIXTURE_SHA256=$((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash)" >> $env:GITHUB_ENV
       - name: Verify Windows icons on a clean install and an in-place upgrade
+        if: matrix.lane != 'desktop'
         id: windows_icons
         continue-on-error: true
         shell: powershell
@@ -214,13 +272,23 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'WebView2 smoke build failed' }
           }
           finally { Pop-Location }
+          $gui = @(Get-ChildItem "tauri/src-tauri/target/release/bundle/nsis/*.exe")
+          if ($gui.Count -ne 1) { throw "Expected one isolated test installer" }
+          $hash = (Get-FileHash -LiteralPath $gui[0].FullName).Hash
+          if ((Get-FileHash -LiteralPath tauri/test-artifacts/setup.exe).Hash -ne $env:ORDINARY_HASH) { throw "Preserved installer changed" }
+          if ($hash -eq $env:ORDINARY_HASH) { throw "Diagnostic build must be distinct" }
+          "GUI_HASH=$hash" >> $env:GITHUB_ENV
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop/analiz-2' || github.ref == 'refs/heads/work/tauri-dropdown-updates-20261117'
         with:
           python-version: '3.12'
       - name: Test SQLite recovery rehearsal on copies
+        id: restore
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop/analiz-2' || github.ref == 'refs/heads/work/tauri-dropdown-updates-20261117'
-        run: python -m unittest discover -s tests -p test_sqlite_restore_copy.py -v
+        run: |
+          python -m unittest discover -s tests -p test_sqlite_restore_copy.py -v 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/restore.log"
+          if ($LASTEXITCODE) { throw "SQLite recovery tests failed" }
       - name: Prepare installed GUI test dependencies
         id: gui_smoke_dependencies
         if: ${{ !cancelled() && steps.gui_smoke_build.outcome == 'success' }}
@@ -230,15 +298,16 @@ jobs:
           python -m pip install -r tauri/tests/requirements.txt
           if ($LASTEXITCODE -ne 0) { throw 'Playwright installation failed' }
       - name: Test installed GUI helpers
+        id: helpers
         if: ${{ !cancelled() && steps.gui_smoke_dependencies.outcome == 'success' }}
         env:
           PYTHONIOENCODING: utf-8
         run: |
-          python -m unittest discover -s tauri/tests -p 'test_reference_*.py' -v
+          python -m unittest discover -s tauri/tests -p 'test_reference_*.py' -v 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/helpers.log"
           if ($LASTEXITCODE -ne 0) { throw 'Native GUI helper tests failed' }
       - name: Test two installed clients through a real temporary SMB share
         id: shared_gui_smoke
-        if: ${{ !cancelled() && steps.gui_smoke_build.outcome == 'success' && steps.gui_smoke_dependencies.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.lane != 'desktop' && steps.gui_smoke_build.outcome == 'success' && steps.gui_smoke_dependencies.outcome == 'success' }}
         env:
           PYTHONIOENCODING: utf-8
         run: |
@@ -257,7 +326,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Run installed Windows application with real WebView2
-        if: ${{ !cancelled() && steps.gui_smoke_build.outcome == 'success' && steps.gui_smoke_dependencies.outcome == 'success' }}
+        id: personal
+        if: ${{ !cancelled() && matrix.lane != 'shared' && steps.gui_smoke_build.outcome == 'success' && steps.gui_smoke_dependencies.outcome == 'success' }}
         env:
           PYTHONIOENCODING: utf-8
           ANALIZ_SMOKE_UNSIGNED_CI: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop/analiz-2') && 'true' || 'false' }}
@@ -269,7 +339,13 @@ jobs:
         if: always() && steps.windows_icons.outcome == 'failure'
         shell: pwsh
         run: throw 'Windows icon verification failed. See the icon probe and diagnostics.'
+      - name: Recheck both local installers before uploading the ordinary bundle
+        id: binaries
+        env:
+          CI_LANE: ${{ matrix.lane }}
+        run: node tauri/tests/windows-ci.cjs check-installers
       - name: Upload preview EXE and Windows verification
+        id: preview_upload
         if: always() && github.ref == 'refs/heads/work/tauri-dropdown-updates-20261117'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -278,7 +354,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Upload experimental installer
-        if: github.ref != 'refs/heads/work/tauri-dropdown-updates-20261117'
+        id: experimental
+        if: github.ref != 'refs/heads/work/tauri-dropdown-updates-20261117' && matrix.lane == 'shared'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Tauri-Windows-experimental
@@ -287,11 +364,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Upload isolated Windows GUI smoke diagnostics
+        id: diagnostics
         if: always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop/analiz-2')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Tauri-Windows-WebView2-smoke
+          name: ${{ matrix.lane == 'shared' && 'Tauri-Windows-SMB-icons' || 'Tauri-Windows-WebView2-smoke' }}
           path: |
+            tauri/test-artifacts/windows-build.json
             tauri/test-artifacts/build-info.json
             tauri/test-artifacts/windows-error.txt
             tauri/test-artifacts/windows-runtime.txt
@@ -311,28 +390,58 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Upload installed interface gallery
-        if: success() && github.event_name == 'pull_request'
+        id: gallery
+        if: success() && github.event_name == 'pull_request' && matrix.lane == 'desktop'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Analiz-rabot-screens
           path: tauri/test-artifacts/reference-screens.html
           if-no-files-found: error
           retention-days: 14
+      - name: Require successful steps and fresh evidence
+        id: verified
+        env:
+          STEPS: ${{ toJSON(steps) }}
+          REFERENCE_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node tauri/tests/windows-ci.cjs ${{ matrix.lane }}
+      - name: Keep diagnostic NSIS outside the Rust target cache
+        shell: pwsh
+        run: |
+          $gui = @(Get-ChildItem "tauri/src-tauri/target/release/bundle/nsis/*.exe")
+          if ($gui.Count -ne 1) { throw "Expected one local diagnostic NSIS" }
+          Move-Item -LiteralPath $gui[0].FullName -Destination "$env:RUNNER_TEMP/gui-local-only.exe"
+
+  # Preserve the original prerequisite and single signer on the dedicated preview branch.
+  windows-signed:
+    if: github.ref == 'refs/heads/work/tauri-dropdown-updates-20261117'
+    needs: quick-checks
+    runs-on: windows-latest
+    timeout-minutes: 65
+    strategy:
+      matrix:
+        lane: [signed]
+    outputs:
+      shared: ${{ steps.verified.outputs.shared }}
+      desktop: ${{ steps.verified.outputs.desktop }}
+    steps: *package-steps
 
   # Retain the required check name. Failure, cancellation and skipped dependencies
   # must not become a successful verification when this job runs with always().
   verify-and-build:
-    needs: [quick-checks, windows-rust, windows-package, preview-native]
+    needs: [quick-checks, windows-rust, windows-package, windows-signed, preview-native]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Require all verification suites on this revision
         env:
           RENDERER: ${{ needs.quick-checks.result }}
           REVIEW: ${{ needs.quick-checks.outputs.review }}
           RUST: ${{ needs.windows-rust.result }}
-          WINDOWS: ${{ needs.windows-package.result }}
+          WINDOWS: ${{ github.ref == 'refs/heads/work/tauri-dropdown-updates-20261117' && needs.windows-signed.result || needs.windows-package.result }}
           PREVIEW: ${{ needs.preview-native.result }}
         run: |
           set -euo pipefail
@@ -340,3 +449,7 @@ jobs:
             [[ "$result" == success ]] || { echo "::error::Required job result is $result"; exit 1; }
           done
           [[ "$REVIEW" == passed || "$REVIEW" == initial ]] || { echo "::error::Visual review is unresolved"; exit 1; }
+      - name: Require a receipt for each lane on this exact attempt
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node tauri/tests/windows-ci.cjs gate

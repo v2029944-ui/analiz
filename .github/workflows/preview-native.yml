@@ -1,10 +1,24 @@
 name: Native Preview verification
 on:
   workflow_call:
+    outputs:
+      coverage_app:
+        value: ${{ jobs.coverage.outputs.coverage_app }}
+      coverage_storage:
+        value: ${{ jobs.coverage.outputs.coverage_storage }}
+      installed:
+        value: ${{ jobs.installed-preview.outputs.installed }}
 permissions:
   contents: read
 jobs:
   coverage:
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [coverage_app, coverage_storage]
+    outputs:
+      coverage_app: ${{ steps.verified.outputs.coverage_app }}
+      coverage_storage: ${{ steps.verified.outputs.coverage_storage }}
     runs-on: windows-latest
     timeout-minutes: 85
     env:
@@ -29,28 +43,39 @@ jobs:
         with:
           python-version: '3.12'
       - name: Prepare build inputs
+        id: inputs
         run: |
           npm ci --prefix tauri --no-audit --no-fund --include=optional
           if ($LASTEXITCODE) { throw 'Frontend installation failed' }
           npm --prefix tauri run prepare:frontend
           if ($LASTEXITCODE) { throw 'Frontend preparation failed' }
           npm --prefix tauri run icons
-      - name: Measure the three Rust suites separately
+      - name: Measure isolated Rust suites
+        id: measure
         run: |
           $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP/preview-coverage"
-          foreach ($crate in 'import-core', 'storage-core', 'src-tauri') {
-            python tools/qa_rust_coverage.py $crate coverage-results
+          $crates = if ('${{ matrix.lane }}' -eq 'coverage_app') { 'import-core', 'src-tauri' } else { 'storage-core' }
+          foreach ($crate in $crates) {
+            python tools/qa_rust_coverage.py $crate coverage-results | Tee-Object -FilePath "$env:RUNNER_TEMP/$crate.log"
             if ($LASTEXITCODE) { throw "Coverage failed for $crate" }
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: reports
         if: always()
         with:
-          name: Preview-Rust-coverage
+          name: ${{ matrix.lane == 'coverage_app' && 'Preview-Rust-coverage' || 'Preview-Rust-coverage-storage' }}
           path: coverage-results/*/coverage.json
           if-no-files-found: error
           retention-days: 14
+      - name: Require successful steps and fresh evidence
+        id: verified
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: node tauri/tests/windows-ci.cjs ${{ matrix.lane }}
 
   installed-preview:
+    outputs:
+      installed: ${{ steps.verified.outputs.installed }}
     runs-on: windows-latest
     timeout-minutes: 65
     env:
@@ -70,6 +95,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Build unsigned Preview installer without diagnostic features
+        id: ordinary
         run: |
           npm ci --prefix tauri --no-audit --no-fund --include=optional
           if ($LASTEXITCODE) { throw 'Frontend installation failed' }
@@ -78,11 +104,17 @@ jobs:
           $setup = @(Get-ChildItem tauri/src-tauri/target/release/bundle/nsis/*.exe)
           if ($setup.Count -ne 1) { throw 'Expected one Preview installer' }
           New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/preview-unsigned" | Out-Null
+          "PREVIEW_HASH=$((Get-FileHash -LiteralPath $setup[0].FullName).Hash)" >> $env:GITHUB_ENV
           Move-Item -LiteralPath $setup[0].FullName -Destination "$env:RUNNER_TEMP/preview-unsigned/setup.exe"
       - name: Install and restart the ordinary Preview on a disposable profile
+        id: restart
         shell: powershell
         run: ./tauri/tests/preview_installer.ps1
+      - name: Match installed Preview to the original build before upload
+        id: check_preview
+        run: node tauri/tests/windows-ci.cjs check-preview
       - name: Retain only the verified unsigned installer for measurements
+        id: installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Analiz-Preview-unsigned
@@ -93,11 +125,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Build a separate test-only Preview installer
+        id: diagnostic
         working-directory: tauri
         run: |
           npx tauri build --config src-tauri/tauri.preview.conf.json --features ci-webview2 --bundles nsis -- --locked
           if ($LASTEXITCODE) { throw 'Preview WebView2 build failed' }
       - name: Install diagnostic build on disposable runner and check A/B after restart
+        id: webview
         run: |
           python -m pip install -r tauri/tests/requirements.txt
           if ($LASTEXITCODE) { throw 'Playwright unavailable' }
@@ -109,3 +143,9 @@ jobs:
           $proc = Start-Process -FilePath $setup[0].FullName -ArgumentList "/S /D=$dest" -WindowStyle Hidden -Wait -PassThru
           if ($proc.ExitCode) { throw "NSIS returned $($proc.ExitCode)" }
           python tauri/tests/preview_webview.py "$dest\analiz-rabot-preview.exe"
+          if ($LASTEXITCODE) { throw "Installed Preview checks failed" }
+      - name: Require successful steps and fresh evidence
+        id: verified
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: node tauri/tests/windows-ci.cjs installed
