@@ -4,6 +4,8 @@ on:
     outputs:
       review:
         value: ${{ jobs.renderer.outputs.review }}
+      renderer:
+        value: ${{ jobs.renderer.outputs.renderer }}
 permissions:
   contents: read
 jobs:
@@ -12,6 +14,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       review: ${{ steps.compare.outputs.review }}
+      renderer: ${{ steps.verified.outputs.renderer }}
     env:
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
@@ -25,11 +28,13 @@ jobs:
           node-version: "24.22.3"
           package-manager-cache: false
       - name: Check Preview versions and lockfiles
+        id: versions
         run: npm --prefix tauri run check:versions
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
       - name: Prepare Chromium and PDF text extraction
+        id: browser
         run: |
           python -m pip install -r tauri/tests/requirements.txt
           if ($LASTEXITCODE) { throw 'Playwright unavailable' }
@@ -49,11 +54,13 @@ jobs:
           }
           exit 0
       - name: Check Node, IPC, workspace, F-32 and period dynamics
+        id: fast
         run: |
           npm ci --prefix tauri --no-audit --no-fund --include=optional
           if ($LASTEXITCODE) { throw 'Frontend installation failed' }
-          ./tauri/tests/quality_fast.ps1 -OutputDirectory qa-results
+          ./tauri/tests/quality_fast.ps1 -OutputDirectory qa-results 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/fast.log"
       - name: Test renderer baseline selection
+        id: baseline_tests
         run: python -m unittest discover -s tauri/tests -p test_preview_baseline.py -v
       - name: Select PR base, preceding push or first parent
         id: baseline
@@ -61,12 +68,14 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python tauri/tests/preview_baseline.py
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: reference
         if: steps.baseline.outputs.mode == 'compare'
         with:
           ref: ${{ steps.baseline.outputs.sha }}
           path: qa-base
           persist-credentials: false
       - name: Prepare reference UI from the selected commit
+        id: prepare_reference
         if: steps.baseline.outputs.mode == 'compare'
         working-directory: qa-base
         run: |
@@ -95,9 +104,19 @@ jobs:
           if ($LASTEXITCODE) { throw 'Renderer comparison failed' }
           "review=passed" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: reports
         if: always()
         with:
           name: Preview-renderer
           path: qa-results/
           if-no-files-found: error
           retention-days: 14
+      - name: Require successful steps and fresh evidence
+        if: steps.compare.outputs.review != 'required'
+        id: verified
+        env:
+          STEPS: ${{ toJSON(steps) }}
+          REVIEW: ${{ steps.compare.outputs.review }}
+          MODE: ${{ steps.baseline.outputs.mode }}
+          BASE_SHA: ${{ steps.baseline.outputs.sha }}
+        run: node tauri/tests/windows-ci.cjs renderer
