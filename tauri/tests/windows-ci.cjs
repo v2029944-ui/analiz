@@ -252,4 +252,4 @@ function main(env, lane) {
 }
 
 if (require.main === module) main(process.env, process.argv[2]);
-module.exports = {gate, receipt, required, outcomes, preview, checkTests, verify};
+module.exports = {gate, receipt, required, outcomes, preview, checkTests};
