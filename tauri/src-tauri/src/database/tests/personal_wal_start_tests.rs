@@ -226,6 +226,98 @@ fn parts_snapshot_returns_a_read_only_connection_outside_a_transaction() {
 }
 
 #[test]
+fn parts_restore_reopens_live_in_wal_full_and_keeps_archives_sealed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let backup = root.join("reviewed.sqlite3");
+    let request = {
+        let lease = AppRestoreLock::acquire_parts_only(&root).unwrap();
+        let store = Storage::new_personal(root.clone()).unwrap();
+        lease.bind_personal_excel(&store).unwrap();
+        let revision = store.backup_sqlite_verified(&backup).unwrap();
+        let digest = store.parts_backup_preview(&backup).unwrap().verification;
+        let mut writer = lease.open_personal_parts_writer(&store).unwrap();
+        let source = part_sources::PartsSource::list(&writer).unwrap().remove(0);
+        report_parts::rename_source(&mut writer, revision, &source.id, "Поздняя правка").unwrap();
+        drop(writer);
+        lease
+            .schedule_parts_restore(&store, &backup, &digest, store.revision().unwrap())
+            .unwrap();
+        read_request(&root).unwrap().unwrap()
+    };
+    let (candidate, retained) = request.paths(&root).unwrap();
+    let reserve = reserve_for(&root, &request).unwrap();
+    let originals = [&backup, &candidate, &reserve].map(|path| fs::read(path).unwrap());
+
+    for first_start in [true, false] {
+        let (lease, launch) = AppRestoreLock::acquire_for_parts_startup(&root).unwrap();
+        assert_eq!(launch.is_some_and(|info| info.restored), first_start);
+        assert!(!request_file(&root).exists());
+        let store = Storage::new_personal(root.clone()).unwrap();
+        lease.bind_personal_excel(&store).unwrap();
+        let writer = lease.open_personal_parts_writer(&store).unwrap();
+        assert_eq!(witness(&writer).unwrap(), request.incoming);
+        let sync: i64 = writer
+            .pragma_query_value(None, "synchronous", |r| r.get(0))
+            .unwrap();
+        let mode: String = writer
+            .pragma_query_value(None, "journal_mode", |r| r.get(0))
+            .unwrap();
+        assert_eq!(sync, 2, "personal writer must use FULL");
+        assert_eq!(mode, "wal", "active personal v6 must use WAL");
+        assert_eq!(inspect(&backup).unwrap(), request.incoming);
+        assert_eq!(inspect(&candidate).unwrap(), request.incoming);
+        assert_eq!(inspect(&reserve).unwrap(), request.outgoing);
+        assert_eq!(inspect(&retained).unwrap(), request.outgoing);
+        for (path, bytes) in [&backup, &candidate, &reserve].into_iter().zip(&originals) {
+            assert_eq!(&fs::read(path).unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn parts_startup_retries_wal_without_replacing_or_mutating_a_linked_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    let archive = dir.path().join("backup.sqlite3");
+    let lease = AppRestoreLock::acquire_parts_only(&profile).unwrap();
+    let store = Storage::new_personal(profile.clone()).unwrap();
+    store.backup_sqlite_verified(&archive).unwrap();
+    drop(store);
+    drop(lease);
+    let original = fs::read(&archive).unwrap();
+
+    let linked = dir.path().join("linked");
+    fs::create_dir(&linked).unwrap();
+    fs::hard_link(&archive, linked.join(LIVE)).unwrap();
+    assert!(AppRestoreLock::acquire_for_parts_startup(&linked).is_err());
+    assert_eq!(fs::read(&archive).unwrap(), original);
+    personal_parts::require_no_journal(&linked.join(LIVE)).unwrap();
+
+    // A sealed live file can remain if the previous startup stopped after
+    // clearing the request but before WAL could be enabled.
+    let retry = dir.path().join("retry");
+    fs::create_dir(&retry).unwrap();
+    let live = retry.join(LIVE);
+    fs::copy(&archive, &live).unwrap();
+    let reader = personal_parts::open_sealed_snapshot(&live).unwrap();
+    let expected = witness(&reader).unwrap();
+    assert!(AppRestoreLock::acquire_for_parts_startup(&retry).is_err());
+    assert_eq!(fs::read(&live).unwrap(), original);
+    assert!(!request_file(&retry).exists());
+    drop(reader);
+    let (_lease, launch) = AppRestoreLock::acquire_for_parts_startup(&retry).unwrap();
+    assert!(launch.is_none());
+    let active = personal_parts::open_parts_snapshot(&live).unwrap();
+    assert_eq!(witness(&active).unwrap(), expected);
+    let mode: String = active
+        .pragma_query_value(None, "journal_mode", |row| row.get(0))
+        .unwrap();
+    assert_eq!(mode, "wal");
+    assert_eq!(fs::read(&archive).unwrap(), original);
+}
+
+#[test]
 fn parts_backup_restore_is_bound_to_review_and_survives_restart_and_interruption() {
     for interrupt in [
         None,
@@ -298,7 +390,8 @@ fn parts_backup_restore_is_bound_to_review_and_survives_restart_and_interruption
         let (_lock, result) = AppRestoreLock::acquire_for_parts_startup(root).unwrap();
         assert!(result.unwrap().restored);
         assert_eq!(inspect(&retained).unwrap(), request.outgoing);
-        assert_eq!(inspect(&root.join(LIVE)).unwrap(), request.incoming);
+        let active = personal_parts::open_parts_snapshot(&root.join(LIVE)).unwrap();
+        assert_eq!(witness(&active).unwrap(), request.incoming);
         assert_eq!(request.incoming.digest, digest);
         assert!(!request_file(root).exists());
     }

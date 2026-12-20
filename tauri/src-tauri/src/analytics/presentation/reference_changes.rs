@@ -313,6 +313,17 @@ fn filtered_rows_sql(q: &ReferenceChangesRequest) -> String {
     format!("SELECT name,org,before,after,delta,percent FROM ref_changes WHERE {} AND (?2='' OR instr(classic_normalized(name),?2)>0) ORDER BY {}", change_kind_filter(), order(q))
 }
 
+const PAIRED_AVERAGE: &str = "Среднее по заполненным строкам";
+const KNOWN_RATIO: &str = "Известная сумма / всё количество";
+
+fn known_ratio(totals: &AnalysisTotals) -> Option<f64> {
+    totals
+        .amount
+        .zip(totals.count.filter(|count| *count > 0.))
+        .map(|(amount, count)| amount / count)
+        .filter(|value| value.is_finite())
+}
+
 fn comparison_csv_context(
     writer: &mut impl Write,
     c: &Connection,
@@ -320,6 +331,18 @@ fn comparison_csv_context(
     s: &AnalysisScope,
     title: &str,
     daily_data: Option<&DailyDataScope>,
+) -> Result<(AnalysisTotals, AnalysisTotals), String> {
+    write_comparison_context(writer, c, q, s, title, daily_data, false)
+}
+
+fn write_comparison_context(
+    writer: &mut impl Write,
+    c: &Connection,
+    q: &ReferenceChangesRequest,
+    s: &AnalysisScope,
+    title: &str,
+    daily_data: Option<&DailyDataScope>,
+    paired_averages: bool,
 ) -> Result<(AnalysisTotals, AnalysisTotals), String> {
     use Cell::{Number, Text};
     let current_end = end(&q.report_type, date(&q.to)?)?.to_string();
@@ -470,7 +493,7 @@ fn comparison_csv_context(
             before.count.zip(after.count),
         ),
         (
-            "Сумма / количество",
+            if paired_averages { PAIRED_AVERAGE } else { "Сумма / количество" },
             before.average,
             after.average,
             average_pair,
@@ -487,6 +510,18 @@ fn comparison_csv_context(
                 Number(after),
                 Number(change.as_ref().map(|value| value.delta)),
                 Number(change.and_then(|value| value.percent)),
+            ],
+        )?;
+    }
+    if paired_averages {
+        csv_record(
+            writer,
+            &[
+                Text(KNOWN_RATIO),
+                Number(None),
+                Number(known_ratio(&after)),
+                Number(None),
+                Number(None),
             ],
         )?;
     }
@@ -605,6 +640,16 @@ impl Analytics<'_> {
         scope: &AnalysisScope,
         destination: &Path,
     ) -> Result<(), AnalysisReadError> {
+        self.reference_summary_csv_with_averages(q, scope, destination, false)
+    }
+
+    pub fn reference_summary_csv_with_averages(
+        &self,
+        q: &ReferenceChangesRequest,
+        scope: &AnalysisScope,
+        destination: &Path,
+        paired_averages: bool,
+    ) -> Result<(), AnalysisReadError> {
         if !destination.is_absolute()
             || destination.as_os_str().len() > 32767
             || !destination
@@ -622,9 +667,12 @@ impl Analytics<'_> {
                 "(coalesce(o.amount,o.known_amount) IS NULL),coalesce(o.amount,o.known_amount) DESC,f.item COLLATE classic_ru,f.item"
             };
             crate::storage::csv_export::export_checked(destination, |writer| {
-                let (before,after)=comparison_csv_context(writer,tx,q,scope,"Сводка доступных данных",self.daily_data)?;
+                let (before, after) = write_comparison_context(
+                    writer, tx, q, scope, "Сводка доступных данных", self.daily_data, paired_averages,
+                )?;
+                let average_label = if paired_averages { PAIRED_AVERAGE } else { "Сумма / количество" };
                 csv_record(writer,&[Cell::Text("Наблюдаемые итоги анализируемого интервала"),Cell::Text("Все выбранные подразделения"),Cell::Text("Доли от суммы заполненных ячеек")])?;
-                csv_record(writer,&[Cell::Text("Подразделение"),Cell::Text("Сумма"),Cell::Text("Количество"),Cell::Text("Доля суммы, %"),Cell::Text("Сумма / количество"),Cell::Text("Состояние"),Cell::Text(if q.metric=="count" {"Изменение · Количество"} else {"Изменение · Сумма"})])?;
+                csv_record(writer,&[Cell::Text("Подразделение"),Cell::Text("Сумма"),Cell::Text("Количество"),Cell::Text("Доля суммы, %"),Cell::Text(average_label),Cell::Text("Состояние"),Cell::Text(if q.metric=="count" {"Изменение · Количество"} else {"Изменение · Сумма"})])?;
                 let mut statement=tx.prepare(&format!("WITH observed AS (
                     SELECT p.slot,v.org,count(DISTINCT v.report_id) reports,CASE WHEN COUNT(x.row_index)=0 THEN 0.0 ELSE SUM(x.count) END count,CASE WHEN COUNT(x.row_index)=0 THEN 0 WHEN COUNT(x.amount)=COUNT(x.row_index) THEN SUM(x.amount) END amount,SUM(x.amount) known_amount,
                            SUM(x.count) FILTER (WHERE x.amount IS NOT NULL) paired_count,
@@ -657,10 +705,12 @@ impl Analytics<'_> {
                 }
                 let (old,new)=if q.metric=="count" {(before.count,after.count)} else {(before.amount,after.amount)};
                 let delta=old.zip(new).map(|(b,a)|finite(a-b)).transpose()?;
-                let average = after.amount.zip(after.count.filter(|count| *count > 0.))
-                    .map(|(amount, count)| amount / count)
-                    .filter(|value| value.is_finite());
-                let average_basis = if average.is_some() { "По доступным данным" } else { "" };
+                let average = if paired_averages { after.average } else { known_ratio(&after) };
+                let average_basis = match (paired_averages, average) {
+                    (_, None) => "",
+                    (true, Some(_)) => "По заполненным строкам",
+                    (false, Some(_)) => "По доступным данным",
+                };
                 csv_record(writer,&[Cell::Text("Итого"),Cell::Number(after.amount),Cell::Number(after.count),
                     Cell::Number(after.amount.filter(|a|*a>0.).map(|_|100.)),Cell::Number(average),Cell::Text(average_basis),Cell::Number(delta)])?;
                 Ok(())
@@ -721,8 +771,18 @@ impl Storage {
         destination: &Path,
         control: Option<&AnalysisReadControl>,
     ) -> Result<(), AnalysisReadError> {
+        self.analysis_daily_summary_csv_with_averages(request, destination, control, false)
+    }
+
+    pub fn analysis_daily_summary_csv_with_averages(
+        &self,
+        request: &DailyChangesRequest,
+        destination: &Path,
+        control: Option<&AnalysisReadControl>,
+        paired_averages: bool,
+    ) -> Result<(), AnalysisReadError> {
         self.with_daily_reference_changes(request, control, |analysis, scope, query| {
-            analysis.reference_summary_csv(query, scope, destination)
+            analysis.reference_summary_csv_with_averages(query, scope, destination, paired_averages)
         })
     }
 

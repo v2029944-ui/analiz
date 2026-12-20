@@ -1600,6 +1600,36 @@ test('report details seek from the last or first row of the visible neighboring 
  ]);
 });
 
+test('daily replacement shows source-local reductions beyond sampled days and rejects incomplete review',async()=>{
+ const calls=[];
+ const result={reviewToken:'b'.repeat(128),source:{id:'a',name:'Источник А'},reportCount:15,
+  replacementCount:1,changedCount:1,otherSourceCount:0,quality:{},
+  sampleDays:[{day:'2024-01-01',replaces:true,previousAmount:100,sourceAmount:130,combinedAmount:190}],
+  workReductions:{'2024-01-15':{'Север':{Gone:[1,0],Less:[3,1]}}}};
+ const ui=mount({chooseWideXlsx:async()=>'/tmp/parts.xlsx',nativePartsImportSources:async()=>[result.source],
+  nativePartsImportPreview:async()=>result,nativePartsImportApply:async()=>calls.push('apply')});
+ ui.window.sharedWorkspace={state:{mode:'shared',folder:'/tmp/local',available:true,pending:false,report_parts:true,workspace_token:'parts',generation:2}};
+ ui.snapshot();
+ const n=ui.nodes;
+ await n.excelFile.click();n.importFormat.value='legacy';await n.importFormat.fire('change');await flush();
+ n.importType.value='day';await n.importType.fire('change');n.importWeek.value='2024-01-01';
+ n.f32ImportSource.value='a';await n.f32ImportSource.fire('change');
+ await n.inspectFile.click();
+ assert.match(text(n.importPreview),/2024-01-15.*Север.*Gone.*1.*0.*Less.*3.*1/);
+ assert.match(text(n.importPreview),/Источник А/);
+ assert.equal(n.saveImport.disabled,false);
+ result.workReductions={'2024-01-15':{}};
+ await n.inspectFile.click();
+ assert.doesNotMatch(text(n.importPreview),/Gone/);
+ assert.match(text(n.importPreview),/не уменьшится/);
+ for(const invalid of [undefined,{}, {'2024-01-15':{'Север':{Gone:[1,1]}}}]){
+  result.workReductions=invalid;await n.inspectFile.click();
+  assert.equal(n.saveImport.disabled,true);
+  assert.match(n.unifiedImportStatus.textContent,/непол|не удалось/i);
+ }
+ assert.equal(calls.length,0);
+});
+
 test('daily F-32 uses the reviewed source and ordinary weeks keep their existing command',async()=>{
  const calls=[];let conflict=false;
  const ui=mount({chooseWideXlsx:async()=>'/tmp/parts.xlsx',
@@ -1609,7 +1639,7 @@ test('daily F-32 uses the reviewed source and ordinary weeks keep their existing
    calls.push(['preview',args]);
    return {reviewToken:'c'.repeat(128),source:{id:args.sourceId,name:'Подрядчик'},reportCount:1,
     replacementCount:1,changedCount:1,otherSourceCount:1,quality:{},
-    sampleDays:[{day:'2024-01-01',replaces:true,previousAmount:100,sourceAmount:130,combinedAmount:190}]};
+    workReductions:{'2024-01-01':{}},sampleDays:[{day:'2024-01-01',replaces:true,previousAmount:100,sourceAmount:130,combinedAmount:190}]};
   },nativePartsImportApply:async args=>{calls.push(['apply',args]);return {source:{id:'a',name:'Подрядчик'},changedCount:1};},
   nativeLegacyImportPreview:async (source,options)=>{calls.push(['ordinary',options.kind]);return {reviewToken:'a'.repeat(64),reportCount:1,rowCount:2};}});
  ui.window.sharedWorkspace={state:{mode:'shared',folder:'/tmp/shared',available:true,pending:false,report_parts:true,workspace_token:'parts',generation:2}};

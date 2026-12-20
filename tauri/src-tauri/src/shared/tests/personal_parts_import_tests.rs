@@ -615,6 +615,97 @@ fn preview_imports_both_sources_into_a_fresh_profile_and_reopens_filtered_totals
 }
 
 #[test]
+fn replacement_preview_lists_reduced_works_only_for_the_selected_source() {
+    let (_root, profile, lease, runtime, sources) = fixture();
+    let token = runtime.status().unwrap().workspace_token;
+    let file = profile.join("loss.xlsx");
+    let check = |i: usize, confirmation: Option<(&str, &PartsImportConfirmation)>| {
+        invoke(&runtime, &lease, &token, &file, &[DAY], &sources[i].id, confirmation).unwrap()
+    };
+    let save = |i: usize| {
+        let preview = check(i, None);
+        check(i, Some((&preview.review_token, &CONFIRM)))
+    };
+    workbook(&file, &[&[[ORG, "2", "100"], ["Keep", "1", "70"], ["Gone", "1", "30"]]]);
+    save(0);
+    workbook(&file, &[&[[ORG, "1", "60"], ["Gone", "1", "60"]]]);
+    save(1);
+    let before = revision(&runtime, &token);
+    workbook(&file, &[&[[ORG, "1", "130"], ["Keep", "1", "130"]]]);
+    let preview = check(0, None);
+    assert_eq!(preview.sample_days[0].combined_amount, Some(190.));
+    assert_eq!(revision(&runtime, &token), before);
+    let reduced = |r: &PartsImportReview| serde_json::to_value(r).unwrap()["workReductions"].clone();
+    assert_eq!(reduced(&preview), json!({(DAY):{(ORG):{"Gone":[1,0]}}}));
+    assert_eq!(reduced(&save(0)), reduced(&preview));
+    assert_eq!(reduced(&check(0, None)), json!({}));
+
+    workbook(&file, &[&[
+        [ORG, "3", "130"], ["Keep", "1", "20"], ["Keep", "1", "30"], ["Work", "1", "80"],
+        ["Юг", "1", "40"], ["Keep", "1", "40"],
+    ]]);
+    save(0);
+    workbook(&file, &[&[
+        [ORG, "2", "130"], ["Keep", "1", "40"], ["Work", "1", "90"],
+        ["Юг", "1", "40"], ["Keep", "1", "40"],
+    ]]);
+    assert_eq!(reduced(&check(0, None)), json!({(DAY):{(ORG):{"Keep":[2,1]}}}));
+}
+
+#[test]
+fn repacked_personal_excel_keeps_the_file_binding_and_requires_other_source_consent() {
+    let (_root, profile, lease, runtime, sources) = fixture();
+    let token = runtime.status().unwrap().workspace_token;
+    let file = profile.join("input.xlsx");
+    workbook(&file, &[&[[ORG, "1", "100"], ["Работа", "1", "100"]]]);
+    let review = |index: usize| {
+        invoke(&runtime, &lease, &token, &file, &[DAY], &sources[index].id, None).unwrap()
+    };
+    let apply = |index: usize, preview: &PartsImportReview, confirm: &PartsImportConfirmation| {
+        invoke(
+            &runtime,
+            &lease,
+            &token,
+            &file,
+            &[DAY],
+            &sources[index].id,
+            Some((&preview.review_token, confirm)),
+        )
+    };
+    apply(0, &review(0), &CONFIRM).unwrap();
+    let before = revision(&runtime, &token);
+    let stale = review(1);
+    let accept = PartsImportConfirmation {
+        accept_other_source: true,
+        ..CONFIRM
+    };
+    {
+        let handle = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&file)
+            .unwrap();
+        let mut zip = ZipWriter::new_append(handle).unwrap();
+        zip.set_comment("repacked");
+        zip.finish().unwrap();
+    }
+    assert!(apply(1, &stale, &accept).is_err());
+    let other = review(1);
+    assert_eq!(other.other_source_count, 1);
+    assert!(apply(1, &other, &CONFIRM)
+        .err()
+        .unwrap()
+        .contains("другого источника"));
+    assert_eq!(apply(0, &review(0), &CONFIRM).unwrap().changed_count, 0);
+    assert_eq!(revision(&runtime, &token), before);
+    let saved = apply(1, &other, &accept).unwrap();
+    assert_eq!(saved.sample_days[0].combined_amount, Some(200.));
+    assert_eq!(saved.other_source_count, 1);
+    let repeat = review(1);
+    assert_eq!((repeat.changed_count, repeat.other_source_count), (0, 0));
+}
+
+#[test]
 fn personal_excel_applies_a_and_b_independently_and_preserves_the_pair_rules_after_restart() {
     let (root, profile, lease, runtime, sources) = fixture();
     let token = runtime.status().unwrap().workspace_token;

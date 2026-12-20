@@ -496,8 +496,8 @@ impl Analytics<'_> {
             let sql = format!(
                 "SELECT key,name,kind,count,amount,active,known_amount,
                         CASE WHEN source_work IS NOT NULL THEN paired_count END,paired_amount,quantified_rows<report_rows
-                 FROM {table}
-                 WHERE slot=1 AND {division} AND (?1 IN ('all','selectable','chart') OR kind=?1) {names_filter}
+                 FROM {table} WHERE slot=1 AND {division} AND (?1 IN ('all','selectable','chart') OR kind=?1) {names_filter}
+                   AND (?1<>'selectable' OR ?2<>'count' OR count IS NOT NULL)
                    AND (?2='count' OR coalesce(amount,known_amount) IS NOT NULL) AND (?2<>'average' OR ({value}) IS NOT NULL) {nonzero}
                  ORDER BY {rank} DESC, key ASC LIMIT {limit}"
             );

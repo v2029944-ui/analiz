@@ -7,6 +7,7 @@ use analiz_import_core::{
 use rusqlite::Connection;
 use rusqlite::Transaction;
 use std::{
+    collections::BTreeMap,
     io::{Read, Write},
     sync::{atomic::AtomicBool, Arc},
 };
@@ -120,11 +121,102 @@ pub struct PartsImportReview {
     pub other_source_count: u64,
     pub quality: QualityCounts,
     pub sample_days: Vec<PartsDayReview>,
+    // Replacement day -> organization -> work -> [previous rows, remaining rows].
+    pub work_reductions: BTreeMap<String, BTreeMap<String, BTreeMap<String, [u64; 2]>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legacy_replacement: Option<LegacyReplacementReview>,
     // Presentation metadata stays outside the legacy replacement token payload.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legacy_previous_incomplete_amount: Option<IncompletePreviewAmount>,
+}
+
+// Exact labels within one day and one source. Counts are row multiplicities,
+// independent of the quantities and amounts in those rows.
+type WorkCounts = BTreeMap<String, BTreeMap<String, [u64; 2]>>;
+
+const REDUCTIONS_TOO_LARGE: &str = "Слишком много данных для полного списка изменений работ. Сохранение остановлено. Проверьте меньше дней за один раз.";
+const MAX_REDUCTION_BYTES: usize = 4 * 1024 * 1024;
+
+// Account for JSON escaping without building a second copy of the response.
+struct ReductionBudget(usize);
+
+impl Write for ReductionBudget {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.checked_sub(bytes.len())
+            .ok_or_else(|| std::io::Error::other(REDUCTIONS_TOO_LARGE))?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn previous_work_counts(
+    conn: &Connection,
+    day: &str,
+    source: &str,
+    cancel: &AtomicBool,
+) -> Result<Option<WorkCounts>, String> {
+    let mut counts = WorkCounts::new();
+    // Bound scratch space to one source-day. Defer an overflow error until we
+    // know this is a replacement, so a large unchanged repeat remains a no-op.
+    let mut remaining = 16 * 1024 * 1024usize;
+    let mut statement = conn
+        .prepare_cached(
+            "SELECT organization, work, count(*) FROM daily_report_part_rows
+             WHERE day=?1 AND source_id=?2 GROUP BY organization, work",
+        )
+        .map_err(err)?;
+    let mut rows = statement.query([day, source]).map_err(err)?;
+    while let Some(row) = rows.next().map_err(err)? {
+        super::super::ensure_import_active(cancel)?;
+        let org: String = row.get(0).map_err(err)?;
+        let work: String = row.get(1).map_err(err)?;
+        let Some(left) = remaining.checked_sub(org.len() + work.len() + 64) else {
+            return Ok(None);
+        };
+        remaining = left;
+        counts
+            .entry(org)
+            .or_default()
+            .insert(work, [row.get(2).map_err(err)?, 0]);
+    }
+    Ok(Some(counts))
+}
+
+fn reduced_works(
+    conn: &Connection,
+    day: &str,
+    source: &str,
+    cancel: &AtomicBool,
+    mut counts: WorkCounts,
+    budget: &mut ReductionBudget,
+) -> Result<WorkCounts, String> {
+    // Read the staged result once. The workbook visitor can run multiple times.
+    let mut statement = conn
+        .prepare_cached(
+            "SELECT organization, work FROM daily_report_part_rows WHERE day=?1 AND source_id=?2",
+        )
+        .map_err(err)?;
+    let mut rows = statement.query([day, source]).map_err(err)?;
+    while let Some(row) = rows.next().map_err(err)? {
+        super::super::ensure_import_active(cancel)?;
+        let org = row.get_ref(0).map_err(err)?.as_str().map_err(err)?;
+        let work = row.get_ref(1).map_err(err)?.as_str().map_err(err)?;
+        if let Some(pair) = counts.get_mut(org).and_then(|works| works.get_mut(work)) {
+            pair[1] += 1;
+        }
+    }
+    counts.retain(|_, works| {
+        works.retain(|_, pair| pair[0] > pair[1]);
+        !works.is_empty()
+    });
+    // Include even a replacement with no losses. Missing days must never
+    // be interpreted by the renderer as a complete, empty comparison.
+    budget.0 = budget.0.checked_sub(day.len() + 4).ok_or(REDUCTIONS_TOO_LARGE)?;
+    serde_json::to_writer(budget, &counts).map_err(err)?;
+    Ok(counts)
 }
 
 fn replacement_review(
@@ -400,6 +492,7 @@ impl WorkbookReview<'_> {
             other_source_count: 0,
             quality: prepared.quality().clone(),
             sample_days: Vec::new(),
+            work_reductions: BTreeMap::new(),
             legacy_replacement: None,
             legacy_previous_incomplete_amount: None,
         };
@@ -424,6 +517,7 @@ impl WorkbookReview<'_> {
             &(prepared.quality(), prepared.source_diagnostics()),
         )
         .map_err(err)?;
+        let mut reduction_budget = ReductionBudget(MAX_REDUCTION_BYTES - 2);
         while let Some(report) = prepared.next_report(after).map_err(err)? {
             super::super::ensure_import_active(cancel)?;
             let conn = target.connection();
@@ -440,11 +534,13 @@ impl WorkbookReview<'_> {
                 review.legacy_replacement = Some(legacy);
                 review.legacy_previous_incomplete_amount = incomplete;
             }
-            let (replaces, other): (bool, bool) = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM daily_report_parts WHERE day=?1 AND source_id=?2),
-                        EXISTS(SELECT 1 FROM daily_report_parts WHERE day=?1 AND source_id<>?2 AND file_sha256=?3)",
-                rusqlite::params![day, self.selected_id, &file_hash], |row| Ok((row.get(0)?, row.get(1)?)),
-            ).map_err(err)?;
+            let replaces: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM daily_report_parts WHERE day=?1 AND source_id=?2)",
+                    [day, self.selected_id],
+                    |row| row.get(0),
+                )
+                .map_err(err)?;
             let sampled = review.sample_days.len() < 12;
             let (previous_amount, previous_incomplete_amount) = if sampled && replaces {
                 part_amount(conn, day, self.selected_id)?
@@ -487,6 +583,11 @@ impl WorkbookReview<'_> {
                 .legacy_replacement
                 .as_ref()
                 .map(|replacement| replacement.report_id.as_str());
+            let previous = if replaces {
+                previous_work_counts(conn, day, self.selected_id, cancel)?
+            } else {
+                None
+            };
             let change = target
                 .apply_day(current_revision, &part, &issues, replace_id, |visit| {
                     let mut after = 0;
@@ -509,11 +610,6 @@ impl WorkbookReview<'_> {
                 })
                 .map_err(|error| format!("{day}: {error}"))?;
             let conn = target.connection();
-            if change == PartChange::Published {
-                review.changed_count += 1;
-                review.replacement_count += u64::from(replaces);
-                review.other_source_count += u64::from(other);
-            }
             let payload: Vec<u8> = conn
                 .query_row(
                     "SELECT content_sha256 FROM daily_report_parts WHERE day=?1 AND source_id=?2",
@@ -521,6 +617,30 @@ impl WorkbookReview<'_> {
                     |row| row.get(0),
                 )
                 .map_err(err)?;
+            if change == PartChange::Published {
+                // Compare the staged facts on both preview and apply, before committing.
+                let other = report_parts::matches_other_source(conn, &part, &payload)?;
+                if replaces {
+                    let reduced = reduced_works(
+                        conn,
+                        day,
+                        self.selected_id,
+                        cancel,
+                        previous.ok_or(REDUCTIONS_TOO_LARGE)?,
+                        &mut reduction_budget,
+                    )?;
+                    if review
+                        .work_reductions
+                        .insert(day.to_owned(), reduced)
+                        .is_some()
+                    {
+                        return Err("Повтор даты в списке замен. Проверьте даты отчётов.".into());
+                    }
+                }
+                review.changed_count += 1;
+                review.replacement_count += u64::from(replaces);
+                review.other_source_count += u64::from(other);
+            }
             serde_json::to_writer(&mut contents, &(day, payload)).map_err(err)?;
             if sampled {
                 let combined_amount: Option<f64> = conn.query_row(
@@ -569,7 +689,7 @@ impl WorkbookReview<'_> {
             }
             if review.other_source_count != 0 && !confirmation.accept_other_source {
                 return Err(
-                    "Подтвердите использование того же файла для другого источника.".into(),
+                    "Подтвердите повтор файла или данных для другого источника.".into(),
                 );
             }
             if review.quality.requires_acknowledgment() && !confirmation.accept_quality {

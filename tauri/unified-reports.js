@@ -1444,6 +1444,79 @@ function init(showConfirmation){
    active:previewAmount(legacy.activeAmount,review.sampleDays[0]?.combinedIncompleteAmount),
   };
  }
+ function renderWorkReductions(root,result){
+  if(!result.replacementCount)return;
+  const incomplete='Неполные данные о замене работ. Проверьте Excel заново перед сохранением.';
+  const entries=value=>{
+   if(!value||typeof value!=='object'||Array.isArray(value))throw Error(incomplete);
+   return Object.entries(value);
+  };
+  const days=entries(result.workReductions);
+  if(days.length!==result.replacementCount)throw Error(incomplete);
+  const changes=[];
+  let removed=0;
+  for(const [day,groups] of days){
+   if(!/^\d{4}-\d{2}-\d{2}$/.test(day))throw Error(incomplete);
+   const start=changes.length;
+   for(const [org,works] of entries(groups)){
+    const records=entries(works);
+    if(!org||!records.length)throw Error(incomplete);
+    for(const [work,pair] of records){
+     if(!work||!Array.isArray(pair)||pair.length!==2||!pair.every(Number.isSafeInteger)||
+        pair[0]<=pair[1]||pair[1]<0)throw Error(incomplete);
+     removed+=pair[0]-pair[1];
+     changes.push([day,org,work,...pair]);
+    }
+   }
+   if(changes.length===start)changes.push([day,'—','Без уменьшения числа строк','—','—']);
+  }
+  const source='«'+result.source.name+'»';
+  if(!removed){
+   root.append(el('p','В источнике '+source+' число строк ни по одной работе не уменьшится.'));
+   if(result.reportCount<=result.sampleDays.length)return;
+  }else{
+   root.append(el('h3','Удаляемые строки · '+result.source.name),
+    el('p','Строк к удалению: '+removed+'. Вклады других источников сохранятся. Ноль в последнем столбце означает, что у выбранного источника в этом подразделении работа исчезнет полностью.'));
+   const label=$('f32ReplaceLabel');
+   if(label)label.textContent='Я проверил список удаляемых строк и подтверждаю замену вклада '+source;
+  }
+  const table=el('div'),size=12;
+  let offset=0;
+  const previous=button('Предыдущие строки',()=>draw(offset-size));
+  const next=button('Следующие строки',()=>draw(offset+size));
+  const range=el('span'),jump=el('select');
+  range.setAttribute('role','status');
+  function draw(start){
+   offset=start;
+   const slice=changes.slice(start,start+size);
+   const {wrap}=page(table,'Изменение числа строк по дням замены',
+    ['День','Подразделение','Работа','Было строк','Останется строк'],slice);
+   wrap.tabIndex=0;
+   wrap.setAttribute('aria-label','Изменения работ по дням');
+   for(const cell of wrap.querySelectorAll('td')){
+    cell.style.whiteSpace='pre-wrap';
+    cell.style.overflowWrap='anywhere';
+   }
+   range.textContent='Показано '+(start+1)+'–'+(start+slice.length)+' из '+changes.length;
+   jump.value=String(start);
+   previous.disabled=start===0;
+   next.disabled=start+slice.length===changes.length;
+  }
+  draw(0);
+  root.append(table);
+  if(changes.length>size){
+   const pager=el('div',undefined,'upload-review-actions');
+   jump.setAttribute('aria-label','Страница изменений по дням');
+   for(let i=0;i<changes.length;i+=size){
+    const first=changes[i][0],last=changes[Math.min(i+size,changes.length)-1][0];
+    const option=el('option',(i/size+1)+'. '+first+(first===last?'':' — '+last));
+    option.value=String(i);jump.append(option);
+   }
+   jump.addEventListener('change',()=>draw(Number(jump.value)));
+   pager.append(previous,jump,range,next);
+   root.append(pager);
+  }
+ }
  function renderPartsReview(result,dates){
   syncReplacement(result);
   const root=$('importPreview');root.replaceChildren(el('p','Источник: '+result.source.name),
@@ -1456,6 +1529,10 @@ function init(showConfirmation){
     previewAmount(day.sourceAmount,day.sourceIncompleteAmount),
     previewAmount(day.combinedAmount,day.combinedIncompleteAmount)]));
   root.append(rows);
+  if(result.reportCount>result.sampleDays.length)root.append(el('p',
+   'Суммы показаны только за первые '+result.sampleDays.length+' из '+result.reportCount+' дней.'+
+   (result.replacementCount?' Проверка работ охватывает все дни замены.':'')));
+  renderWorkReductions(root,result);
   if(result.otherSourceCount)root.append(el('p','Тот же Excel уже использован для другого источника. Проверьте выбор перед сохранением.'));
   const quality=result.quality;
   if(quality.issues||quality.mismatch_reports||quality.relevant_source_issues)root.append(el('p','Есть замечания к качеству Excel. Их нужно подтвердить при сохранении.'));

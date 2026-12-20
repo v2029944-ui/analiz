@@ -1296,6 +1296,17 @@ fn summary_csv_overall_average_uses_all_known_values_without_changing_each_org()
     );
     assert!(csv.lines().any(|line| line == expected), "{csv}");
 
+    let paired = dir.path().join("paired-average.csv");
+    export_paired(&store, &q, &paired);
+    let paired = fs::read_to_string(paired).unwrap();
+    assert!(paired.contains(r#""A";"160";"15";"100";"16";"#));
+    assert!(paired.contains(r#""Итого";"160";"15";"100";"16";"По заполненным строкам";"""#));
+    let known = format!(
+        r#""Известная сумма / всё количество";"";"{}";"";"""#,
+        crate::storage::csv_export::number_text(160. / 15.)
+    );
+    assert!(paired.lines().any(|line| line == known));
+
     q.from = "2024-01-11".into();
     q.to = q.from.clone();
     let path = dir.path().join("negative-overall-average.csv");
@@ -1306,6 +1317,11 @@ fn summary_csv_overall_average_uses_all_known_values_without_changing_each_org()
             .any(|line| line == r#""Итого";"7";"-2";"100";"";"";"""#),
         "{csv}"
     );
+    let negative = dir.path().join("paired-negative.csv");
+    export_paired(&store, &q, &negative);
+    let negative = fs::read_to_string(negative).unwrap();
+    assert!(negative.contains(r#""Итого";"7";"-2";"100";"";"";"""#));
+    assert!(negative.contains(r#""Известная сумма / всё количество";"";"";"";"""#));
     assert_eq!(store.revision().unwrap(), revision);
 }
 
@@ -1347,5 +1363,94 @@ fn zero_relative_threshold_includes_a_significant_increase_from_known_zero() {
         csv.lines()
             .any(|l| l == r#""Existing";"A";"0";"30";"30";"""#),
         "{csv}"
+    );
+}
+
+fn export_paired(store: &Storage, q: &ReferenceChangesRequest, path: &Path) {
+    store
+        .with_reference_analysis::<_, String>(q, |analysis, scope| {
+            analysis
+                .reference_summary_csv_with_averages(q, scope, path, true)
+                .map_err(String::from)
+        })
+        .unwrap();
+}
+
+#[test]
+fn summary_csv_paired_footer_and_known_ratio_are_distinct() {
+    let dir = tempdir().unwrap();
+    let store = Storage::new(dir.path().into()).unwrap();
+    let revision = prepare(
+        &store,
+        vec![
+            report("base", "2024-01-01", json!([row("A", "Work", 2., 16.)])),
+            report(
+                "current",
+                "2024-01-10",
+                json!([
+                    row("A", "Work", 2., 20.),
+                    {"organization":"A","work":"Work","count":2,"amount":null},
+                ]),
+            ),
+        ],
+    );
+    let mut q = request(revision);
+    q.to = q.from.clone();
+    q.organizations = vec!["A".into()];
+    let path = dir.path().join("paired.csv");
+    export_paired(&store, &q, &path);
+    let csv = fs::read_to_string(&path).unwrap();
+    let footer = csv.lines().last().unwrap();
+    assert!(footer.starts_with(r#""Итого";"20";"4";"100";"10";"#), "{footer}");
+    assert!(csv.contains(concat!(
+        "\"Среднее по заполненным строкам\";\"8\";\"10\";\"2\";\"25\"\r\n",
+        "\"Известная сумма / всё количество\";\"\";\"5\";\"\";\"\"\r\n\r\n"
+    )));
+    assert!(csv.contains(r#""A";"20";"4";"100";"10";"#));
+    assert_eq!(store.revision().unwrap(), revision);
+}
+
+#[test]
+fn summary_csv_paired_zero_baseline_has_no_percent() {
+    let dir = tempdir().unwrap();
+    let store = Storage::new(dir.path().into()).unwrap();
+    let revision = prepare(
+        &store,
+        vec![
+            report("base", "2024-01-01", json!([row("A", "Work", 2., 0.)])),
+            report("current", "2024-01-10", json!([row("A", "Work", 2., 20.)])),
+        ],
+    );
+    let mut q = request(revision);
+    q.to = q.from.clone();
+    q.organizations = vec!["A".into()];
+    let path = dir.path().join("zero-base.csv");
+    export_paired(&store, &q, &path);
+    let csv = fs::read_to_string(path).unwrap();
+    assert!(csv.lines().any(|line| {
+        line == r#""Среднее по заполненным строкам";"0";"10";"10";"""#
+    }));
+}
+
+#[test]
+fn summary_csv_writer_escapes_formulas_and_never_publishes_nonfinite_numbers() {
+    use crate::storage::csv_export::{csv_record, export, Cell};
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("guard.csv");
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let result = export(&path, |w| {
+            csv_record(w, &[Cell::Text("Итого"), Cell::Number(Some(value))])
+        });
+        assert_eq!(result.unwrap_err(), "Analysis numeric overflow");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+    export(&path, |w| {
+        csv_record(w, &[Cell::Text(" =1;\"x\""), Cell::Number(Some(-1.5))])
+    })
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "\u{feff}\"' =1;\"\"x\"\"\";\"-1,5\"\r\n"
     );
 }

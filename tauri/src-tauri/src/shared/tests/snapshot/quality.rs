@@ -383,6 +383,18 @@ fn f32_nullable_quantity_preserves_amount_and_quality_from_actual_excel() {
     let replace_b = root.path().join("b-replacement.xlsx");
     xlsx(&replace_b, &[["Север", "00", "60"], ["Монтаж", "", "60"]]);
     let previous_b = b_contents(&runtime, &ws);
+    // "00" and "0" in the control row produce the same facts and quality.
+    let before = read_head(&folder).unwrap();
+    let review = save(&replace_b, 1, first_day);
+    assert_eq!((review.replacement_count, review.changed_count), (0, 0));
+    assert_eq!(read_head(&folder).unwrap(), before);
+    assert_eq!(b_contents(&runtime, &ws), previous_b);
+
+    let edited_b = root.path().join("b-edited.xlsx");
+    xlsx(&edited_b, &[["Север", "0", "61"], ["Монтаж", "", "61"]]);
+    let edit = save(&edited_b, 1, first_day);
+    assert_eq!((edit.replacement_count, edit.changed_count), (1, 1));
+    assert_eq!(b_contents(&runtime, &ws).1, 61.);
     let review = save(&replace_b, 1, first_day);
     assert_eq!((review.replacement_count, review.changed_count), (1, 1));
     let b_before = b_contents(&runtime, &ws);

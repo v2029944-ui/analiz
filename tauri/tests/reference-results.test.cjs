@@ -370,7 +370,7 @@ test('summary orders observed amounts with null last and warns for either missin
  await sortButtons()[1].click();await sortButtons()[1].click();
  assert.deepEqual(f.s1.querySelectorAll('tbody tr').map(row=>row.children[0].textContent),['D','A','B','C Нет данных']);
  assert.equal(sortButtons()[1].parentElement.getAttribute('aria-sort'),'ascending');
- assert.match(f.s1.querySelector('tfoot tr').children[4].textContent,/^10,00 По доступным данным$/);
+ assert.equal(f.s1.querySelector('tfoot tr').children[4].textContent,'10,00');
  const warnings=f.s1.querySelectorAll('.org-warning');assert.equal(warnings.length,1);assert.match(warnings[0].getAttribute('aria-label'),/^B/);await warnings[0].click();assert.match(f.document.getElementById('sheet').textContent,/неполный базовый интервал/);assert.match(f.document.getElementById('sheet').textContent,/Сравнить только подразделения с полными отчётами/);await f.document.getElementById('sheet').close();assert.equal(warnings[0].focused,true);await warnings[0].click();await f.window.referenceResults.refresh(null);assert.equal(f.document.getElementById('sheet').open,false,'stale sample modal must close on refresh');
 });
 test('KPI direction follows the displayed precision and preserves measurable differences',async()=>{
@@ -780,7 +780,8 @@ test('summary uses all known amounts and counts only in the overall average',asy
  assert.equal(comparison.children.find(node=>node.dataset.metricVariant==='compact').textContent,
   'По сопоставимым строкам · ▲ +25,0%');
  assert.equal(comparison.querySelector('.metric-base').textContent,'Было по сопоставимым строкам 8,00');
- assert.equal(f.s1.querySelector('tfoot tr').children[4].textContent,'10,67 По доступным данным');
+ assert.equal(f.s1.querySelector('tfoot tr').children[4].textContent,'10,00');
+ assert.equal(card.querySelector('.metric-value').textContent,'10,67');
  let printed;
  f.window.print=()=>{const root=f.document.getElementById('referencePrintDocument');printed={
   observed:root.querySelector('.print-observed').textContent, context:root.textContent
@@ -802,4 +803,176 @@ test('summary uses all known amounts and counts only in the overall average',asy
  }
  assert.equal(f.s1.querySelector('tbody tr').children[3].textContent,'—');
  assert.equal(f.s1.querySelector('.bar'),null);
+});
+
+test('summary card separates the paired change from all known values for unequal denominators',async()=>{
+ const f=fixture(),base={amount:16,count:2,average:8};
+ f.window.referenceResults.init();
+ for(const [amount,paired,known,percent] of [[20,10,5,25],[24,12,6,50]]){
+  const available={amount,count:4,average:paired,summary_average:known,partial_average_quantity:2};
+  const before={...f.full,available_total:base},after={...f.full,available_total:available,amount_missing_rows:true};
+  f.api.nativeDailyAnalysisCompare=async()=>({
+   summary:{before,after,average:{delta:paired-8,percent},summary_average:{delta:known-8,percent:(known-8)*12.5}},
+   divisions:[],organization_ranges:{after:[{...after,org:'A'}]},top_amount:[],top_count:[]
+  });
+  await f.window.referenceResults.refresh({...f.scope,data:{source_id:null},metric:'average'});
+  const card=f.s1.querySelectorAll('.metric-card')[2];
+  assert.equal(card.querySelector('.metric-name').textContent+card.querySelector('.metric-value').textContent,
+   'Известная сумма / всё количество — '+known+',00');
+  assert.equal(card.querySelector('.paired-average').textContent,
+   'Среднее по заполненным строкам — '+paired+',00, было 8,00, +'+percent+'%');
+  for(const variant of ['full','compact']){
+   const change=card.querySelector('.metric-delta').children.find(node=>node.dataset.metricVariant===variant);
+   assert.ok(change.textContent.includes('▲')&&change.textContent.includes('+'+percent+',0%'));
+  }
+  assert.equal(f.s1.querySelector('tbody tr').children[4].textContent,paired+',00');
+ }
+});
+
+test('summary card honors zero, missing and suppressed paired comparisons on refresh',async()=>{
+ const f=fixture();
+ f.window.referenceResults.init();
+ for(const [base,paired,delta,expected] of [
+  [8,0,-8,'0,00, было 8,00, −100%'],[0,10,10,'10,00, было 0,00'],
+  [null,10,null,'10,00, нет базы сравнения'],[8,10,null,'10,00, сравнение недоступно'],
+  [8,null,null,'Нет сопоставимых строк']
+ ]){
+  const before={...f.full,available_total:{count:2,amount:base==null?null:base*2,average:base}};
+  const after={...f.full,amount_missing_rows:true,available_total:{amount:paired===null?1:paired*2,count:4,
+   average:paired,summary_average:paired===null?0.25:paired/2,partial_average_quantity:paired===null?null:2}};
+  f.api.nativeAnalysisCompare=async()=>({summary:{before,after,average:{delta,percent:delta===-8?-100:base===0?100:null}},
+   divisions:[],top_amount:[],top_count:[]});
+  await f.window.referenceResults.refresh(f.scope);
+  const card=f.s1.querySelectorAll('.metric-card')[2];
+  assert.equal(card.querySelector('.paired-average').textContent,'Среднее по заполненным строкам — '+expected);
+  if(delta!==-8)assert.doesNotMatch(card.textContent,/%/);
+ }
+});
+
+test('summary and print use the paired footer while the observed card keeps all known quantities',async()=>{
+ const f=fixture(),base={amount:16,count:2,average:8};
+ const current={amount:20,count:4,average:10,partial_average_quantity:2,summary_average:5};
+ const before={...f.full,available_total:base},after={...f.full,amount_missing_rows:true,available_total:current};
+ f.api.nativeDailyAnalysisCompare=async()=>({
+  summary:{before,after,average:{delta:2,percent:25},summary_average:{delta:-3,percent:-37.5}},
+  divisions:[{organization:'A',before:base,after:current,average:{delta:2,percent:25}}],
+  organization_ranges:{after:[{...after,org:'A',amount_share:100}]},top_amount:[],top_count:[]
+ });
+ f.window.referenceResults.init();
+ await f.window.referenceResults.refresh({...f.scope,data:{source_id:null},metric:'average'});
+ const card=f.s1.querySelectorAll('.metric-card')[2];
+ assert.equal(card.querySelector('.metric-value').textContent,'5,00');
+ assert.equal(card.querySelector('.paired-average').textContent,'Среднее по заполненным строкам — 10,00, было 8,00, +25%');
+ assert.doesNotMatch(card.textContent,/37,5%/);
+ assert.equal(f.s1.querySelector('tbody tr').children[4].textContent,'10,00');
+ assert.equal(f.s1.querySelector('tfoot tr').children[4].textContent,'10,00');
+ let printed;
+ f.window.print=()=>{printed=f.document.getElementById('referencePrintDocument');};
+ await f.s1.querySelectorAll('button').find(b=>b.textContent==='Печать / PDF').click();
+ const cells=table=>printed.querySelectorAll(table+' tbody tr').map(r=>r.children.map(c=>c.textContent));
+ assert.deepEqual(cells('.print-organizations').map(row=>row.slice(4)),[['10,00','+2,00'],['10,00','+2,00']]);
+ assert.deepEqual(cells('.print-observed').at(-1),['Известная сумма / всё количество','5,00 По доступным данным']);
+ assert.deepEqual(cells('.print-comparison').at(-1).slice(1),['8,00','10,00','+2,00','+25,0%']);
+});
+
+test('paired footer preserves zero and missing values independently of the observed ratio and the baseline',async()=>{
+ const f=fixture();
+ f.window.referenceResults.init();
+ for(const [available,paired,known] of [
+  [{amount:0,count:4,average:0,partial_average_quantity:2,summary_average:0},'0,00','0,00'],
+  [{amount:null,count:4,average:null,summary_average:null},'—','—'],
+  [{amount:1,count:2,average:null,summary_average:0.5},'—','0,50'],
+  [{amount:35000,count:19,average:35000/15,partial_average_quantity:15,summary_average:35000/19},'2\u00a0333,33','1\u00a0842,11']
+ ]){
+  const before={...f.full,complete:false,available_reports:0,available_total:{count:null,amount:null,average:null}};
+  const after={...f.full,available_total:available,amount_missing_rows:true};
+  f.api.nativeAnalysisCompare=async()=>({summary:{before,after,average:{delta:null,percent:null}},divisions:[],top_amount:[],top_count:[]});
+  await f.window.referenceResults.refresh(f.scope);
+  const card=f.s1.querySelectorAll('.metric-card')[2];
+  assert.equal(f.s1.querySelector('tfoot tr').children[4].textContent,paired);
+  assert.equal(card.querySelector('.metric-value').textContent,known);
+  assert.doesNotMatch(card.textContent,/%|▲|▼/);
+ }
+});
+
+test('printed summary separates the paired change from the known sum per total quantity',async()=>{
+ const f=fixture(),base={amount:16,count:2,average:8};
+ f.window.referenceResults.init();
+ for(const [amount,paired,known,percent] of [[20,10,5,25],[24,12,6,50]]){
+  const current={amount,count:4,average:paired,partial_average_quantity:2,summary_average:known};
+  const before={...f.full,available_total:base},after={...f.full,amount_missing_rows:true,available_total:current};
+  const average={delta:paired-8,percent};
+  f.api.nativeDailyAnalysisCompare=async()=>({
+   summary:{before,after,average,summary_average:{delta:known-8,percent:(known-8)*12.5}},
+   divisions:[{organization:'A',before:base,after:current,average}],
+   organization_ranges:{after:[{...after,org:'A',amount_share:100}]},top_amount:[],top_count:[]
+  });
+  await f.window.referenceResults.refresh({...f.scope,data:{source_id:null},metric:'average'});
+  let printed;
+  f.window.print=()=>{printed=f.document.getElementById('referencePrintDocument');};
+  await f.s1.querySelectorAll('button').find(b=>b.textContent==='Печать / PDF').click();
+  const rows=printed.querySelectorAll('.print-organizations tbody tr');
+  assert.deepEqual(rows.map(row=>row.children[4].textContent),[paired+',00',paired+',00']);
+  assert.equal(printed.querySelectorAll('.print-observed tbody tr').at(-1).children[1].textContent,known+',00 По доступным данным');
+  assert.deepEqual(printed.querySelectorAll('.print-averages span').map(n=>n.textContent),[
+   'Среднее по заполненным строкам — '+paired+',00, было 8,00, +'+percent+'%',
+   'Известная сумма / всё количество — '+known+',00'
+  ]);
+ }
+});
+
+test('printed average captions respect missing pairs, zero and unavailable comparisons',async()=>{
+ const f=fixture();
+ f.window.referenceResults.init();
+ for(const [base,paired,delta,expected] of [
+  [8,0,-8,'0,00, было 8,00, −100%'],[0,10,10,'10,00, было 0,00'],
+  [null,10,null,'10,00, нет базы сравнения'],[8,10,null,'10,00, сравнение недоступно'],
+  [8,null,null,'Нет сопоставимых строк']
+ ]){
+  const before={...f.full,available_total:{count:2,amount:base==null?null:base*2,average:base}};
+  const after={...f.full,amount_missing_rows:true,available_total:{amount:paired===null?1:paired*2,count:4,
+   average:paired,summary_average:paired===null?0.25:paired/2,partial_average_quantity:paired===null?null:2}};
+  f.api.nativeAnalysisCompare=async()=>({summary:{before,after,average:{delta,percent:delta===-8?-100:null}},
+   divisions:[],top_amount:[],top_count:[]});
+  await f.window.referenceResults.refresh(f.scope);
+  let printed;
+  f.window.print=()=>{printed=f.document.getElementById('referencePrintDocument');};
+  await f.s1.querySelectorAll('button').find(b=>b.textContent==='Печать / PDF').click();
+  const captions=printed.querySelectorAll('.print-averages span');
+  assert.equal(captions[0]?.textContent,'Среднее по заполненным строкам — '+expected);
+  assert.equal(captions[1]?.textContent,'Известная сумма / всё количество — '+(paired===null?'0,25':paired===0?'0,00':'5,00'));
+ }
+});
+
+test('summary CSV paired averages require an explicit selection for each save',async()=>{
+ for(const daily of [false,true]){
+  const f=fixture(),s={...f.scope};
+  if(daily){
+   s.data={source_id:'a'};
+   f.api.nativeDailyAnalysisCompare=async()=>({
+    summary:{before:f.full,after:f.full},divisions:[],top_amount:[],top_count:[],
+    organization_ranges:{after:[{...f.full,org:'A'}],before:[]}
+   });
+   f.api.nativeDailySummaryCsv=async(...args)=>f.exports.push(args);
+  }
+  const results=f.window.referenceResults;
+  results.init();await results.refresh(s);
+  const option=f.s1.querySelector('#summaryPairedCsv'),save=f.s1.querySelector('.data-card button');
+  assert.ok(option);assert.equal(option.checked,false);
+  const names=[];f.api.chooseCsvPath=async name=>{names.push(name);return name;};
+  await save.click();
+  option.checked=true;await save.click();
+  assert.equal(option.checked,false);
+  await save.click();
+  assert.deepEqual(names,['svodka-2024-01-02-2024-01-02.csv','svodka-paired-2024-01-02-2024-01-02.csv',names[0]]);
+  assert.equal(f.exports.length,3);
+  assert.deepEqual(f.exports.map(args=>args[daily?3:2]),[undefined,true,undefined]);
+  assert.deepEqual(f.exports[0][0],f.exports[1][0]);
+  option.checked=true;f.api.chooseCsvPath=async()=>null;await save.click();
+  assert.equal(f.exports.length,3);assert.equal(option.checked,false);
+  const pending=deferred();f.api.chooseCsvPath=()=>pending.promise;
+  option.checked=true;const saving=save.click();
+  await results.refresh(null);pending.resolve('stale.csv');await saving;
+  assert.equal(f.exports.length,3);assert.equal(option.disabled,true);
+ }
 });

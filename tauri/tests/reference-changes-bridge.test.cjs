@@ -38,3 +38,18 @@ test('print validates batch offsets, acknowledges delivery and waits for both th
  }
  assert.equal(window.tauriOperations.reads,0);
 });
+
+test('only explicit summary CSV requests carry the optional pairedAverages field',async()=>{
+ const calls=[];
+ const window={__TAURI__:{core:{invoke:async(command,args)=>{calls.push({command,args});}},dialog:{open:async()=>null}}};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../bridge.js'),'utf8'),{window});
+ for(const mode of [undefined,false,true]){
+  const request={revision:9},path='C:/export/test.csv';
+  await window.desktopAPI.referenceSummaryCsv(request,path,mode);
+  await window.desktopAPI.nativeDailySummaryCsv(request,path,undefined,mode);
+  const expected=mode===undefined?{request,destination:path}:{request,destination:path,pairedAverages:mode};
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[
+   {command:'reference_summary_csv',args:expected},{command:'native_daily_summary_csv',args:expected}
+  ]);
+ }
+});

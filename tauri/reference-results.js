@@ -5,7 +5,7 @@ const api=window.desktopAPI,$=selector=>document.querySelector(selector),all=sel
 const {titles,observed,hasReports,summaryAverage,incomplete,workLabel,workSelection}=window.analysisSummary,categories={up:'Рост',down:'Снижение',new:'Новые работы',gone:'Только в периоде сравнения'};
 let initialized=false,scope=null,screen='s1',generation=0,changesTicket=0,modalTicket=0,searchTimer=null,summaryData=null,changeData=null,changeRequest=null;
 let selectedSummaryAbort=null,selectedSummaryRows=null;
-let csvJob=null;
+let csvJob=null,pairedCsv=null;
 let modalHeading=null,shownSummaryRevision=null,shownChangesRevision=null,scopeBlocked=false;
 const CHANGES_PAGE_SIZE=50;
 let orgSort='amount',orgAscending=false,leaderDirection='up';
@@ -126,6 +126,15 @@ function averageDisplay(values){
  if(values.count<=0)return 'Количество ≤ 0';
  return 'Нет сопоставимых строк';
 }
+function pairedAverageCaption(values,base,change){
+ let text='Среднее по заполненным строкам — '+averageDisplay(values);
+ if(!Number.isFinite(values?.average))return text;
+ if(!Number.isFinite(base))return text+', нет базы сравнения';
+ if(!Number.isFinite(change?.delta))return text+', сравнение недоступно';
+ text+=', было '+fmt(base,'average');
+ if(base!==0&&Number.isFinite(change.percent))text+=', '+pct(change.percent,true).replace(/,0%$/,'%');
+ return text;
+}
 function summaryCards(values,comparison,comparable,totalOrganizations){
  const cards=all('#s1 .metric-card'),metrics=['amount','count','average'];
  // Older shells have no metric attributes. Never infer a missing key in a marked grid.
@@ -133,13 +142,24 @@ function summaryCards(values,comparison,comparable,totalOrganizations){
  for(const [index,card]of cards.entries()){
   const metric=keyed?card.dataset.metric:metrics[index];if(!metrics.includes(metric))continue;
   const value=metric==='average'?summaryAverage(values):values?.[metric];
-  card.querySelector('.metric-name').textContent=summaryMetricTitle(metric,values);
+  const split=metric==='average'&&Number.isFinite(value)&&
+   (Number.isFinite(values?.partial_average_quantity)||!Number.isFinite(values?.average));
+  card.querySelector('.metric-name').textContent=summaryMetricTitle(metric,values)+(split?' — ':'');
   card.querySelector('.metric-value').textContent=overviewValue(value,metric);
   const delta=card.querySelector('.metric-delta');delta.replaceChildren();const m=comparison?.summary?.[metric];
-  if(Number.isFinite(m?.delta)){
+  const base=observed(comparison?.summary?.before)?.[metric];
+  if(metric==='average')delta.style.gridColumn=split?'1 / -1':'';
+  if(split){
+   const coverage=window.analysisSummary.averageCoverage(values);
+   delta.append(el('span',summaryAverageBasis+' · '+overviewValue(values.amount,'amount')+' / '+overviewValue(values.count,'count'),'mut'));
+   if(coverage)delta.append(el('span',coverage,'mut'));
+   delta.append(el('strong',pairedAverageCaption(values,base,m),'paired-average'));
+  }
+  if(Number.isFinite(m?.delta)&&(metric!=='average'||(Number.isFinite(base)&&Number.isFinite(values?.average)))){
    const change=window.analysisSummary.displayedChange(m.delta,metric,overviewValue);
-   const percentText=Number.isFinite(m.percent)?' ('+pct(m.percent,true)+')':'';
-   const compactValue=Number.isFinite(m.percent)?
+   const showPercent=Number.isFinite(m.percent)&&(metric!=='average'||base!==0);
+   const percentText=showPercent?' ('+pct(m.percent,true)+')':'';
+   const compactValue=showPercent?
     (change.direction==='up'?'▲ ':change.direction==='down'?'▼ ':'')+pct(m.percent,true):change.label;
    const basis=metric==='average'?'По сопоставимым строкам · ':'';
    const full=el('span',basis+change.label+percentText,change.direction),compact=el('span',basis+compactValue,change.direction);
@@ -149,9 +169,10 @@ function summaryCards(values,comparison,comparable,totalOrganizations){
   }
   else if(!comparison)delta.append(el('span','Загрузка…','mut'));
   if(comparison?.summary?.before){
-   const summary=comparison.summary,base=observed(summary.before)?.[metric];
+   const summary=comparison.summary;
    const label=metric==='average'?'Было по сопоставимым строкам ':'Было ';
-   delta.append(el('span',label+overviewValue(base,metric),'mut metric-base'));
+   const baseLabel=el('span',label+overviewValue(base,metric),'mut metric-base');
+   if(!split)delta.append(baseLabel);
    if(metric==='amount'){
     const note=amountComparisonNote(summary);
     if(note)delta.append(el('span',note,'mut'));
@@ -161,6 +182,7 @@ function summaryCards(values,comparison,comparable,totalOrganizations){
     if(note||!Number.isFinite(m?.delta)){
      const details=el('details',null,'metric-average-details');
      details.append(el('summary','Данные для сравнения средних'),el('p',note||'Для сравнения нужны сопоставимые строки с суммой и положительным количеством в обоих интервалах.','mut'));
+     if(split)details.append(baseLabel);
      delta.append(details);
     }
    }
@@ -169,15 +191,11 @@ function summaryCards(values,comparison,comparable,totalOrganizations){
    const label=partialComparison(comparison.summary)?'По доступным отчётам':comparable?'по '+comparable+' из '+totalOrganizations:'Почему недоступно?';
    delta.append(button(label,e=>openSample(e.target),'metric-sample sample-link'));
   }
-  if(metric==='average'&&Number.isFinite(value)){
-   const coverage=window.analysisSummary.averageCoverage(values);
-   delta.append(el('span',coverage?summaryAverageBasis+' · '+overviewValue(values.amount,'amount')+' / '+overviewValue(values.count,'count'):summaryAverageBasis,'mut'));
-   if(coverage)delta.append(el('span',coverage+' Среднее по ним: '+averageDisplay(values)+'.','mut'));
-  }
+  if(metric==='average'&&Number.isFinite(value)&&!split)delta.append(el('span',summaryAverageBasis,'mut'));
   const note=el('p',null,'metric-info');
   const icon=el('span',null,'metric-info-icon');
   icon.setAttribute('aria-hidden','true');
-  note.append(icon,metric==='average'?'Известная сумма / всё известное количество':'Единица измерения не задана');
+  note.append(icon,split?'Данные заполнены частично':metric==='average'?'Известная сумма / всё известное количество':'Единица измерения не задана');
   card.querySelector('.metric-info')?.remove();
   card.append(note);
  }
@@ -302,7 +320,7 @@ function drawDivisions(data,restoreFocus=false){
  let foot=table.querySelector('tfoot');if(!foot){foot=el('tfoot');table.append(foot);}
  foot.replaceChildren();
  const change=displayedChange(result.summary[metric]?.delta,metric);
- appendTableRow(foot,['Итого',fmt(total?.amount),overviewValue(total?.count,'count'),total?.amount>0?'100,0%':'—',labeledSummaryAverage(total),el('span',change.value,change.direction)]);
+ appendTableRow(foot,['Итого',fmt(total?.amount),overviewValue(total?.count,'count'),total?.amount>0?'100,0%':'—',fmt(total?.average,'average'),el('span',change.value,change.direction)]);
  table.querySelectorAll('th').forEach((th,i)=>{
   const key=keys[i],active=key===orgSort;
   const sort=button(headers[i],()=>{
@@ -343,6 +361,7 @@ async function refreshSummary(s,ticket){
   captions(s,['#s1']);shownSummaryRevision=s.revision;summaryData={scope:s,result,organizations:rows,observed:available,comparable};
   const csv=$('#s1 .data-card button');
   csv.disabled=false;
+  if(pairedCsv)pairedCsv.disabled=false;
   summaryCards(available,result,comparable.length,s.organizations.length);notice('#s1',s,comparable,result.summary);if(screen==='s2'&&changeData)notice('#s2',s,changeData.comparable,result.summary);summaryLeaders(result,s.metric);
   if(s.data?.source_id&&after.available_reports===0){
    $('#s1 .quality-notice').hidden=false;
@@ -639,10 +658,19 @@ function exportChanges(anchor){
 }
 function exportSummary(){
  const data=summaryData,s=scope,anchor=$('#s1 .data-card button');
- if(!data||data.scope!==s)return;
+ if(!data||data.scope!==s||csvJob)return;
  const organizations=data.csvOrganizations,request=summaryRequest(s);
- return saveCsv(anchor,'svodka',s,'s1',()=>summaryData===data&&data.csvOrganizations===organizations,
-  (path,signal)=>s.data?api.nativeDailySummaryCsv(dailyRequest({...s,organizations},request),path,signal):api.referenceSummaryCsv(request,path));
+ // This is a one-save opt-in. Never persist or reuse the selection.
+ const paired=pairedCsv?.checked===true;
+ if(pairedCsv)pairedCsv.checked=false;
+ return saveCsv(anchor,paired?'svodka-paired':'svodka',s,'s1',()=>summaryData===data&&data.csvOrganizations===organizations,
+  (path,signal)=>{
+   if(s.data){
+    const query=dailyRequest({...s,organizations},request);
+    return paired?api.nativeDailySummaryCsv(query,path,signal,true):api.nativeDailySummaryCsv(query,path,signal);
+   }
+   return paired?api.referenceSummaryCsv(request,path,true):api.referenceSummaryCsv(request,path);
+  });
 }
 function changeTitle(value=kind){return value==='significant'?'Значимые изменения':value==='all'?'Все изменения':categories[value]||'Изменения';}
 function changeLabels(s){
@@ -690,6 +718,16 @@ function renderPrintSummary(root,s,data){
  root.append(el('h2','Наблюдаемые итоги за анализируемый период'));
  const after=data.result.summary.after,totals=after.available_reports===0?null:observed(after);
  printTable(root,['Показатель','Наблюдаемое значение'],['amount','count','average'].map(metric=>[summaryMetricTitle(metric,totals),metric==='average'?labeledSummaryAverage(totals):overviewValue(totals?.[metric],metric)]),'print-observed');
+ const known=summaryAverage(totals);
+ if(Number.isFinite(known)&&(Number.isFinite(totals.partial_average_quantity)||!Number.isFinite(totals.average))){
+  const summary=data.result.summary,captions=el('p',null,'print-averages');
+  captions.append(
+   el('span',pairedAverageCaption(totals,observed(summary.before)?.average,summary.average)),
+   el('br'),
+   el('span',summaryMetricTitle('average',totals)+' — '+fmt(known,'average'))
+  );
+  root.append(captions);
+ }
  const coverage=window.analysisSummary.averageCoverage(totals);
  if(coverage)root.append(el('p',coverage));
  printTable(root,divisionHeaders(s.metric),[...all('#s1 table tbody tr'),...all('#s1 table tfoot tr')].map(row=>[...row.children].map(cell=>cell.textContent)),'print-organizations');
@@ -817,7 +855,16 @@ function init(){if(initialized)return;initialized=true;
  window.addEventListener?.('afterprint',finishNativePrint);
  for(const root of ['#s1','#s2']){const quality=$(root+' .quality-notice button');if(quality){quality.textContent='Проверить отчёты';quality.addEventListener('click',e=>openQuality(e.target));}for(const n of all(root+' button')){if(n.textContent.includes('Печать'))n.addEventListener('click',()=>printScreen(n));}}
  $('#summaryImport')?.addEventListener('click',event=>window.referenceDesktop.openPanel('upload',event.target));
- const summaryExport=$('#s1 .data-card button');summaryExport?.addEventListener('click',exportSummary);if(summaryExport)summaryExport.disabled=true;
+ const summaryExport=$('#s1 .data-card button');
+ if(summaryExport){
+  summaryExport.addEventListener('click',exportSummary);summaryExport.disabled=true;
+  const label=el('label');
+  label.hidden=true;label.title='Только для следующей выгрузки. Среднее по заполненным строкам и известная сумма / всё количество отдельно.';
+  pairedCsv=el('input');pairedCsv.type='checkbox';pairedCsv.id='summaryPairedCsv';
+  pairedCsv.checked=false;pairedCsv.disabled=true;
+  label.append(pairedCsv,' Два средних в CSV');
+  summaryExport.parentElement.append(label);
+ }
  for(const control of all('#s1 [data-leader-direction]'))control.addEventListener('click',()=>{
   leaderDirection=control.dataset.leaderDirection;summaryLeaders(summaryData?.result,scope?.metric||'amount');
  });
@@ -852,6 +899,10 @@ function invalidateScope(value){
  for(const button of [summaryCsv,changesCsv])button.disabled=true;
  const showOutputs=Boolean(usable(scope));
  summaryCsv.hidden=!showOutputs;
+ if(pairedCsv){
+  pairedCsv.checked=false;pairedCsv.disabled=true;
+  pairedCsv.parentElement.hidden=!showOutputs;
+ }
  if(changesCsv.parentElement?.matches?.('.table-footer > div'))changesCsv.parentElement.hidden=!showOutputs;
  for(const print of all('[data-print-report]')){
   print.hidden=!showOutputs;

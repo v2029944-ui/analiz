@@ -285,6 +285,60 @@ fn manual_excel_parts_replace_only_the_confirmed_source_and_survive_restart() {
 }
 
 #[test]
+fn repacked_shared_excel_preserves_generation_and_checks_other_source_consent() {
+    use crate::storage::shared_runtime::PartsImportConfirmation;
+    let (root, folder, first) = fixture();
+    activate_fixture(root.path(), &folder, first);
+    let runtime = Runtime::new(root.path().join("excel-client")).unwrap();
+    let active = connect_runtime(&runtime, &folder);
+    let ws = &active.workspace_token;
+    let sources = runtime.parts_import_sources(ws).unwrap();
+    let path = root.path().join("input.xlsx");
+    let file = path.to_str().unwrap();
+    let options = manual_options(&[DAY]);
+    let preview = |idx: usize| {
+        runtime
+            .preview_parts_import(ws, file, &options, &sources[idx].id)
+            .unwrap()
+    };
+    let apply = |idx: usize, token: &str, accept_other_source| {
+        runtime.apply_parts_import(
+            ws,
+            file,
+            &options,
+            &sources[idx].id,
+            token,
+            &PartsImportConfirmation {
+                replace_part: true,
+                accept_other_source,
+                accept_quality: true,
+            },
+        )
+    };
+    manual_workbook(&path, "Север", &[("Работа", Some(100))]);
+    apply(0, &preview(0).review_token, false).unwrap();
+    let before = read_head(&folder).unwrap();
+    let stale = preview(1);
+    {
+        let handle = File::options().read(true).write(true).open(&path).unwrap();
+        let mut zip = zip::ZipWriter::new_append(handle).unwrap();
+        zip.set_comment("repacked");
+        zip.finish().unwrap();
+    }
+    assert!(apply(1, &stale.review_token, true).is_err());
+    let repeat = preview(0);
+    assert_eq!((repeat.changed_count, repeat.replacement_count), (0, 0));
+    assert_eq!(apply(0, &repeat.review_token, false).unwrap().changed_count, 0);
+    let other = preview(1);
+    assert_eq!(other.other_source_count, 1);
+    assert!(apply(1, &other.review_token, false).is_err());
+    assert_eq!(read_head(&folder).unwrap(), before);
+    assert_composed(&runtime, &active, 1, 100.);
+    apply(1, &other.review_token, true).unwrap();
+    assert_composed(&runtime, &active, 2, 200.);
+}
+
+#[test]
 fn manual_excel_parts_distinguish_null_zero_and_fail_atomically_on_a_legacy_day() {
     use crate::storage::shared_runtime::PartsImportConfirmation;
     let (root, folder, first) = fixture();

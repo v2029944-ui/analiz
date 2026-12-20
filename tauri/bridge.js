@@ -252,12 +252,17 @@
      */
     nativeDailyChangesCsv:(request,destination,signal)=>
       checkedCancellableCall('native_daily_changes_csv',{request,destination},signal,'saves'),
-    /** @param {IpcCommands['native_daily_summary_csv']['args']['request']} request @param {string} destination @param {AbortSignal} [signal] */
-    nativeDailySummaryCsv:(request,destination,signal)=>
-      checkedCancellableCall('native_daily_summary_csv',{request,destination},signal,'saves'),
+    /** @param {IpcCommands['native_daily_summary_csv']['args']['request']} request @param {string} destination @param {AbortSignal} [signal] @param {boolean} [pairedAverages] */
+    nativeDailySummaryCsv:(request,destination,signal,pairedAverages)=>
+      pairedAverages===undefined
+        ?checkedCancellableCall('native_daily_summary_csv',{request,destination},signal,'saves')
+        :checkedCancellableCall('native_daily_summary_csv',{request,destination,pairedAverages},signal,'saves'),
     referenceChangesCsv:(request,destination)=>checkedCall('reference_changes_csv',{request,destination},'saves'),
-    /** @param {ReferenceChangesRequest} request @param {string} destination */
-    referenceSummaryCsv:(request,destination)=>checkedCall('reference_summary_csv',{request,destination},'saves'),
+    /** @param {ReferenceChangesRequest} request @param {string} destination @param {boolean} [pairedAverages] */
+    referenceSummaryCsv:(request,destination,pairedAverages)=>
+      pairedAverages===undefined
+        ?checkedCall('reference_summary_csv',{request,destination},'saves')
+        :checkedCall('reference_summary_csv',{request,destination,pairedAverages},'saves'),
     unifiedQualityCsv:(revision,filter,destination)=>tracked('unified_quality_csv',{revision,filter,destination},'saves'),
     unifiedGroupAuditCsv:(request,mode,search,destination)=>tracked('unified_group_audit_csv',{request,mode,search,destination},'saves'),
     nativePreviewQualityPage:(query,offset)=>tracked('native_preview_quality_page',{query,offset},'reads'),

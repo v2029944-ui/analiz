@@ -6,12 +6,19 @@ const os = require('node:os');
 const {spawnSync} = require('node:child_process');
 const {verifyInstaller} = require('./publish.cjs');
 const config = require('./src-tauri/tauri.preview.conf.json');
+const stable = require('./src-tauri/tauri.conf.json');
 const base = 'https://github.com/v2029944-ui/analiz/releases/download/';
 const manifestName = 'tauri-preview.json';
 const file = 'Analiz-rabot-Preview-Windows-x64-setup.exe';
 const tag = version => 'tauri-preview-v' + version;
 
 function validatePreview(preview) {
+  if (preview.productName === stable.productName) {
+    throw Error('Имя продукта Preview должно отличаться от имени обычной сборки.');
+  }
+  if (preview.productName === 'Анализ работ 2') {
+    throw Error('Имя продукта Preview должно отличаться от «Анализ работ 2».');
+  }
   const {version, identifier, mainBinaryName, plugins} = preview;
   const endpoints = plugins?.updater?.endpoints;
   if (!/^2\.\d+\.\d+-preview\.(0|[1-9]\d*)$/.test(version) ||

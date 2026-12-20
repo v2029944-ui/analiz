@@ -955,6 +955,102 @@ fn available_range_totals_do_not_falsify_completeness() {
 }
 
 #[test]
+fn selectable_count_excludes_unknown_quantities_but_keeps_measured_rows() {
+    use crate::storage::report_parts::{self, DayPart, PartRow};
+
+    let dir = tempdir().unwrap();
+    let store = Storage::new(dir.path().into()).unwrap();
+    store
+        .save(json!({
+            "reports": [],
+            "settings": {"orgNames": ["X", "Y", "Z", "W"], "catalog": [], "groups": []}
+        }))
+        .unwrap();
+    let mut conn = store.connect().unwrap();
+    report_parts::migrate_v4(&mut conn).unwrap();
+    let [first, second] = [1, 2].map(|slot| {
+        conn.query_row(
+            "SELECT id FROM report_data_sources WHERE slot=?1",
+            [slot],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap()
+    });
+    let row = |work, count, amount| PartRow {
+        organization: "X",
+        work,
+        count,
+        amount,
+    };
+    let day = "2024-02-28";
+    let a = [
+        row("Alpha", Some(2.), Some(10.)),
+        row("Zero", Some(0.), Some(0.)),
+        row("Beta", None, Some(7.)),
+    ];
+    let b = [
+        row("Alpha", Some(-3.), Some(-9.)),
+        row("Free", Some(4.), None),
+        row("Beta", None, Some(7.)),
+    ];
+    for (source_id, rows, file) in [(&first, &a, 1), (&second, &b, 2)] {
+        let revision = crate::storage::read_model::revision(&conn).unwrap();
+        let part = DayPart {
+            day,
+            source_id,
+            file_sha256: [file; 32],
+            organizations: &["X"],
+            rows,
+        };
+        report_parts::apply_day_part(&mut conn, revision, &part, false).unwrap();
+    }
+    drop(conn);
+
+    let store = Storage::new_personal(dir.path().into()).unwrap();
+    let revision = store.revision().unwrap();
+    store.analysis_index_settings(revision).unwrap();
+    let range = query(day, day);
+    for (source_id, expected, beta_amount) in [
+        (Some(first), vec![("Alpha", Some(2.)), ("Zero", Some(0.))], 7.),
+        (Some(second), vec![("Free", Some(4.)), ("Alpha", Some(-3.))], 7.),
+        (
+            None,
+            vec![("Free", Some(4.)), ("Alpha", Some(-1.)), ("Zero", Some(0.))],
+            14.,
+        ),
+    ] {
+        let data = DailyDataScope { source_id };
+        let input = DailyRead {
+            revision,
+            data: &data,
+            organizations: &["X".into()],
+            ranges: &[&range],
+        };
+        store
+            .with_daily_analysis_scope(input, (&[], &[]), None, |db, scope| {
+                for org in [None, Some("X")] {
+                    let rank = |metric| {
+                        db.analysis_ranking(revision, scope, &range, org, metric, "selectable")
+                    };
+                    let counts = rank("count")?;
+                    let actual: Vec<_> = counts
+                        .rows
+                        .iter()
+                        .map(|row| (row.name.as_str(), row.count))
+                        .collect();
+                    assert_eq!(actual, expected);
+                    let amounts = rank("amount")?;
+                    assert!(amounts.rows.iter().any(|row| {
+                        row.name == "Beta" && row.count.is_none() && row.amount == Some(beta_amount)
+                    }));
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+}
+
+#[test]
 fn selectable_ranking_filters_names_before_the_limit() {
     let dir = tempdir().unwrap();
     let store = Storage::new(dir.path().into()).unwrap();

@@ -25,6 +25,7 @@ fn review() -> PartsImportReview {
             ..Default::default()
         },
         sample_days: vec![],
+        work_reductions: Default::default(),
         legacy_replacement: None,
         legacy_previous_incomplete_amount: None,
     }
