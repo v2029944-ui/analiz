@@ -384,6 +384,83 @@ fn projection_uses_actual_rows_for_amount_completeness_and_preserves_unknown_cou
 }
 
 #[test]
+fn repacked_part_matches_other_source_by_facts_and_still_checks_the_file() {
+    let (_root, _store, mut conn) = fixture();
+    migrate_v4(&mut conn).unwrap();
+    let (a, b) = sources(&conn);
+    let rows = [row("Работа", 1., Some(100.))];
+    apply(&mut conn, &a, DAY, 1, &rows).unwrap();
+    let revision = read_model::revision(&conn).unwrap();
+    let before = snapshot(&conn, DAY);
+    let different = [row("Работа", 1., Some(101.))];
+    for (file, data) in [(2, &rows), (1, &different)] {
+        assert!(apply(&mut conn, &b, DAY, file, data)
+            .unwrap_err()
+            .contains("другого источника"));
+        assert_eq!(read_model::revision(&conn).unwrap(), revision);
+        assert_eq!(snapshot(&conn, DAY), before);
+    }
+    assert_eq!(
+        apply(&mut conn, &a, DAY, 2, &rows).unwrap(),
+        PartChange::Unchanged
+    );
+    assert_eq!(read_model::revision(&conn).unwrap(), revision);
+    assert_eq!(snapshot(&conn, DAY), before);
+}
+
+#[test]
+fn repacked_part_distinguishes_quality_and_offsetting_edits() {
+    let (_root, _store, mut conn) = fixture();
+    migrate_v4(&mut conn).unwrap();
+    let (a, b) = sources(&conn);
+    let save = |conn: &mut Connection, file, amounts: [f64; 2], issues| {
+        apply_day_part_with_rows(
+            conn,
+            read_model::revision(conn).unwrap(),
+            &DayPart {
+                day: DAY,
+                source_id: &a,
+                file_sha256: [file; 32],
+                organizations: &["Север"],
+                rows: &[],
+            },
+            false,
+            Some(issues),
+            None,
+            |visit| {
+                visit(row("Первая", 1., Some(amounts[0])))?;
+                visit(row("Вторая", 1., Some(amounts[1])))
+            },
+        )
+        .unwrap()
+    };
+    save(&mut conn, 1, [70., 30.], "[]");
+    apply(&mut conn, &b, DAY, 2, &[row("Работа", 1., Some(60.))]).unwrap();
+    let before = read_model::revision(&conn).unwrap();
+    let issues = r#"[{"kind":"warning","reason":"Проверить"}]"#;
+    assert_eq!(save(&mut conn, 3, [70., 30.], issues), PartChange::Published);
+    let reviewed = read_model::revision(&conn).unwrap();
+    assert!(reviewed > before);
+    assert_eq!(save(&mut conn, 4, [70., 30.], issues), PartChange::Unchanged);
+    assert_eq!(read_model::revision(&conn).unwrap(), reviewed);
+    assert_eq!(save(&mut conn, 5, [71., 29.], issues), PartChange::Published);
+    assert!(read_model::revision(&conn).unwrap() > reviewed);
+    let amounts: Vec<f64> = conn
+        .prepare(
+            "SELECT amount FROM daily_report_part_rows
+             WHERE day=?1 AND source_id=?2 ORDER BY row_no",
+        )
+        .unwrap()
+        .query_map(params![DAY, a], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(amounts, [71., 29.]);
+    assert_eq!(values(&conn, DAY, Some(&b)), (1, 1., Some(60.), Some(1.)));
+    assert_eq!(snapshot(&conn, DAY).1["amount"], 160.);
+}
+
+#[test]
 fn publication_failure_rolls_back_parts_indexes_and_revision() {
     let (_root, _store, mut conn) = fixture();
     migrate_v4(&mut conn).unwrap();

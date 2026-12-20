@@ -220,6 +220,17 @@ fn manual_excel_parts_replace_only_the_confirmed_source_and_survive_restart() {
         .is_err());
     let before_b = runtime.preview_parts_import(ws, b, &options, id_b).unwrap();
     assert_eq!(before_b.sample_days[0].combined_amount, Some(160.));
+    assert_eq!(before_b.other_source_count, 1);
+    assert!(before_b.joint_days[DAY].manual_columns);
+    assert!(!before_b.joint_days[DAY].matching_file_or_data);
+    assert!(runtime
+        .apply_parts_import(ws, b, &options, id_b, &before_b.review_token, &accept)
+        .is_err());
+    assert_eq!(head(&folder).unwrap(), 3);
+    let accept = PartsImportConfirmation {
+        accept_other_source: true,
+        ..accept
+    };
     runtime
         .apply_parts_import(ws, b, &options, id_b, &before_b.review_token, &accept)
         .unwrap();
@@ -234,6 +245,7 @@ fn manual_excel_parts_replace_only_the_confirmed_source_and_survive_restart() {
     let update = runtime.preview_parts_import(ws, a, &options, id_a).unwrap();
     assert_eq!(update.sample_days[0].previous_amount, Some(100.));
     assert_eq!(update.sample_days[0].combined_amount, Some(190.));
+    assert!(update.joint_days[DAY].replaces);
     let no_replace = PartsImportConfirmation {
         replace_part: false,
         ..accept
@@ -246,6 +258,11 @@ fn manual_excel_parts_replace_only_the_confirmed_source_and_survive_restart() {
         .apply_parts_import(ws, a, &options, id_a, &update.review_token, &accept)
         .unwrap();
     let repeated = runtime.preview_parts_import(ws, a, &options, id_a).unwrap();
+    assert!(repeated.joint_days.is_empty());
+    let no_replace = PartsImportConfirmation {
+        accept_other_source: false,
+        ..no_replace
+    };
     assert_eq!(
         runtime
             .apply_parts_import(ws, a, &options, id_a, &repeated.review_token, &no_replace)
@@ -282,6 +299,94 @@ fn manual_excel_parts_replace_only_the_confirmed_source_and_survive_restart() {
             Ok(())
         })
         .unwrap();
+}
+
+#[test]
+fn repacked_shared_excel_preserves_generation_and_checks_other_source_consent() {
+    use crate::storage::shared_runtime::PartsImportConfirmation;
+    let (root, folder, first) = fixture();
+    activate_fixture(root.path(), &folder, first);
+    let runtime = Runtime::new(root.path().join("excel-client")).unwrap();
+    let active = connect_runtime(&runtime, &folder);
+    let ws = &active.workspace_token;
+    let sources = runtime.parts_import_sources(ws).unwrap();
+    let path = root.path().join("input.xlsx");
+    let file = path.to_str().unwrap();
+    let options = manual_options(&[DAY]);
+    let preview = |idx: usize| {
+        runtime
+            .preview_parts_import(ws, file, &options, &sources[idx].id)
+            .unwrap()
+    };
+    let apply = |idx: usize, token: &str, accept_other_source| {
+        runtime.apply_parts_import(
+            ws,
+            file,
+            &options,
+            &sources[idx].id,
+            token,
+            &PartsImportConfirmation {
+                replace_part: true,
+                accept_other_source,
+                accept_quality: true,
+            },
+        )
+    };
+    manual_workbook(
+        &path,
+        "Север",
+        &[("Работа", Some(100)), ("Другая", Some(60))],
+    );
+    apply(0, &preview(0).review_token, false).unwrap();
+    let before = read_head(&folder).unwrap();
+    let stale = preview(1);
+    {
+        let handle = File::options().read(true).write(true).open(&path).unwrap();
+        let mut zip = zip::ZipWriter::new_append(handle).unwrap();
+        zip.set_comment("repacked");
+        zip.finish().unwrap();
+    }
+    assert!(apply(1, &stale.review_token, true).is_err());
+    let repeat = preview(0);
+    assert_eq!((repeat.changed_count, repeat.replacement_count), (0, 0));
+    assert_eq!(apply(0, &repeat.review_token, false).unwrap().changed_count, 0);
+    // Same repack, but B reads D:F. Neither the stored file nor the facts match.
+    let mut alternate = manual_options(&[DAY]);
+    if let crate::storage::shared_runtime::PartsWorkbook::Legacy { options } = &mut alternate {
+        let triple = &mut options.mappings.as_mut().unwrap()[0];
+        triple.work_col = 4;
+        triple.count_col = 5;
+        triple.amount_col = 6;
+    }
+    let mapped = runtime
+        .preview_parts_import(ws, file, &alternate, &sources[1].id)
+        .unwrap();
+    assert_eq!(mapped.sample_days[0].combined_amount, Some(160.));
+    assert_eq!(mapped.other_source_count, 1);
+    assert!(mapped.joint_days[DAY].manual_columns);
+    assert!(!mapped.joint_days[DAY].matching_file_or_data);
+    assert!(runtime
+        .apply_parts_import(
+            ws,
+            file,
+            &alternate,
+            &sources[1].id,
+            &mapped.review_token,
+            &PartsImportConfirmation {
+                replace_part: true,
+                accept_other_source: false,
+                accept_quality: true,
+            },
+        )
+        .is_err());
+    assert_eq!(read_head(&folder).unwrap(), before);
+    let other = preview(1);
+    assert_eq!(other.other_source_count, 1);
+    assert!(apply(1, &other.review_token, false).is_err());
+    assert_eq!(read_head(&folder).unwrap(), before);
+    assert_composed(&runtime, &active, 1, 100.);
+    apply(1, &other.review_token, true).unwrap();
+    assert_composed(&runtime, &active, 2, 200.);
 }
 
 #[test]
@@ -516,11 +621,47 @@ fn manual_excel_parts_accept_the_wide_daily_converter_and_keep_exact_work_labels
             &options,
             &sources[1].id,
             &review.review_token,
-            &confirm,
+            &PartsImportConfirmation {
+                accept_other_source: true,
+                ..confirm
+            },
         )
         .unwrap();
     let current = runtime.status().unwrap();
     assert_composed(&runtime, &current, 2, 5.);
+    // An explicit mapping restored from a folder rule has the same semantics
+    // as typed columns, even when automatic detection finds the same layout.
+    let changed = root.path().join("other-wide.xlsx");
+    crate::storage::import_wide_apply_tests::fixture_at(
+        &changed, 1, true, false, false, DAY, "Работа",
+    );
+    let inspect = |options| {
+        runtime
+            .preview_parts_import(
+                ws,
+                changed.to_str().unwrap(),
+                &PartsWorkbook::Wide { options },
+                &sources[0].id,
+            )
+            .unwrap()
+    };
+    let automatic = inspect(Default::default());
+    assert_eq!((automatic.changed_count, automatic.other_source_count), (1, 0));
+    let mut mapped = analiz_import_core::WideOptions::default();
+    mapped.mappings.insert(
+        "Data".into(),
+        analiz_import_core::WideMapping {
+            header_row: 2,
+            work_col: 1,
+            first_day_col: 2,
+            total_count_col: Some(4),
+            total_amount_col: Some(5),
+        },
+    );
+    let manual = inspect(mapped);
+    assert_eq!(manual.other_source_count, 1);
+    assert!(manual.joint_days[DAY].manual_columns);
+    assert!(!manual.joint_days[DAY].matching_file_or_data);
     runtime
         .execute(Some(ws), Access::Read, |store| {
             let conn = store.connect()?;

@@ -1299,6 +1299,28 @@ def _check_activation(
     return reviewed, backup
 
 
+def _unchanged_daily_parts(snapshot, sources, first, second, amount_a):
+    _, stored_sources, _, parts, organizations, rows, quality = snapshot
+    a, b = (source["id"] for source in sources)
+    names = [(row[0], row[2]) for row in stored_sources]
+    assert names == [(a, SOURCE_A), (b, SOURCE_B)], names
+    daily = [row for row in rows if row[0] in (FIRST_DAY, SECOND_DAY, THIRD_DAY)]
+    assert daily == sorted(
+        [
+            (FIRST_DAY, a, 0, first, "Монтаж, м", 1, amount_a),
+            (FIRST_DAY, b, 0, second, "Монтаж, м", 1, 60),
+            (SECOND_DAY, a, 0, first, "Монтаж, м", 1, 0),
+            (SECOND_DAY, b, 0, second, "Монтаж, м", 1, 0),
+            (THIRD_DAY, a, 0, first, "Монтаж, м", 1, None),
+        ]
+    ), daily
+    # Only A on the first day can change, including its file hash and issues.
+    return tuple(
+        [row for row in table if row[:2] != (FIRST_DAY, a)]
+        for table in (parts, organizations, rows, quality)
+    )
+
+
 def _import_daily_parts(client, first, second, native_select):
     page, directory = client.page, client.root
     navigate(page, "storage")
@@ -1351,9 +1373,11 @@ def _import_daily_parts(client, first, second, native_select):
     )
     open_summary(page)
     expect_amount(page, "160,00")
+    previous = stored_report_parts(client)
+    preserved = _unchanged_daily_parts(previous, renamed, first, second, 100)
+    revision = read_workspace_context(page)["revision"]
     workbook(path_a, first, [130, 0, None])
-    # Each day belongs to the replaced workbook fingerprint, even when its rows match.
-    for changed in [3, 0]:
+    for changed in [1, 0]:
         import_book(
             client,
             path_a,
@@ -1367,6 +1391,13 @@ def _import_daily_parts(client, first, second, native_select):
         )
         open_summary(page)
         expect_amount(page, "190,00")
+        current = stored_report_parts(client)
+        assert _unchanged_daily_parts(current, renamed, first, second, 130) == preserved
+        revision += changed
+        assert read_workspace_context(page)["revision"] == revision
+        if not changed:
+            assert current == previous, "Repeated import rewrote the checkout"
+        previous = current
     return renamed
 
 
@@ -1397,6 +1428,64 @@ def _restart_and_check_sources(client, folder, generations, renamed, note):
     return before_restart, preserved
 
 
+def _expect_average_card_and_total(page, amount, count, ratio, paired, paired_average):
+    summary = page.locator("#s1")
+    card = summary.locator('.metrics-grid [data-metric="average"]')
+    split = paired != count
+    title = "Известная сумма / всё количество —" if split else "Сумма / количество"
+    expect(card.locator(".metric-name")).to_have_text(title)
+    expect(card.locator(".metric-name")).to_be_visible()
+    expect(card.locator(".metric-value")).to_have_text(ratio)
+    expect(card.locator(".metric-value")).to_be_visible()
+    basis = "По доступным данным"
+    if split:
+        basis += f" · {amount} / {count}"
+        coverage = f"Количество в сопоставимых строках: {paired} из {count}."
+        expect(card.get_by_text(coverage, exact=True)).to_be_visible()
+        caption = card.get_by_role("strong")
+        expect(caption).to_have_text(
+            f"Среднее по заполненным строкам — {paired_average}, "
+            f"было {paired_average}, 0%"
+        )
+        expect(caption).to_be_visible()
+    else:
+        partial = re.compile(
+            r"^(Количество в сопоставимых строках:|Среднее по заполненным строкам)"
+        )
+        expect(card.get_by_text(partial)).to_have_count(0)
+    expect(card.get_by_text(basis, exact=True)).to_be_visible()
+
+    # The compact summary hides the footer. Check the paired mean in the full table.
+    expand = summary.get_by_role("button", name="К полной сводке", exact=True)
+    compact = expand.is_visible()
+    if compact:
+        expand.click()
+    info = (
+        "Данные заполнены частично"
+        if split
+        else "Известная сумма / всё известное количество"
+    )
+    expect(card.locator(".metric-info")).to_have_text(info)
+    expect(card.locator(".metric-info")).to_be_visible()
+    if not split:
+        previous = f"Было по сопоставимым строкам {paired_average}"
+        expect(card.get_by_text(previous, exact=True)).to_be_visible()
+
+    table = summary.get_by_role(
+        "table", name="Распределение по подразделениям", exact=True
+    )
+    expect(table.get_by_role("columnheader").nth(4)).to_have_accessible_name(
+        "Сумма / количество"
+    )
+    footer = table.locator("tfoot").get_by_role("row")
+    expect(footer.get_by_role("cell")).to_have_text(
+        ["Итого", amount, count, "100,0%", paired_average, "0,00"]
+    )
+    expect(footer.get_by_role("cell").nth(4)).to_be_visible()
+    if compact:
+        summary.get_by_role("button", name="Компактная сводка", exact=True).click()
+
+
 def _check_scoped_averages(page, first, second, note):
     open_summary(page)
     common_period(page, "День", SECOND_DAY)
@@ -1415,26 +1504,14 @@ def _check_scoped_averages(page, first, second, note):
     page.evaluate("orgs => referenceFilters.setOrganizations(orgs)", [first, second])
     common_period(page, "День", FIRST_DAY, end=THIRD_DAY, base=FIRST_DAY)
     metrics = page.locator("#s1 .metrics-grid .metric-value")
-    card = page.locator("#s1 .metric-card").nth(2)
-    for name, amount, count, average, paired, paired_average in [
+    for name, amount, count, ratio, paired, paired_average in [
         (SOURCE_A, "130,00", "3", "43,33", "2", "65,00"),
         (SOURCE_B, "60,00", "2", "30,00", "2", "30,00"),
         ("Общий итог", "190,00", "5", "38,00", "4", "47,50"),
     ]:
         choose_data(page, name)
-        expect(metrics).to_have_text([amount, count, average], timeout=90_000)
-        basis = "По доступным данным"
-        if paired != count:
-            basis += f" · {amount} / {count}"
-            expect(
-                card.get_by_text("Известная сумма / всё количество", exact=True)
-            ).to_be_visible()
-            coverage = f"Количество в сопоставимых строках: {paired} из {count}. Среднее по ним: {paired_average}."
-            expect(card.get_by_text(coverage, exact=True)).to_be_visible()
-        expect(card.get_by_text(basis, exact=True)).to_be_visible()
-        expect(page.locator("#s1 tfoot tr td").nth(4)).to_have_text(
-            average + " По доступным данным"
-        )
+        expect(metrics).to_have_text([amount, count, ratio], timeout=90_000)
+        _expect_average_card_and_total(page, amount, count, ratio, paired, paired_average)
     note("f32-installed-overall-average-by-source", values=[43.33, 30, 38])
 
 

@@ -55,7 +55,9 @@ window.__TAURI__.core.invoke=async (cmd,args={})=>{
     legacyPreviousIncompleteAmount:{knownAmount:160}
    };
    if(parts.conflict&&day==='2024-01-06')throw Error('2024-01-06: За эту дату уже есть дневной отчёт без источника.');
-   return {reviewToken:'f'.repeat(128),source:{id:args.sourceId,name:parts.names[args.sourceId==='a'?0:1]},reportCount:1,replacementCount:1,otherSourceCount:1,changedCount:1,quality:{},sampleDays:[{day,replaces:true,previousAmount:100,sourceAmount:130,combinedAmount:190}]};
+   return {reviewToken:'f'.repeat(128),source:{id:args.sourceId,name:parts.names[args.sourceId==='a'?0:1]},reportCount:1,replacementCount:1,otherSourceCount:1,changedCount:1,quality:{},
+    otherSource:{id:args.sourceId==='a'?'b':'a',name:parts.names[args.sourceId==='a'?1:0]},
+    jointDays:{[day]:{manualColumns:false,matchingFileOrData:true,replaces:true}},workReductions:{[day]:{"Север":{"Снятая работа":[1,0]}}},sampleDays:[{day,replaces:true,previousAmount:100,sourceAmount:130,combinedAmount:190}]};
  }
  if(cmd==='native_parts_import_apply'){parts.generation++;fixture.revision++;return {source:{id:'a',name:parts.names[0]},changedCount:1};}
  if(cmd==='native_import_sheets')return [{name:'Дни',component:'xl/worksheets/sheet1.xml'}];
@@ -171,6 +173,8 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     expect(page.locator("#importPreview")).to_contain_text("190")
     expect(page.locator("#importPreview")).to_contain_text("2024-01-07")
     expect(page.locator("#importPreview")).to_contain_text("База A")
+    expect(page.locator("#importPreview")).to_contain_text("Снятая работа")
+    expect(page.locator("#importPreview")).to_contain_text("Вклады других источников сохранятся.")
     expect_import_heading(page, "Excel проверен")
     picker.select_option("b")
     expect(page.locator("#saveImport")).to_be_disabled()
@@ -184,6 +188,8 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     assert not page.evaluate(
         "partsFixture.calls.some(([name])=>name==='native_parts_import_apply')"
     )
+    expect(page.locator("#f32ImportOtherSource")).not_to_be_checked()
+    page.locator("#f32ImportOtherSource").check()
     page.evaluate("partsFixture.confirm=true")
     page.locator("#saveImport").click()
     page.wait_for_function(

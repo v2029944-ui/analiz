@@ -992,3 +992,72 @@ fn daily_source_comparison_organization_ranges_match_both_scoped_windows() {
         })
         .unwrap();
 }
+
+#[test]
+fn daily_summary_csv_paired_averages_keep_source_scope_and_file_guards() {
+    use crate::storage::{AnalysisReadControl, AnalysisReadError, DailyChangesRequest};
+
+    let (root, _folder, runtime, workspace) = daily_analysis_fixture();
+    let exports = directory_at(root.path(), "paired-exports");
+    runtime
+        .execute_cached_read(Some(&workspace.workspace_token), None, |store| {
+            let revision = store.revision()?;
+            let conn = store.connect()?;
+            let mut request: DailyChangesRequest = serde_json::from_value(json!({
+                "scope":{"revision":revision,"data":{},"organizations":["Юг","Север"],
+                    "base":{"from":"2023-12-31","to":"2023-12-31"},
+                    "current":{"from":DAY,"to":DAY}},
+                "metric":"amount","percent":0,"min_count":0,"min_amount":0,
+                "kind":"all","search":"","sort":"delta","page":0
+            }))
+            .unwrap();
+            for (slot, amount) in [(0, 190), (1, 130), (2, 60)] {
+                request.scope.data.source_id = if slot == 0 {
+                    None
+                } else {
+                    Some(conn.query_row(
+                        "SELECT id FROM report_data_sources WHERE slot=?1",
+                        [slot],
+                        |r| r.get(0),
+                    )?)
+                };
+                let legacy = exports.join(format!("legacy-{slot}.csv"));
+                let explicit = exports.join(format!("explicit-{slot}.csv"));
+                store.analysis_daily_summary_csv(&request, &legacy, None)?;
+                store.analysis_daily_summary_csv_with_averages(&request, &explicit, None, false)?;
+                assert_eq!(fs::read(&legacy).unwrap(), fs::read(&explicit).unwrap());
+                let path = exports.join(format!("paired-{slot}.csv"));
+                store.analysis_daily_summary_csv_with_averages(&request, &path, None, true)?;
+                let csv = fs::read_to_string(&path).unwrap();
+                assert!(csv.starts_with('\u{feff}'));
+                assert!(csv.contains("\"Известная сумма / всё количество\";\"\";"));
+                assert!(csv.contains("\"Доля суммы, %\";\"Среднее по заполненным строкам\";"));
+                assert!(csv.lines().last().unwrap().starts_with(&format!("\"Итого\";\"{amount}\";")));
+                assert!(csv.find("\r\n\"Юг\";").unwrap() < csv.find("\r\n\"Север\";").unwrap());
+                assert!(store
+                    .analysis_daily_summary_csv_with_averages(&request, &path, None, true)
+                    .is_err());
+                assert_eq!(fs::read_to_string(path).unwrap(), csv);
+            }
+            let control = AnalysisReadControl::default();
+            control.cancel();
+            let path = exports.join("cancelled.csv");
+            assert_eq!(
+                store
+                    .analysis_daily_summary_csv_with_averages(&request, &path, Some(&control), true)
+                    .unwrap_err(),
+                AnalysisReadError::Cancelled
+            );
+            assert!(!path.exists());
+            request.scope.revision -= 1;
+            assert_eq!(
+                store
+                    .analysis_daily_summary_csv_with_averages(&request, &path, None, true)
+                    .unwrap_err(),
+                AnalysisReadError::StaleRevision
+            );
+            assert_eq!(fs::read_dir(&exports).unwrap().count(), 9);
+            Ok(())
+        })
+        .unwrap();
+}

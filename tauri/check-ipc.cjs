@@ -109,6 +109,7 @@ const structures = [
   ['IncompletePreviewAmount', partsImport],
   ['PartsDayReview', partsImport],
   ['LegacyReplacementReview', partsImport],
+  ['PartsJointDay', partsImport],
   ['PartsImportReview', partsImport],
   ['PartsWatchRule', partsWatch, 'Deserialize'],
   ['ImportForm', importForm, 'Deserialize'],

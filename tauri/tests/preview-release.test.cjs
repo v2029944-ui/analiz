@@ -17,6 +17,16 @@ test('the preview setup and updater use a dedicated binary, versioned asset and 
   assert.equal(manifestName, 'tauri-preview.json');
 });
 
+test('the Preview manifest rejects the regular product name', () => {
+  const collision = {...config, productName: stable.productName};
+  assert.throws(() => manifest(collision, 'test-signature'), /имя продукта Preview/i);
+});
+
+test('the Preview manifest rejects the production 2.x product name', () => {
+  const collision = {...config, productName: 'Анализ работ 2'};
+  assert.throws(() => manifest(collision, 'test-signature'), /имя продукта Preview.*Анализ работ 2/i);
+});
+
 test('the preview packager refuses stable metadata, mixed endpoints and missing signatures', () => {
   for (const changed of [{identifier: stable.identifier}, {version: '1.13.23'}, {version: '2.0.0'},
     {mainBinaryName: 'analiz-rabot-tauri'}, {plugins: stable.plugins},

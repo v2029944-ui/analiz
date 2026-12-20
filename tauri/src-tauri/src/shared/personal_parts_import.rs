@@ -98,6 +98,7 @@ impl Runtime {
                             workspace,
                             source,
                             selected_id: source_id,
+                            options,
                             replace_legacy,
                         }
                         .inspect(

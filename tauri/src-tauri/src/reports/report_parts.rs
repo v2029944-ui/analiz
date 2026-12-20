@@ -347,6 +347,31 @@ fn part_content_hash(
     Ok(digest.finalize().into())
 }
 
+// Keep the same-file safeguard even when different mappings produce different rows.
+// A repacked copy can also match the other source by its converted facts alone.
+pub(super) fn other_source_for_day(
+    conn: &Connection,
+    part: &DayPart<'_>,
+    content_sha256: &[u8],
+) -> Result<Option<(super::part_sources::PartsSource, bool)>, String> {
+    // F-32 has exactly two permanent slots. A date alone is not a file match.
+    conn.query_row(
+        "SELECT s.id,s.name,p.file_sha256=?3 OR p.content_sha256=?4
+         FROM daily_report_parts p JOIN report_data_sources s ON s.id=p.source_id
+         WHERE p.day=?1 AND p.source_id<>?2",
+        params![part.day, part.source_id, &part.file_sha256, content_sha256],
+        |row| {
+            let source = super::part_sources::PartsSource {
+                id: row.get(0)?,
+                name: row.get(1)?,
+            };
+            Ok((source, row.get(2)?))
+        },
+    )
+    .optional()
+    .map_err(err)
+}
+
 /// Apply one day inside the workbook owner's write transaction.
 pub(super) fn apply_day_part_in_transaction(
     tx: &Transaction<'_>,
@@ -413,34 +438,26 @@ pub(super) fn apply_day_part_in_transaction(
         return Err("За эту дату уже есть дневной отчёт без источника.".into());
     }
 
+    // The workbook digest binds the review, but repacking alone is not a change.
     let unchanged: bool = tx
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM daily_report_parts
-            WHERE day=?1 AND source_id=?2 AND file_sha256=?3 AND content_sha256=?4)
-            AND (SELECT issues FROM daily_report_part_quality WHERE day=?1 AND source_id=?2) IS ?5",
-            params![
-                part.day,
-                part.source_id,
-                &part.file_sha256,
-                &content_sha256,
-                issues
-            ],
+             WHERE day=?1 AND source_id=?2 AND content_sha256=?3)
+             AND (SELECT issues FROM daily_report_part_quality
+                  WHERE day=?1 AND source_id=?2) IS ?4",
+            params![part.day, part.source_id, &content_sha256, issues],
             |row| row.get(0),
         )
         .map_err(err)?;
     if unchanged {
         return Ok(PartChange::Unchanged);
     }
-    let other_source: bool = tx
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM daily_report_parts
-            WHERE day=?1 AND source_id<>?2 AND file_sha256=?3)",
-            params![part.day, part.source_id, &part.file_sha256],
-            |row| row.get(0),
-        )
-        .map_err(err)?;
-    if other_source && !confirm_other_source {
-        return Err("Этот файл уже загружен для другого источника за эту дату.".into());
+    if !confirm_other_source
+        && other_source_for_day(tx, part, &content_sha256)?.is_some_and(|(_, matched)| matched)
+    {
+        return Err(
+            "Этот файл или эти данные уже загружены для другого источника за эту дату.".into(),
+        );
     }
 
     let report_id = match report_id {

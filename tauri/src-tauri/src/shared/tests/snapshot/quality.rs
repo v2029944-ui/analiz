@@ -162,7 +162,7 @@ fn parts_quality_contract_survives_replacement_restart_and_rejected_copy() {
         let expected_generation = read_head(&folder).unwrap().unwrap();
         let mut confirm = PartsImportConfirmation {
             replace_part: true,
-            accept_other_source: false,
+            accept_other_source: previous_amounts.is_some(),
             accept_quality: false,
         };
         if expected_mismatch {
@@ -284,7 +284,7 @@ fn f32_nullable_quantity_preserves_amount_and_quality_from_actual_excel() {
     let confirmation = PartsImportConfirmation {
         accept_quality: true,
         replace_part: true,
-        accept_other_source: false,
+        accept_other_source: true,
     };
     let replace_a = root.path().join("a-replacement.xlsx");
     xlsx(
@@ -383,6 +383,18 @@ fn f32_nullable_quantity_preserves_amount_and_quality_from_actual_excel() {
     let replace_b = root.path().join("b-replacement.xlsx");
     xlsx(&replace_b, &[["Север", "00", "60"], ["Монтаж", "", "60"]]);
     let previous_b = b_contents(&runtime, &ws);
+    // "00" and "0" in the control row produce the same facts and quality.
+    let before = read_head(&folder).unwrap();
+    let review = save(&replace_b, 1, first_day);
+    assert_eq!((review.replacement_count, review.changed_count), (0, 0));
+    assert_eq!(read_head(&folder).unwrap(), before);
+    assert_eq!(b_contents(&runtime, &ws), previous_b);
+
+    let edited_b = root.path().join("b-edited.xlsx");
+    xlsx(&edited_b, &[["Север", "0", "61"], ["Монтаж", "", "61"]]);
+    let edit = save(&edited_b, 1, first_day);
+    assert_eq!((edit.replacement_count, edit.changed_count), (1, 1));
+    assert_eq!(b_contents(&runtime, &ws).1, 61.);
     let review = save(&replace_b, 1, first_day);
     assert_eq!((review.replacement_count, review.changed_count), (1, 1));
     let b_before = b_contents(&runtime, &ws);
@@ -664,7 +676,10 @@ fn legacy_replacement_without_backup_requires_review_and_keeps_one_active_day() 
             &options,
             &sources[1].id,
             &next.review_token,
-            &confirmation,
+            &crate::storage::shared_runtime::PartsImportConfirmation {
+                accept_other_source: true,
+                ..confirmation
+            },
         )
         .unwrap();
     assert_composed(&runtime, &runtime.status().unwrap(), 2, 160.);

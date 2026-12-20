@@ -198,6 +198,7 @@ pub async fn native_daily_summary_csv(
     webview: Webview,
     request: DailyChangesRequest,
     destination: String,
+    paired_averages: Option<bool>,
     workspace_token: Option<String>,
     control: Option<JavaScriptChannelId>,
 ) -> Result<(), AnalysisReadError> {
@@ -208,11 +209,12 @@ pub async fn native_daily_summary_csv(
         workspace_token,
         false,
         move |storage, control| {
-            storage.analysis_daily_summary_csv(
-                &request,
-                std::path::Path::new(&destination),
-                control,
-            )
+            let path = std::path::Path::new(&destination);
+            if paired_averages == Some(true) {
+                storage.analysis_daily_summary_csv_with_averages(&request, path, control, true)
+            } else {
+                storage.analysis_daily_summary_csv(&request, path, control)
+            }
         },
     )
     .await
@@ -223,6 +225,7 @@ pub async fn reference_summary_csv(
     app: AppHandle,
     request: ReferenceChangesRequest,
     destination: String,
+    paired_averages: Option<bool>,
     workspace_token: Option<String>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -232,9 +235,13 @@ pub async fn reference_summary_csv(
             crate::storage::shared_runtime::Access::Read,
             |storage| {
                 storage.with_reference_analysis(&request, |analysis, scope| {
-                    analysis
-                        .reference_summary_csv(&request, scope, std::path::Path::new(&destination))
-                        .map_err(String::from)
+                    let path = std::path::Path::new(&destination);
+                    if paired_averages == Some(true) {
+                        analysis.reference_summary_csv_with_averages(&request, scope, path, true)
+                    } else {
+                        analysis.reference_summary_csv(&request, scope, path)
+                    }
+                    .map_err(String::from)
                 })
             },
         )

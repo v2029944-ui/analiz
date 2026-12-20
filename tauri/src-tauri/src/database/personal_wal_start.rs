@@ -1290,12 +1290,47 @@ fn open_parts_profile(root: &Path) -> Result<Option<RestoreLaunchResult>, String
     if present(&live)? {
         ensure_regular(&live)?;
         check_wal_sidecars(&live)?;
-        personal_parts::open_parts_snapshot(&live)?;
+        open_active_parts_database(&live)?;
     } else {
         require_unused_profile(root, &live)?;
         initialize_parts_profile(root, &live)?;
     }
     Ok(restored)
+}
+
+fn open_active_parts_database(live: &Path) -> Result<(), String> {
+    let snapshot = personal_parts::open_parts_snapshot(live)?;
+    let mode: String = snapshot
+        .pragma_query_value(None, "journal_mode", |row| row.get(0))
+        .map_err(err)?;
+    if mode.eq_ignore_ascii_case("wal") {
+        return Ok(());
+    }
+    drop(snapshot);
+
+    // finish() needs sealed files until the request is cleared. Only the
+    // verified live file returns to WAL, also on retry after a failed open.
+    personal_parts::require_no_journal(live)?;
+    let mut options = fs::OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(3); // Allow SQLite readers/writers, but no rename.
+    }
+    let file = options.read(true).open(live).map_err(err)?;
+    verify_personal_excel_path(&file, live)?;
+    let conn = Connection::open_with_flags(
+        live,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )
+    .map_err(err)?;
+    conn.busy_timeout(Duration::ZERO).map_err(err)?;
+    if read_schema_version(&conn)? != report_parts::PARTS_SCHEMA_VERSION {
+        return Err("Изменилась версия личной базы A/B.".into());
+    }
+    report_parts::check_personal_excel_schema(&conn)?;
+    configure_connection(&conn)?;
+    verify_personal_excel_path(&file, live)
 }
 
 fn restore_pending_parts(root: &Path) -> Result<Option<RestoreLaunchResult>, String> {
