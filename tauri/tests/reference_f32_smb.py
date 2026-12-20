@@ -1299,6 +1299,28 @@ def _check_activation(
     return reviewed, backup
 
 
+def _unchanged_daily_parts(snapshot, sources, first, second, amount_a):
+    _, stored_sources, _, parts, organizations, rows, quality = snapshot
+    a, b = (source["id"] for source in sources)
+    names = [(row[0], row[2]) for row in stored_sources]
+    assert names == [(a, SOURCE_A), (b, SOURCE_B)], names
+    daily = [row for row in rows if row[0] in (FIRST_DAY, SECOND_DAY, THIRD_DAY)]
+    assert daily == sorted(
+        [
+            (FIRST_DAY, a, 0, first, "Монтаж, м", 1, amount_a),
+            (FIRST_DAY, b, 0, second, "Монтаж, м", 1, 60),
+            (SECOND_DAY, a, 0, first, "Монтаж, м", 1, 0),
+            (SECOND_DAY, b, 0, second, "Монтаж, м", 1, 0),
+            (THIRD_DAY, a, 0, first, "Монтаж, м", 1, None),
+        ]
+    ), daily
+    # Only A on the first day can change, including its file hash and issues.
+    return tuple(
+        [row for row in table if row[:2] != (FIRST_DAY, a)]
+        for table in (parts, organizations, rows, quality)
+    )
+
+
 def _import_daily_parts(client, first, second, native_select):
     page, directory = client.page, client.root
     navigate(page, "storage")
@@ -1351,9 +1373,11 @@ def _import_daily_parts(client, first, second, native_select):
     )
     open_summary(page)
     expect_amount(page, "160,00")
+    previous = stored_report_parts(client)
+    preserved = _unchanged_daily_parts(previous, renamed, first, second, 100)
+    revision = read_workspace_context(page)["revision"]
     workbook(path_a, first, [130, 0, None])
-    # Each day belongs to the replaced workbook fingerprint, even when its rows match.
-    for changed in [3, 0]:
+    for changed in [1, 0]:
         import_book(
             client,
             path_a,
@@ -1367,6 +1391,13 @@ def _import_daily_parts(client, first, second, native_select):
         )
         open_summary(page)
         expect_amount(page, "190,00")
+        current = stored_report_parts(client)
+        assert _unchanged_daily_parts(current, renamed, first, second, 130) == preserved
+        revision += changed
+        assert read_workspace_context(page)["revision"] == revision
+        if not changed:
+            assert current == previous, "Repeated import rewrote the checkout"
+        previous = current
     return renamed
 
 
