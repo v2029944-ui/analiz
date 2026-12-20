@@ -110,6 +110,14 @@ pub struct PartsDayReview {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PartsJointDay {
+    pub manual_columns: bool,
+    pub matching_file_or_data: bool,
+    pub replaces: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PartsImportReview {
     pub review_token: String,
     pub revision: i64,
@@ -119,6 +127,9 @@ pub struct PartsImportReview {
     pub changed_count: u64,
     pub replacement_count: u64,
     pub other_source_count: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other_source: Option<PartsSource>,
+    pub joint_days: BTreeMap<String, PartsJointDay>,
     pub quality: QualityCounts,
     pub sample_days: Vec<PartsDayReview>,
     // Replacement day -> organization -> work -> [previous rows, remaining rows].
@@ -363,6 +374,7 @@ struct WorkbookReview<'a> {
     workspace: &'a str,
     source: &'a str,
     selected_id: &'a str,
+    options: &'a PartsWorkbook,
     replace_legacy: bool,
 }
 
@@ -490,6 +502,8 @@ impl WorkbookReview<'_> {
             changed_count: 0,
             replacement_count: 0,
             other_source_count: 0,
+            other_source: None,
+            joint_days: BTreeMap::new(),
             quality: prepared.quality().clone(),
             sample_days: Vec::new(),
             work_reductions: BTreeMap::new(),
@@ -619,7 +633,33 @@ impl WorkbookReview<'_> {
                 .map_err(err)?;
             if change == PartChange::Published {
                 // Compare the staged facts on both preview and apply, before committing.
-                let other = report_parts::matches_other_source(conn, &part, &payload)?;
+                if let Some((other, matching_file_or_data)) =
+                    report_parts::other_source_for_day(conn, &part, &payload)?
+                {
+                    // Use the effective columns, including restored rules. A wide
+                    // workbook may mix mapped and automatically detected sheets.
+                    let manual_columns = match self.options {
+                        PartsWorkbook::Legacy { options } => options.mappings.is_some(),
+                        PartsWorkbook::Wide { options } => {
+                            let sheet = report
+                                .sheet_name
+                                .as_ref()
+                                .ok_or("Не определён лист дня.")?;
+                            options.mappings.contains_key(sheet)
+                        }
+                    };
+                    if matching_file_or_data || manual_columns {
+                        review.other_source = Some(other);
+                        review.joint_days.insert(
+                            day.to_owned(),
+                            PartsJointDay {
+                                manual_columns,
+                                matching_file_or_data,
+                                replaces,
+                            },
+                        );
+                    }
+                }
                 if replaces {
                     let reduced = reduced_works(
                         conn,
@@ -639,7 +679,6 @@ impl WorkbookReview<'_> {
                 }
                 review.changed_count += 1;
                 review.replacement_count += u64::from(replaces);
-                review.other_source_count += u64::from(other);
             }
             serde_json::to_writer(&mut contents, &(day, payload)).map_err(err)?;
             if sampled {
@@ -679,6 +718,11 @@ impl WorkbookReview<'_> {
         if let Some(replacement) = &review.legacy_replacement {
             serde_json::to_writer(&mut contents, replacement).map_err(err)?;
         }
+        review.other_source_count = review.joint_days.len() as u64;
+        if !review.joint_days.is_empty() {
+            serde_json::to_writer(&mut contents, &(&review.other_source, &review.joint_days))
+                .map_err(err)?;
+        }
         review.review_token = format!("{base_token}{:x}", contents.finalize());
         if let Some((token, confirmation)) = expected {
             if token != review.review_token {
@@ -688,6 +732,16 @@ impl WorkbookReview<'_> {
                 return Err("Подтвердите замену части выбранного источника.".into());
             }
             if review.other_source_count != 0 && !confirmation.accept_other_source {
+                if review
+                    .joint_days
+                    .values()
+                    .any(|day| day.manual_columns && !day.matching_file_or_data)
+                {
+                    return Err(
+                        "Подтвердите совместный учёт вкладов обоих источников за указанные даты."
+                            .into(),
+                    );
+                }
                 return Err(
                     "Подтвердите повтор файла или данных для другого источника.".into(),
                 );
@@ -863,6 +917,7 @@ impl Runtime {
                     workspace,
                     source,
                     selected_id,
+                    options,
                     replace_legacy,
                 }
                 .inspect(

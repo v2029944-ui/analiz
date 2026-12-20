@@ -12,7 +12,7 @@ function init(showConfirmation){
  let renderedCalendar=null,renderedQuality=null;
  let year=null,calendarLoading=false;
  let calendarScope=null,calendarAbort=null;
- let sourcePath=null,sheets=[],review=null,options=null,importBusy=false,sourceTicket=0,parameterTicket=0;
+ let sourcePath=null,sheets=[],review=null,reviewContext=null,options=null,importBusy=false,sourceTicket=0,parameterTicket=0;
  const button=(text,fn)=>{const b=el('button',text,'button secondary');b.type='button';b.addEventListener('click',fn);return b;};
  const workspaceState=()=>window.sharedWorkspace?.state;
  const activeWorkspace=()=>workspaceState()?.mode==='shared'?workspaceState().folder:null;
@@ -1054,7 +1054,7 @@ function init(showConfirmation){
  const partsField=el('label','Источник отчёта'),partsSelect=el('select');
  partsSelect.id='f32ImportSource';partsField.append(partsSelect);partsField.hidden=true;
  const partsOtherField=el('label',undefined,'checkline'),partsOther=el('input');
- partsOther.type='checkbox';partsOther.id='f32ImportOtherSource';partsOtherField.append(partsOther,el('span','Подтверждаю повторное использование Excel для другого источника'));partsOtherField.hidden=true;
+ partsOther.type='checkbox';partsOther.id='f32ImportOtherSource';partsOtherField.append(partsOther,el('span','Подтверждаю совместный учёт вкладов обоих источников за указанные даты'));partsOtherField.hidden=true;
  const periodOverlapField=el('label',undefined,'checkline'),periodOverlap=el('input');
  periodOverlap.type='checkbox';periodOverlap.id='personalPeriodKeepBoth';
  periodOverlapField.append(periodOverlap,el('span','Оставить отчёты обоих типов. Дневные данные и их источники сохранятся.'));
@@ -1209,7 +1209,7 @@ function init(showConfirmation){
   }
  }
  function importLock(){partsOther.disabled=periodOverlap.disabled=importBusy;showPartSources();for(const id of ['excelFile','importType','importWeek','importMonth','sheetSelect','dailyYear','importMappingMode','replaceExisting'])$(id).disabled=importBusy||(id==='sheetSelect'&&!sourcePath);$('inspectFile').disabled=importBusy||!sourcePath||!$('importFormat').value;$('addImportMapping').disabled=importBusy;$('saveDailyFolderRule').disabled=importBusy||!review||personalPeriodReview();for(const root of [$('importColumnMappings'),$('importPeriodDates'),$('dailySheetChoices')])for(const control of root.querySelectorAll('input,select,textarea,button'))control.disabled=importBusy;updateImportStep();}
- function resetReview(message){outcome.hidden=true;review=null;options=null;$('importPreview').replaceChildren();if(uploadMode==='quality'&&$('qualitySource').value==='pending'){qualityOffset=0;syncQualityPeriods();void loadQuality();}$('saveDailyFolderRule').hidden=true;$('saveImport').disabled=true;syncReplacement();updateImportStep();if(message!==undefined)status('unifiedImportStatus',message);}
+ function resetReview(message){outcome.hidden=true;review=null;reviewContext=null;options=null;$('importPreview').replaceChildren();if(uploadMode==='quality'&&$('qualitySource').value==='pending'){qualityOffset=0;syncQualityPeriods();void loadQuality();}$('saveDailyFolderRule').hidden=true;$('saveImport').disabled=true;syncReplacement();updateImportStep();if(message!==undefined)status('unifiedImportStatus',message);}
  function changed(){++parameterTicket;resetReview(sourceWasChecked?'Настройки изменены. Проверьте Excel заново.':'');}
  function periodLayoutChanged(){
   $('importPeriodDates').replaceChildren(el('p','Даты наборов будут показаны после проверки Excel.','muted small'));
@@ -1517,6 +1517,25 @@ function init(showConfirmation){
    root.append(pager);
   }
  }
+ function renderJointDays(root,result){
+  const days=Object.entries(result.jointDays||{}),other=result.otherSource;
+  if(!result.otherSourceCount&&!days.length)return;
+  const incomplete='Не удалось проверить полный список дат совместного учёта. Проверьте Excel заново.';
+  if(!other?.id||other.id===result.source.id||!other.name||!days.length||
+     days.length!==result.otherSourceCount||days.length>result.changedCount)throw Error(incomplete);
+  const groups=new Map();
+  for(const [day,reason] of days){
+   if(!validDate(day)||typeof reason?.manualColumns!=='boolean'||typeof reason.matchingFileOrData!=='boolean'||
+      typeof reason.replaces!=='boolean'||!(reason.manualColumns||reason.matchingFileOrData))throw Error(incomplete);
+   const why=[reason.manualColumns&&'столбцы выбраны вручную',reason.matchingFileOrData&&'совпадает файл или вклад за день'].filter(Boolean).join(', ');
+   const label=(reason.replaces?'Замена':'Добавление')+' · '+why;
+   if(!groups.has(label))groups.set(label,[]);
+   groups.get(label).push(day);
+  }
+  root.append(el('h3','Совместный учёт · дней: '+days.length),
+   el('p','Вклад «'+result.source.name+'» и сохранённый вклад «'+other.name+'» войдут в общий итог. Проверьте, что работы не будут учтены дважды.'));
+  for(const [label,dates] of groups)root.append(el('p',label+' — '+dates.sort().join(', ')));
+ }
  function renderPartsReview(result,dates){
   syncReplacement(result);
   const root=$('importPreview');root.replaceChildren(el('p','Источник: '+result.source.name),
@@ -1533,7 +1552,7 @@ function init(showConfirmation){
    'Суммы показаны только за первые '+result.sampleDays.length+' из '+result.reportCount+' дней.'+
    (result.replacementCount?' Проверка работ охватывает все дни замены.':'')));
   renderWorkReductions(root,result);
-  if(result.otherSourceCount)root.append(el('p','Тот же Excel уже использован для другого источника. Проверьте выбор перед сохранением.'));
+  renderJointDays(root,result);
   const quality=result.quality;
   if(quality.issues||quality.mismatch_reports||quality.relevant_source_issues)root.append(el('p','Есть замечания к качеству Excel. Их нужно подтвердить при сохранении.'));
   const legacy=result.legacyReplacement;
@@ -1575,8 +1594,8 @@ function init(showConfirmation){
  }
  $('inspectFile').addEventListener('click',()=>inspectWorkbook(false));
  async function inspectWorkbook(replaceLegacy){
-  if(importBusy||!sourcePath)return;importBusy=true;resetReview();importLock();const rev=UI.revision,ticket=sourceTicket,parameters=parameterTicket,epoch=generation;
-  const assertCurrent=()=>{if(epoch!==generation||ticket!==sourceTicket||UI.revision!==rev||parameters!==parameterTicket)throw Error('Данные или файл изменились. Проверьте Excel заново.');};
+  if(importBusy||!sourcePath)return;importBusy=true;resetReview();importLock();const rev=UI.revision,ticket=sourceTicket,parameters=parameterTicket,epoch=generation,workspace=workspaceState()?.workspace_token;
+  const assertCurrent=()=>{if(epoch!==generation||ticket!==sourceTicket||UI.revision!==rev||parameters!==parameterTicket||workspace!==workspaceState()?.workspace_token)throw Error('Данные или файл изменились. Проверьте Excel заново.');};
   try{
    const wide=$('importFormat').value==='daily-wide';
    await refreshRuleContext(sourcePath,rev);assertCurrent();
@@ -1593,7 +1612,7 @@ function init(showConfirmation){
    const dates=wide?[]:await api.nativeImportPeriods(options.kind,options.start,result.reportCount);
    assertCurrent();
    if(!wide&&(!Array.isArray(dates)||dates.length!==result.reportCount))throw Error('Некорректные даты наборов Excel.');
-   review=result;
+   review=result;reviewContext={workspace,rev};
    if(parts)renderPartsReview(result,dates);else renderReview(result,dates);
    sourceWasChecked=true;
    if(!parts&&uploadMode==='quality'&&$('qualitySource').value==='pending'){syncQualityPeriods();void loadQuality();}
@@ -1630,7 +1649,10 @@ function init(showConfirmation){
   const personalPeriod=personalPeriodReview();
   const replace=$('replaceExisting').checked;
   const parts=Boolean(review.source);
-  if(parts&&review.otherSourceCount>0&&!partsOther.checked){status('unifiedImportStatus','Подтвердите повторное использование Excel для другого источника.');return;}
+  if(parts&&(reviewContext?.rev!==UI.revision||reviewContext.workspace!==workspaceState()?.workspace_token||review.source.id!==partsSelect.value)){
+   resetReview('База, версия данных или источник изменились. Проверьте Excel заново.');return;
+  }
+  if(parts&&review.otherSourceCount>0&&!partsOther.checked){status('unifiedImportStatus','Подтвердите совместный учёт вкладов обоих источников.');return;}
   if((parts?review.replacementCount:review.conflicts?.replacements)>0&&!replace){
    status('unifiedImportStatus',parts?'Подтвердите замену вклада источника.':'Подтвердите найденные замены отчётов.');return;
   }
@@ -1672,7 +1694,7 @@ function init(showConfirmation){
    ].filter(([,n])=>Number.isSafeInteger(n)&&n>=0).map(([label,n])=>label+': '+n);
    const qualityNotice=hasWarnings?' с замечаниями к Excel?\n\n'+warningCounts.join('\n')+'\n\nСохранить с этими замечаниями':'';
    if(await window.confirm('Повторно проверить Excel и атомарно сохранить '+checked.review.reportCount+' '+reportNoun(checked.review.reportCount)+(checked.review.catalogEntries>0?' и новые названия из справочника Excel':'')+(workspaceState()?.mode==='shared'?' в общую базу':' в личную базу')+(parts?' · источник «'+checked.review.source.name+'»':'')+qualityNotice+'?'+legacyWarning)!==true){status('unifiedImportStatus','Сохранение отменено.');
-    cancelled=current();
+    cancelled=current();partsOther.checked=false;
     showOutcome('cancel','Сохранение отменено','Отчёты не записаны. Можно вернуться к результатам проверки.',
      [button('К результатам проверки',()=>{outcome.hidden=true;goToControl($('saveImport'));}),selectAnother()],false);return;}
    if(!current())throw Error('Данные, файл или параметры изменились. Проверьте Excel заново.');

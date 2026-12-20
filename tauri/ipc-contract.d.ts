@@ -1102,6 +1102,12 @@ export interface LegacyReplacementReview {
   missingSource: string;
 }
 
+export interface PartsJointDay {
+  manualColumns: boolean;
+  matchingFileOrData: boolean;
+  replaces: boolean;
+}
+
 export interface PartsImportReview {
   reviewToken: string;
   revision: number;
@@ -1111,6 +1117,8 @@ export interface PartsImportReview {
   changedCount: number;
   replacementCount: number;
   otherSourceCount: number;
+  otherSource?: PartsSource;
+  jointDays: Record<string, PartsJointDay>;
   quality: QualityCounts;
   sampleDays: Array<PartsDayReview>;
   workReductions: Record<string, Record<string, Record<string, [number, number]>>>;

@@ -18,6 +18,8 @@ fn review() -> PartsImportReview {
         changed_count: 2,
         replacement_count: 0,
         other_source_count: 0,
+        other_source: None,
+        joint_days: Default::default(),
         quality: QualityCounts {
             reports: 2,
             rows: 20,

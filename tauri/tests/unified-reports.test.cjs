@@ -1630,6 +1630,29 @@ test('daily replacement shows source-local reductions beyond sampled days and re
  assert.equal(calls.length,0);
 });
 
+test('joint consent covers unsampled days, distinguishes matches and rejects incomplete detail',async()=>{
+ const result={reviewToken:'d'.repeat(128),source:{id:'a',name:'Север'},otherSource:{id:'b',name:'Юг'},
+  reportCount:15,changedCount:2,replacementCount:0,otherSourceCount:2,quality:{},workReductions:{},
+  sampleDays:[{day:'2024-01-01',replaces:false,sourceAmount:20,combinedAmount:20}],
+  jointDays:{'2024-01-14':{manualColumns:false,matchingFileOrData:true,replaces:false},
+   '2024-01-15':{manualColumns:true,matchingFileOrData:false,replaces:false}}};
+ const ui=mount({chooseWideXlsx:async()=>'/tmp/parts.xlsx',nativePartsImportSources:async()=>[result.source,result.otherSource],
+  nativePartsImportPreview:async()=>result});
+ ui.window.sharedWorkspace={state:{mode:'shared',available:true,pending:false,report_parts:true,workspace_token:'parts',generation:2}};
+ ui.snapshot();
+ const n=ui.nodes;
+ await n.excelFile.click();n.importFormat.value='legacy';await n.importFormat.fire('change');await flush();
+ n.importType.value='day';await n.importType.fire('change');n.importWeek.value='2024-01-01';
+ n.f32ImportSource.value='a';await n.f32ImportSource.fire('change');await n.inspectFile.click();
+ assert.match(text(n.importPreview),/Север.*Юг.*совпадает файл или вклад за день.*2024-01-14.*вручную.*2024-01-15/);
+ assert.equal(n.saveImport.disabled,false);
+ n.f32ImportOtherSource.checked=true;
+ delete result.jointDays['2024-01-15'];await n.inspectFile.click();
+ assert.equal(n.saveImport.disabled,true);
+ assert.equal(n.f32ImportOtherSource.checked,false);
+ assert.match(n.unifiedImportStatus.textContent,/полный список дат/);
+});
+
 test('daily F-32 uses the reviewed source and ordinary weeks keep their existing command',async()=>{
  const calls=[];let conflict=false;
  const ui=mount({chooseWideXlsx:async()=>'/tmp/parts.xlsx',
@@ -1639,6 +1662,8 @@ test('daily F-32 uses the reviewed source and ordinary weeks keep their existing
    calls.push(['preview',args]);
    return {reviewToken:'c'.repeat(128),source:{id:args.sourceId,name:'Подрядчик'},reportCount:1,
     replacementCount:1,changedCount:1,otherSourceCount:1,quality:{},
+    otherSource:{id:'b',name:'Собственные работы'},
+    jointDays:{'2024-01-01':{manualColumns:true,matchingFileOrData:false,replaces:true}},
     workReductions:{'2024-01-01':{}},sampleDays:[{day:'2024-01-01',replaces:true,previousAmount:100,sourceAmount:130,combinedAmount:190}]};
   },nativePartsImportApply:async args=>{calls.push(['apply',args]);return {source:{id:'a',name:'Подрядчик'},changedCount:1};},
   nativeLegacyImportPreview:async (source,options)=>{calls.push(['ordinary',options.kind]);return {reviewToken:'a'.repeat(64),reportCount:1,rowCount:2};}});
@@ -1653,8 +1678,16 @@ test('daily F-32 uses the reviewed source and ordinary weeks keep their existing
  assert.match(ui.nodes.unifiedImportStatus.textContent,/без источника/);assert.equal(ui.nodes.saveImport.disabled,true);
  conflict=false;await ui.nodes.inspectFile.click();
  assert.match(text(ui.nodes.importPreview),/100.*130.*190/);
+ assert.match(text(ui.nodes.importPreview),/Собственные работы.*Замена.*столбцы выбраны вручную.*2024-01-01/);
+ assert.doesNotMatch(text(ui.nodes.importPreview),/Тот же Excel|совпадает файл/);
+ assert.equal(ui.nodes.f32ImportOtherSource.checked,false);
+ ui.nodes.f32ImportOtherSource.checked=true;
  source.value='b';await source.fire('change');assert.equal(ui.nodes.saveImport.disabled,true);
  source.value='a';await source.fire('change');await ui.nodes.inspectFile.click();
+ assert.equal(ui.nodes.f32ImportOtherSource.checked,false);
+ ui.nodes.f32ImportOtherSource.checked=true;await ui.nodes.saveImport.click();
+ assert.equal(calls.filter(([kind])=>kind==='apply').length,0);
+ ui.nodes.f32ImportOtherSource.checked=false;
  ui.nodes.replaceExisting.checked=true;await ui.nodes.saveImport.click();assert.equal(calls.filter(([kind])=>kind==='apply').length,0);
  ui.nodes.f32ImportOtherSource.checked=true;await ui.nodes.saveImport.click();
  const applied=calls.find(([kind])=>kind==='apply')[1];

@@ -349,17 +349,26 @@ fn part_content_hash(
 
 // Keep the same-file safeguard even when different mappings produce different rows.
 // A repacked copy can also match the other source by its converted facts alone.
-pub(super) fn matches_other_source(
+pub(super) fn other_source_for_day(
     conn: &Connection,
     part: &DayPart<'_>,
     content_sha256: &[u8],
-) -> Result<bool, String> {
+) -> Result<Option<(super::part_sources::PartsSource, bool)>, String> {
+    // F-32 has exactly two permanent slots. A date alone is not a file match.
     conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM daily_report_parts
-         WHERE day=?1 AND source_id<>?2 AND (file_sha256=?3 OR content_sha256=?4))",
+        "SELECT s.id,s.name,p.file_sha256=?3 OR p.content_sha256=?4
+         FROM daily_report_parts p JOIN report_data_sources s ON s.id=p.source_id
+         WHERE p.day=?1 AND p.source_id<>?2",
         params![part.day, part.source_id, &part.file_sha256, content_sha256],
-        |row| row.get(0),
+        |row| {
+            let source = super::part_sources::PartsSource {
+                id: row.get(0)?,
+                name: row.get(1)?,
+            };
+            Ok((source, row.get(2)?))
+        },
     )
+    .optional()
     .map_err(err)
 }
 
@@ -443,7 +452,9 @@ pub(super) fn apply_day_part_in_transaction(
     if unchanged {
         return Ok(PartChange::Unchanged);
     }
-    if !confirm_other_source && matches_other_source(tx, part, &content_sha256)? {
+    if !confirm_other_source
+        && other_source_for_day(tx, part, &content_sha256)?.is_some_and(|(_, matched)| matched)
+    {
         return Err(
             "Этот файл или эти данные уже загружены для другого источника за эту дату.".into(),
         );

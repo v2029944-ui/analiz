@@ -157,6 +157,11 @@ const CONFIRM: PartsImportConfirmation = PartsImportConfirmation {
     accept_quality: true,
 };
 
+const CONFIRM_BOTH: PartsImportConfirmation = PartsImportConfirmation {
+    accept_other_source: true,
+    ..CONFIRM
+};
+
 fn revision(runtime: &Runtime, token: &str) -> i64 {
     runtime
         .execute(Some(token), Access::PersonalOnly, Storage::revision)
@@ -336,7 +341,7 @@ fn personal_legacy_day_replacement_requires_exact_consent_and_preserves_b_on_a_u
                 path,
                 &[DAY],
                 id,
-                Some((&ready.review_token, &CONFIRM)),
+                Some((&ready.review_token, &CONFIRM_BOTH)),
             )
             .unwrap()
         };
@@ -443,7 +448,7 @@ fn preview_ab_large_history() {
                 &path,
                 &days,
                 &source.id,
-                Some((&review.review_token, &CONFIRM)),
+                Some((&review.review_token, &CONFIRM_BOTH)),
             )
             .unwrap();
             assert_eq!(saved.changed_count, 7);
@@ -568,7 +573,7 @@ fn preview_imports_both_sources_into_a_fresh_profile_and_reopens_filtered_totals
             &path,
             &[DAY, NEXT],
             &source.id,
-            Some((&review.review_token, &CONFIRM)),
+            Some((&review.review_token, &CONFIRM_BOTH)),
         )
         .unwrap();
         assert_eq!(saved.changed_count, 2);
@@ -624,7 +629,7 @@ fn replacement_preview_lists_reduced_works_only_for_the_selected_source() {
     };
     let save = |i: usize| {
         let preview = check(i, None);
-        check(i, Some((&preview.review_token, &CONFIRM)))
+        check(i, Some((&preview.review_token, &CONFIRM_BOTH)))
     };
     workbook(&file, &[&[[ORG, "2", "100"], ["Keep", "1", "70"], ["Gone", "1", "30"]]]);
     save(0);
@@ -748,7 +753,7 @@ fn personal_excel_applies_a_and_b_independently_and_preserves_the_pair_rules_aft
             file,
             &[day],
             id,
-            Some((&preview.review_token, &CONFIRM)),
+            Some((&preview.review_token, &CONFIRM_BOTH)),
         )
         .unwrap();
         assert_eq!(preview.changed_count, applied.changed_count);
@@ -771,6 +776,23 @@ fn personal_excel_applies_a_and_b_independently_and_preserves_the_pair_rules_aft
     );
     let rejected = invoke(&runtime, &lease, &token, &b, &[DAY], &sources[1].id, None).unwrap();
     assert_eq!(rejected.quality.issues, 1);
+    assert!(rejected.joint_days[DAY].manual_columns);
+    assert!(!rejected.joint_days[DAY].matching_file_or_data);
+    assert_eq!(rejected.other_source.as_ref().unwrap().id, sources[0].id);
+    let before = revision(&runtime, &token);
+    assert!(invoke(
+        &runtime,
+        &lease,
+        &token,
+        &b,
+        &[DAY],
+        &sources[1].id,
+        Some((&rejected.review_token, &CONFIRM))
+    )
+    .err()
+    .unwrap()
+    .contains("совместный учёт"));
+    assert_eq!(revision(&runtime, &token), before);
     let day = &rejected.sample_days[0];
     assert_eq!((day.source_amount, day.combined_amount), (Some(60.), None));
     assert!(day.source_incomplete_amount.is_none());
@@ -784,7 +806,7 @@ fn personal_excel_applies_a_and_b_independently_and_preserves_the_pair_rules_aft
     let unchanged = revision(&runtime, &token);
     let no_ack = PartsImportConfirmation {
         accept_quality: false,
-        ..CONFIRM
+        ..CONFIRM_BOTH
     };
     assert!(invoke(
         &runtime,
@@ -1406,7 +1428,7 @@ fn personal_source_rename_preserves_parts_and_rejects_old_context() {
             &file,
             &[DAY],
             id,
-            Some((&preview.review_token, &CONFIRM)),
+            Some((&preview.review_token, &CONFIRM_BOTH)),
         )
         .unwrap();
     }
