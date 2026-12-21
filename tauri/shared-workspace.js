@@ -482,7 +482,107 @@
 
   function transferMessage(message) {
     const output=node('personalTransferResult');
-    if(output)output.textContent=message;
+    if(output&&output.textContent!==message)output.textContent=message;
+  }
+
+  // A status read cannot prove what happened to an individual write. Keep the
+  // warning for this folder across filters, view changes and workspace tokens.
+  const unresolvedTransfers=new Map();
+  const transferFolder=()=>state?.mode==='shared'?state.folder:null;
+  const unresolvedTransfer=()=>unresolvedTransfers.get(transferFolder());
+  let checkedButton;
+
+  function validTransferReceipt(receipt,selection){
+    // TransferReceipt is exactly these three fields. An unexpected envelope
+    // (including a pending/error flag) is not a positive acknowledgement.
+    return receipt&&typeof receipt==='object'&&!Array.isArray(receipt)&&Object.keys(receipt).length===3&&
+      receipt.imported===selection.selectedIds.length&&Number.isSafeInteger(receipt.revision)&&
+      // Each inserted report advances storage_revision at least once.
+      receipt.revision>=selection.targetRevision+receipt.imported&&
+      typeof receipt.backupPath==='string'&&receipt.backupPath.trim()!=='';
+  }
+
+  function transferRefusal(error){
+    // Only explicit pre-write failures from prepare_transfer_batch and the
+    // revision checks. Never infer a rollback from a translated IPC error.
+    const reason=typeof error==='string'?error:error?.message;
+    if(reason==='Stale storage revision; refresh the selection.')return 'Данные изменились. Проверьте отчёты заново.';
+    if(typeof reason!=='string')return '';
+    if(reason.startsWith('Ничего не изменено. Отчёты для проверки:\n')||
+       (reason.startsWith('Отчёт ')&&reason.endsWith(' слишком велик для выборочного переноса (16 МиБ).'))||
+       (reason.startsWith('Некорректная структура отчёта ')&&reason.endsWith('.')))return statusMessage(reason);
+    return [
+      'Выберите от 1 до 25 отчётов за один перенос.',
+      'Недопустимые или повторяющиеся идентификаторы отчётов.',
+      'Некорректный тип или даты исходного отчёта.',
+      'Размер переносимых отчётов слишком велик.',
+      'Выбранные отчёты превышают 64 МиБ. Выберите меньше отчётов и повторите перенос.',
+      'Базы источника и назначения должны различаться.',
+      'База назначения изменилась во время создания резервной копии.',
+      'База назначения изменилась или содержит конфликт. Повторите предпросмотр.',
+      'Отчёт отсутствует в исходной базе. Повторите проверку.'
+    ].includes(reason)?reason:'';
+  }
+
+  async function readTransferStatus(issue){
+    let status;
+    try{status=accepted(await raw('shared_workspace_status'));}
+    catch{issue.readFailed=true;return;}
+    issue.readFailed=false;
+    try{await apply(status,true);}
+    catch{issue.refreshFailed=true;}
+  }
+
+  // Never leave Enter on an action that has just changed to acknowledgement.
+  function focusTransferWarning(issue){
+    const output=node('personalTransferResult');
+    if(issue===unresolvedTransfer()&&output?.getClientRects?.().length){
+      output.tabIndex=-1;
+      output.focus();
+    }
+  }
+
+  async function markTransferChecked(event){
+    const issue=unresolvedTransfer();
+    if(!issue||busy||saveInProgress()||state.pending||event?.detail>1)return;
+    if(issue.readFailed){
+      focusTransferWarning(issue);
+      busy=true;renderTransfer();
+      try{await readTransferStatus(issue);}
+      finally{busy=false;renderTransfer();}
+      return;
+    }
+    if(!state.available)return;
+    unresolvedTransfers.delete(transferFolder());
+    clearTransferReview();
+    renderTransfer();
+    transferMessage('Сверка отмечена. Для нового переноса проверьте отчёты заново.');
+    node('personalTransferPreview').focus?.();
+  }
+
+  function renderTransferCheck(panel,issue){
+    if(!issue){
+      if(checkedButton&&!checkedButton.hidden){checkedButton.hidden=true;transferMessage('');}
+      return;
+    }
+    if(!checkedButton||checkedButton.isConnected===false){
+      checkedButton=document.createElement('button');
+      checkedButton.id='personalTransferChecked';
+      checkedButton.type='button';
+      checkedButton.className='button secondary';
+      checkedButton.setAttribute('aria-describedby','personalTransferResult');
+      checkedButton.addEventListener('click',markTransferChecked);
+      panel.append(checkedButton);
+    }
+    checkedButton.hidden=false;
+    checkedButton.disabled=busy||saveInProgress()||state.pending||(!state.available&&!issue.readFailed);
+    checkedButton.textContent=issue.readFailed?'Проверить доступность базы':'Я сверил обе базы';
+    const step=state.pending?'Дождитесь подтверждения публикации.':
+      issue.readFailed?'Не удалось прочитать состояние базы. Проверьте доступность.':
+      !state.available?'Дождитесь подключения к общей базе.':
+      issue.refreshFailed?'Экран не обновился. Откройте «Базы данных» заново.':'Отметка о сверке не отправляет данные.';
+    transferMessage('Результат переноса неизвестен. '+issue.direction+' · отчётов: '+issue.count+'. '+
+      issue.warning+' Сверьте отчёты в обеих базах. '+step);
   }
 
   const transferFilterIds=['reportTransferDirection','reportTransferFrom','reportTransferTo'];
@@ -502,7 +602,9 @@
       node('personalTransferPreview').disabled=true;
       return;
     }
-    const available=Boolean(state.available&&!state.pending&&!busy&&!window.tauriOperations?.updating);
+    const issue=unresolvedTransfer();
+    renderTransferCheck(panel,issue);
+    const available=Boolean(!issue&&state.available&&!state.pending&&!busy&&!window.tauriOperations?.updating);
     const toPersonal=transferDirection()==='toPersonal';
     const previewButton=node('personalTransferPreview');
     previewButton.disabled=!available;
@@ -580,7 +682,7 @@
   }
 
   async function previewTransfer(pageIndex=0,resetSelection=false){
-    if(busy||state?.mode!=='shared'||!state.available||state.pending||
+    if(busy||unresolvedTransfer()||state?.mode!=='shared'||!state.available||state.pending||
        window.tauriOperations?.updating||window.tauriOperations?.saves)return;
     const token=state.workspace_token;
     const direction=transferDirection();
@@ -611,7 +713,7 @@
   }
 
   async function applyTransfer(){
-    if(busy||!transfer||!selectedTransferIds.size||
+    if(busy||unresolvedTransfer()||!transfer||!selectedTransferIds.size||
        state?.mode!=='shared'||!state.available||state.pending)return;
     const review=transfer;
     const {token,preview,direction}=review;
@@ -623,7 +725,8 @@
     // Entries selected on earlier pages were marked ready; Rust rechecks
     // every ID and both revisions before writing.
     busy=true;render();transferMessage('');
-    let confirmed=false;
+    const folder=transferFolder();
+    let dispatched=false;
     try{
       const checked=await raw('shared_workspace_transfer_preview',{
         workspaceToken:token,page:preview.pageIndex,direction,period:review.period,
@@ -635,34 +738,37 @@
         throw Error('Одна из баз изменилась. Повторите проверку.');
       }
       if(!await window.confirm('Добавить '+ids.length+' отчётов в '+target+' базу? '+source+' база сохранится. Перед переносом будет сохранена проверенная копия '+backupTarget+' базы.'))return;
-      confirmed=true;
       if(review!==transfer||token!==state?.workspace_token||state.pending||!state.available||
          window.tauriOperations?.updating||window.tauriOperations?.saves)return;
-      const receipt=await raw('shared_workspace_transfer_apply',{
-        workspaceToken:token,sourceRevision:preview.sourceRevision,
-        targetRevision:preview.targetRevision,selectedIds:ids,direction
-      });
+      const selection={workspaceToken:token,sourceRevision:preview.sourceRevision,
+        targetRevision:preview.targetRevision,selectedIds:ids,direction};
+      dispatched=true;
+      const receipt=await raw('shared_workspace_transfer_apply',selection);
+      if(!validTransferReceipt(receipt,selection))throw Error('Недостоверная квитанция переноса.');
       clearTransferReview();
       // Publication is already confirmed by Rust at this point. A failed UI
       // refresh must never be presented as a failed transfer or invite retries.
       let refreshError='';
       try{if(!toPersonal)await apply(await raw('shared_workspace_status'),true);}
-      catch(error){refreshError=' Не удалось обновить экран: '+statusMessage(error)+'. Откройте «Базы данных» повторно.';}
+      catch{refreshError=' Не удалось обновить экран. Откройте «Базы данных» повторно.';}
       transferMessage('Перенесено отчётов: '+receipt.imported+
         '. Резервная копия '+backupTarget+' базы: '+receipt.backupPath+
         '. '+source+' база сохранена без изменений.'+refreshError);
     }catch(error){
-      if(!confirmed){
+      if(!dispatched){
         transferMessage(statusMessage(error)+' Измените выбор или заново проверьте отчёты.');
         return;
       }
       clearTransferReview();
-      // A failed publication may already be staged in the private journal.
-      const publicationUncertain=!toPersonal&&/публикац|не подтвержден|синхрониз|сети/i.test(statusMessage(error));
-      transferMessage(statusMessage(error)+(publicationUncertain
-        ?' Не повторяйте перенос до проверки состояния публикации общей базы.'
-        :' Исправьте причину и заново проверьте отчёты перед переносом.'));
-      try{await apply(await raw('shared_workspace_status'),true);}catch{/* no connection: retain warning */}
+      const refusal=transferRefusal(error);
+      if(refusal){transferMessage(refusal);return;}
+      const issue={direction:toPersonal?'Из общей в личную':'Из личной в общую',count:ids.length,
+        warning:toPersonal?'Не повторяйте перенос до проверки личной базы.':
+          'Не повторяйте перенос до проверки состояния публикации общей базы.',readFailed:false};
+      unresolvedTransfers.set(folder,issue);
+      renderTransfer();
+      await readTransferStatus(issue);
+      if(document.activeElement===document.body)focusTransferWarning(issue);
     }finally{busy=false;render();schedule();}
   }
 

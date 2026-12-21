@@ -92,6 +92,8 @@ test('IPC checks accept Windows line endings and reject Rust or bridge contract 
 
  for(const [file,before,after] of [
   [declaration,'revision: number;','revision: string;'],
+  ['src-tauri/src/shared/shared_parts_import.rs', /#\[serde\(skip\)\]\s+pub watch_layout: [^\r\n]+,/, 'pub watch_layout: String,'],
+  ['src-tauri/src/shared/shared_parts_import.rs', 'pub review_token: String,', '#[serde(skip)]\r\n    pub review_token: String,'],
   [storage,wrapped,''],
   [worksheets,/rename\s*=\s*"dailyWide"/,'rename = "wideDaily"'],
   [indexPage,'structure_limit: usize => "structureLimit"','structure_limit: String => "structureLimit"'],

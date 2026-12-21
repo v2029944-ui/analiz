@@ -9,7 +9,7 @@
 
 [Инструкции Preview](PREVIEW.md) · [Проверки Windows](https://github.com/v2029944-ui/analiz/actions/workflows/tauri-windows.yml)
 
-Подготовленный [Preview 5 для Windows x64](https://github.com/v2029944-ui/analiz/releases/tag/tauri-preview-v2.0.0-preview.5) можно установить вручную. Установщик не подписан: сверяйте SHA-256 по приложенному `SHA256SUMS`. Выпуск предназначен для изолированного стенда с отдельной базой А/Б; он не включает автообновление и не заменяет подписанный промышленный выпуск. Первичные данные загружайте из Excel в пустую тестовую базу. Для воспроизведения сборки используйте [проверенный артефакт Analiz-Preview-unsigned](https://github.com/v2029944-ui/analiz/actions/runs/50653849253/artifacts/17378965429), сверив ревизию в `verification.json`.
+[Preview 6 для Windows x64](https://github.com/v2029944-ui/analiz/releases/tag/tauri-preview-v2.0.0-preview.6) устанавливается поверх Preview 5 вручную после резервного копирования. Сверьте SHA-256 с файлом `SHA256SUMS`. Для следующих версий в настройках нажмите «Проверить обновления». Канал Preview проверяет подпись Tauri и версию установщика. Подпись Windows Authenticode отсутствует. Используйте тестовый профиль А/Б.
 
 Материалы о 1.x ниже приведены для истории и не подтверждают возможности или результаты проверок 2.0.
 

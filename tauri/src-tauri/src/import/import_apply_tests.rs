@@ -1925,3 +1925,166 @@ fn ordinary_header_conflict_blocks_folder_write_and_duplicate_columns_never_doub
         }
     }
 }
+
+fn shared_period_store(root: &Path) -> Storage {
+    let mut store = Storage::new(root.join("store")).unwrap();
+    report_parts::migrate_v4(&mut store.connect().unwrap()).unwrap();
+    store.mark_parts_checkout().unwrap();
+    store
+}
+
+#[test]
+fn manual_period_reimport_mixed_batch_keeps_exact_ids_and_rolls_back() {
+    let root = tempfile::tempdir().unwrap();
+    let store = shared_period_store(root.path());
+    let source = root.path().join("multi.xlsx");
+    multi_period_fixture(&source, false);
+    let area = StageArea::open(root.path().join("stage")).unwrap();
+    let run = |weeks| {
+        let cancel = AtomicBool::new(false);
+        let mut stage = area.ingest(&source, Limits::default(), &cancel, |_| {}).unwrap();
+        let options = LegacyOptions {
+            period_dates: None,
+            sheet: "xl/worksheets/sheet1.xml".into(),
+            kind: "week".into(),
+            start: "2024-01-01".into(),
+            organizations: analiz_import_core::WideOptions::default().organizations,
+            mappings: Some(separate_blocks(weeks)),
+        };
+        stage.convert_legacy(&options, &cancel, |_| {}).unwrap();
+        let input = stage.prepare(&cancel, |_| {}).unwrap();
+        let preview = store.preview_import(&input)?;
+        store.apply_import(
+            &input,
+            &preview,
+            ImportConfirmation {
+                replace_exact: true,
+                ..Default::default()
+            },
+            &ImportJob::new(),
+            |_| {},
+        )
+    };
+    let one = run(1).unwrap();
+    let db = store.connect().unwrap();
+    let ids = || {
+        db.prepare("SELECT id FROM reports ORDER BY period_start")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    let first = ids();
+    db.execute_batch(
+        "CREATE TRIGGER fail_last BEFORE INSERT ON reports WHEN NEW.period_start='2024-01-15'
+         BEGIN SELECT RAISE(ABORT,'last period'); END;",
+    )
+    .unwrap();
+    assert!(run(3).unwrap_err().contains("last period"));
+    assert_eq!(ids(), first);
+    assert_eq!(store.revision().unwrap(), one.revision);
+    db.execute_batch("DROP TRIGGER fail_last").unwrap();
+    let mixed = run(3).unwrap();
+    assert_eq!((mixed.reports, mixed.rows, mixed.replaced), (2, 4, 0));
+    let saved = store.committed_import(&mixed.operation_id).unwrap().unwrap();
+    assert_eq!((saved.reports, saved.rows, saved.replaced), (2, 4, 0));
+    let all = ids();
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[0], first[0]);
+    let repeat = run(3).unwrap();
+    assert_eq!((repeat.reports, repeat.revision), (0, mixed.revision));
+    assert_eq!(ids(), all);
+}
+
+#[test]
+fn manual_period_reimport_checks_wide_diagnostics_and_real_changes() {
+    use super::import_wide_apply_tests::fixture_at;
+
+    let root = tempfile::tempdir().unwrap();
+    let store = shared_period_store(root.path());
+    let area = StageArea::open(root.path().join("stage")).unwrap();
+    let source = root.path().join("wide.xlsx");
+    let apply = |path: &Path| {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut stage = area.ingest(path, Limits::default(), &cancel, |_| {}).unwrap();
+        let options = analiz_import_core::WideOptions {
+            kind: "month".into(),
+            ..Default::default()
+        };
+        stage.convert_wide(&options, cancel.clone(), |_| {}).unwrap();
+        let input = stage.prepare(&cancel, |_| {}).unwrap();
+        let preview = store.preview_import(&input).unwrap();
+        store.apply_import(
+            &input,
+            &preview,
+            ImportConfirmation {
+                replace_exact: true,
+                accept_quality: true,
+                ..Default::default()
+            },
+            &ImportJob::new(),
+            |_| {},
+        )
+        .unwrap()
+    };
+    fixture_at(&source, 1, false, false, false, "2024-02-01", "Работа");
+    let first = apply(&source);
+    let repeat = apply(&source);
+    assert_eq!((repeat.reports, repeat.revision), (0, first.revision));
+    let renamed = root.path().join("different.xlsx");
+    fs::copy(&source, &renamed).unwrap();
+    assert_eq!(apply(&renamed).replaced, 1);
+    fixture_at(&renamed, 1, false, false, false, "2024-02-01", "Другая");
+    assert_eq!(apply(&renamed).replaced, 1);
+    assert_eq!(apply(&renamed).reports, 0);
+}
+
+#[test]
+fn manual_period_reimport_compares_the_entire_document_even_with_the_same_source_hash() {
+    let root = tempfile::tempdir().unwrap();
+    let store = shared_period_store(root.path());
+    let source = root.path().join("repeated.xlsx");
+    fixture(&source, 2);
+    let area = StageArea::open(root.path().join("stage")).unwrap();
+    let apply = || {
+        let input = prepared(&area, &source, "month", "2024-01-01");
+        let preview = store.preview_import(&input).unwrap();
+        store.apply_import(
+            &input,
+            &preview,
+            ImportConfirmation {
+                replace_exact: true,
+                ..Default::default()
+            },
+            &ImportJob::new(),
+            |_| {},
+        )
+        .unwrap()
+    };
+    assert_eq!(apply().reports, 1);
+    let db = store.connect().unwrap();
+    // Keep the workbook, native ID, receipt, source ownership and period fixed.
+    // Edit the stored document in place without reserializing unrelated fields.
+    for edit in [
+        "json_set(json,'$.rows[0].amount',1.0,'$.rows[1].amount',3.0)",
+        "json_set(json,'$.rows[0].amount',NULL)",
+        "json_set(json,'$.rows[0].amount',0.0)",
+        "json_set(json,'$.rows[0].organization','АВТО')",
+        "json_set(json,'$.rows[0]',json_extract(json,'$.rows[1]'),
+                         '$.rows[1]',json_extract(json,'$.rows[0]'))",
+        "json_set(json,'$.rows[0].source_row',4)",
+        "json_set(json,'$.sourceMapping.work_col',2)",
+        "json_set(json,'$.extra',1)",
+        "json_set(json,'$.issues[0]',json_object('type','new'))",
+    ] {
+        db.execute_batch(&format!(
+            "UPDATE reports SET json=CAST({edit} AS BLOB);
+             INSERT INTO report_source_ownership
+             SELECT id,source_name,json_extract(json,'$.desktopFolder'),'manual' FROM reports;"
+        ))
+        .unwrap();
+        assert_eq!(apply().replaced, 1, "{edit}");
+        assert_eq!(apply().reports, 0, "{edit}");
+    }
+}

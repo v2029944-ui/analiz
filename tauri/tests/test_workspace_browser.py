@@ -211,6 +211,123 @@ class Workspace(unittest.TestCase):
         self.open()
         self.assertEqual(read_cards(), original[2:] + original[:2])
 
+    def test_summary_actions_align_without_overlap(self):
+        self.open()
+        page = self.page
+        page.evaluate("document.fonts.ready")
+        for width in (720, 920, 921, 1320):
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 900})
+                actions = page.locator("#s1 .title-row button:visible")
+                expect(actions).to_have_count(2)
+                left, right = actions.evaluate_all("""buttons => buttons.map(button => {
+                    const {left, right, top, height} = button.getBoundingClientRect();
+                    return {left, right, top, height};
+                }).sort((a, b) => a.left - b.left)""")
+                self.assertGreaterEqual(right["left"] - left["right"], 6)
+                self.assertAlmostEqual(left["top"], right["top"], delta=0.5)
+                self.assertAlmostEqual(left["height"], right["height"], delta=0.5)
+                csv = page.locator("#s1 .data-card .card-heading button").bounding_box()
+                option = page.locator("#s1 label:has(#summaryPairedCsv)").bounding_box()
+                gap = option["x"] - csv["x"] - csv["width"]
+                self.assertGreaterEqual(gap, 6)
+                self.assertLessEqual(gap, 16)
+                self.assertAlmostEqual(
+                    option["y"] + option["height"] / 2,
+                    csv["y"] + csv["height"] / 2,
+                    delta=0.5,
+                )
+
+    def test_summary_table_first_and_reversible_order(self):
+        page = self.page
+        page.set_viewport_size({"width": 1320, "height": 900})
+        self.open()
+        page.evaluate("document.fonts.ready")
+        rows = page.locator("#s1 .data-card :is(tbody,tfoot) tr")
+        expect(rows).to_have_count(5)
+        expect(rows.last).to_contain_text("Итого")
+        self.assertTrue(rows.evaluate_all("""rows => rows.every(row =>
+          [...row.cells].every(cell => {
+            const r = cell.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= innerWidth &&
+              r.top >= 0 && r.bottom <= innerHeight &&
+              cell.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+          }))"""))
+        order = page.locator("#summaryOrder")
+        table = page.locator("#summaryResults > .data-card:first-child")
+        chart = page.locator("#summaryResults > #divisionChart:first-child")
+        expect(table).to_be_visible()
+        page.locator(".division-sort").first.click()
+        sorted_rows = rows.all_inner_texts()
+        count = page.locator(".plot-switch").get_by_role("button", name="Количество")
+        count.click()
+        order.press("Enter")
+        expect(order).to_be_focused()
+        expect(chart).to_be_visible()
+        expect(count).to_have_attribute("aria-pressed", "true")
+        self.assertEqual(rows.all_inner_texts(), sorted_rows)
+        self.assertEqual(page.evaluate("localStorage.getItem('analiz.summary.order')"), "chart")
+        self.open()
+        expect(chart).to_be_visible()
+        order.press("Space")
+        expect(table).to_be_visible()
+        self.open()
+        expect(table).to_be_visible()
+
+    def test_summary_invalid_and_unavailable_preference(self):
+        self.open()
+        page = self.page
+        page.evaluate("localStorage.setItem('analiz.summary.order', 'invalid')")
+        self.open()
+        table = page.locator("#summaryResults > .data-card:first-child")
+        expect(table).to_be_visible()
+        page.add_init_script("""{
+          for (const method of ['getItem', 'setItem']) {
+            const original = Storage.prototype[method];
+            Storage.prototype[method] = function(key, ...rest) {
+              if (key === 'analiz.summary.order') throw new DOMException('Blocked', 'SecurityError');
+              return original.call(this, key, ...rest);
+            };
+          }
+        }""")
+        self.open()
+        expect(table).to_be_visible()
+        page.locator("#summaryOrder").click()
+        expect(page.locator("#summaryResults > #divisionChart:first-child")).to_be_visible()
+        self.open()
+        expect(table).to_be_visible()
+
+    def test_summary_partial_amount_and_compact_focus(self):
+        page = self.page
+        page.add_init_script("""{
+          const invoke = __TAURI__.core.invoke;
+          __TAURI__.core.invoke = async (name, args) => {
+            const result = await invoke(name, args);
+            if (name === 'native_analysis_compare') result.summary.after.amount_missing_rows = 1;
+            return result;
+          };
+        }""")
+        self.open()
+        page.locator(".plot-switch button").first.focus()
+        page.set_viewport_size({"width": 720, "height": 530})
+        layout = page.locator("#summaryLayout")
+        expect(layout).to_be_focused()
+        expect(layout).to_be_in_viewport(ratio=1)
+        amount = page.locator('#s1 [data-metric="amount"]')
+        expect(amount).to_contain_text("Сравниваются известные суммы")
+        self.assertTrue(amount.evaluate("""card => {
+          const bounds = selector => {
+            const range = document.createRange();
+            range.selectNodeContents(card.querySelector(selector));
+            return range.getBoundingClientRect();
+          };
+          return bounds('.metric-name').right <= bounds('.metric-value').left;
+        }"""))
+        for key in ("Enter", "Space"):
+            layout.press(key)
+            expect(layout).to_be_focused()
+            expect(layout).to_be_in_viewport(ratio=1)
+
     def test_plot_switch_leaves_table_metric_unchanged(self):
         self.open()
         page = self.page
@@ -522,6 +639,15 @@ class Workspace(unittest.TestCase):
                     return a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom;
                 }""")
                 )
+                tabs = page.locator("#managementTabs button:visible")
+                self.assertGreater(tabs.count(), 0)
+                self.assertTrue(tabs.evaluate_all("""buttons => {
+                    const b = document.querySelector('#flash').getBoundingClientRect();
+                    return buttons.every(button => {
+                        const a = button.getBoundingClientRect();
+                        return a.bottom <= b.top || a.top >= b.bottom || a.right <= b.left || a.left >= b.right;
+                    });
+                }"""))
         page.locator("#backBtn").click(timeout=2000)
         expect(page.locator("#storage")).to_be_hidden()
 

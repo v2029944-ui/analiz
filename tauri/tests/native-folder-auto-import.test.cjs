@@ -6,7 +6,9 @@ const deferred=()=>{
  return promise;
 };
 function mount(options={}){
- const e={sourceAutoImport:{checked:false,events:{},addEventListener(k,v){this.events[k]=v;}},sourceAutoStatus:{}};
+ const element=()=>({children:[],events:{},append(...children){this.children.push(...children);},addEventListener(k,v){this.events[k]=v;},setAttribute(k,v){this[k]=v;},
+   set textContent(value){this.children=[];this.value=value;},get textContent(){return (this.value||'')+this.children.map(c=>c.textContent).join('');}});
+ const e={sourceAutoImport:{checked:false,events:{},addEventListener(k,v){this.events[k]=v;}},sourceAutoStatus:element()};
  const calls=[],events={},warnings=[];
  const preview={reviewToken:'a'.repeat(64),reportCount:1,conflicts:{new_reports:1,replacements:0,cross_type_overlaps:0},quality:{issues:0,invalid:0,skipped:0,mismatches:0,other_notices:0,mismatch_reports:0,source_issues:0,relevant_source_issues:0,deferred_source_issues:0}};
  const snapshot={folder:'\\\\?\\C:\\Excel',revision:1,files:[],rules:{}};
@@ -23,7 +25,7 @@ function mount(options={}){
  }};
  if(options.workspace)window.sharedWorkspace={state:options.workspace};
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../native-folder-auto-import.js'),'utf8'),{
-  window,document:{getElementById:k=>e[k]},console:{warn:(...args)=>warnings.push(args)},
+  window,document:{getElementById:k=>e[k],createElement:element},console:{warn:(...args)=>warnings.push(args)},
   setTimeout:options.setTimeout??setTimeout,clearTimeout:options.clearTimeout??clearTimeout,Date:options.Date??Date
  });
  const auto=window.nativeFolderAutoImport;
@@ -119,6 +121,70 @@ test('A/B stops on an uncertain commit and clears bindings on folder change',asy
  assert.equal(x.requests('reset').length,1);
  assert.equal(x.e.sourceAutoImport.disabled,true);
  assert.ok(!x.auto.partsFileName(x.snapshot.folder,x.item.name));
+});
+test('A/B counts every manual file and exposes every reason and action after a rescan',async()=>{
+ const x=await watched();await x.toggle(true);
+ const status=x.e.sourceAutoStatus;
+ for(const n of [0,5,6,7,6,5,0]){
+  x.result.files=Array.from({length:n},(_,i)=>({name:'<file'+i+'>.xlsx',label:'Б',state:'manual',reason:'Причина '+i,action:'Действие '+i}));
+  x.result.files.push({name:'ok.xlsx',label:'Б',state:'imported'});
+  await x.auto.updateSnapshot(x.snapshot);
+  assert.ok(status.textContent.includes('Требуют проверки '+n+' файлов'),status.textContent);
+  const button=status.children.find(c=>c.textContent==='Показать все');
+  assert.equal(!!button,n>5);
+  for(let i=0;i<7;i++)assert.equal(status.textContent.includes('<file'+i+'>.xlsx'),i<Math.min(n,5));
+  if(button)button.events.click();
+  for(let i=0;i<n;i++)assert.ok(status.textContent.includes('<file'+i+'>.xlsx — Причина '+i+'. Действие '+i));
+  if(button)status.children.find(c=>c.textContent==='Свернуть').events.click();
+ }
+});
+test('A/B lost IPC reply blocks re-enable until fresh manual review',async()=>{
+ const x=await watched();await x.toggle(true);
+ const send=x.api.nativePartsWatch;
+ x.api.nativePartsWatch=args=>args.action.kind==='scan'?Promise.reject(Error('lost')):send(args);
+ await x.auto.updateSnapshot(x.snapshot);
+ assert.match(x.e.sourceAutoStatus.textContent,/день.*источник.*ревизию/);
+ await x.toggle(true);
+ assert.equal(x.requests('enable').length,1);
+});
+test('A/B a folder timer cannot queue a second command behind a missing receipt',async()=>{
+ const x=await watched();await x.toggle(true);
+ const pending=deferred(),send=x.api.nativePartsWatch;
+ let scans=0;
+ x.api.nativePartsWatch=args=>{
+  if(args.action.kind!=='scan')return send(args);
+  scans++;return pending.result;
+ };
+ const first=x.auto.updateSnapshot(x.snapshot);
+ const second=x.auto.updateSnapshot(x.snapshot);
+ pending.resolve({...x.result,enabled:false,error:'Сверьте день, источник и ревизию'});
+ await Promise.all([first,second]);
+ assert.equal(scans,1);
+ assert.equal(x.auto.isEnabled(),false);
+});
+test('A/B expanding an old notice cannot reactivate a paused session',async()=>{
+ const x=await watched();await x.toggle(true);
+ x.result.files=Array.from({length:6},(_,i)=>({name:i+'.xlsx',state:'manual'}));
+ await x.auto.updateSnapshot(x.snapshot);
+ const pending=deferred(),send=x.api.nativePartsWatch;
+ x.api.nativePartsWatch=args=>args.action.kind==='pause'?pending.result:send(args);
+ const pause=x.toggle(false);
+ x.e.sourceAutoStatus.children.find(c=>c.textContent==='Показать все').events.click();
+ const enabled=x.auto.isEnabled();
+ pending.resolve({...x.result,enabled:false});
+ await pause;
+ assert.equal(enabled,false);
+});
+test('A/B a corrected file signalled during a successful read gets one fresh scan',async()=>{
+ const x=await watched();await x.toggle(true);
+ const pending=deferred(),send=x.api.nativePartsWatch;
+ let scans=0;
+ x.api.nativePartsWatch=args=>args.action.kind==='scan'&&++scans===1?pending.result:send(args);
+ const first=x.auto.updateSnapshot(x.snapshot);
+ x.auto.updateSnapshot(x.snapshot);x.auto.updateSnapshot(x.snapshot);
+ assert.equal(scans,1);
+ pending.resolve(x.result);await first;
+ assert.equal(scans,2);
 });
 test('background import defaults off and passes only selected-folder metadata to native IPC',async()=>{
  const x=mount();

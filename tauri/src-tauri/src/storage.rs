@@ -650,7 +650,12 @@ fn native_file_signature(meta: &fs::Metadata) -> String {
     signature
 }
 
-fn open_checked_folder_excel(path: &Path, expected_signature: &str) -> Result<fs::File, String> {
+pub const EXCEL_BUSY: &str = "Файл Excel занят другой программой.";
+
+pub fn open_checked_folder_excel(
+    path: &Path,
+    expected_signature: &str,
+) -> Result<fs::File, String> {
     let changed = "Файл Excel изменился или недоступен. Обновите список файлов.";
     let matches = |meta: &fs::Metadata| {
         meta.is_file()
@@ -678,7 +683,7 @@ fn open_checked_folder_excel(path: &Path, expected_signature: &str) -> Result<fs
         #[cfg(windows)]
         // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION are transient.
         if matches!(error.raw_os_error(), Some(32 | 33)) {
-            return "Файл Excel занят другой программой.".into();
+            return EXCEL_BUSY.into();
         }
         err(error)
     })?;
@@ -708,28 +713,79 @@ fn opened_file_path(file: &fs::File) -> Result<PathBuf, String> {
 }
 
 #[cfg(windows)]
-pub fn has_single_local_link(file: &fs::File) -> std::io::Result<bool> {
+#[repr(C)]
+struct HandleInformation {
+    attributes: u32,
+    times: [u32; 6],
+    volume: u32,
+    size: [u32; 2],
+    links: u32,
+    index: [u32; 2],
+}
+
+#[cfg(windows)]
+fn handle_information(file: &fs::File) -> std::io::Result<HandleInformation> {
     use std::os::windows::io::{AsRawHandle, RawHandle};
-    #[repr(C)]
-    struct FileInformation {
-        attributes: u32,
-        times: [u32; 6],
-        volume: u32,
-        size: [u32; 2],
-        links: u32,
-        index: [u32; 2],
-    }
     #[link(name = "kernel32")]
     extern "system" {
-        fn GetFileInformationByHandle(handle: RawHandle, info: *mut FileInformation) -> i32;
+        fn GetFileInformationByHandle(handle: RawHandle, info: *mut HandleInformation) -> i32;
     }
-    let mut info = std::mem::MaybeUninit::<FileInformation>::uninit();
+    let mut info = std::mem::MaybeUninit::<HandleInformation>::uninit();
     // Read the identity of this open file before trusting the archive path.
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
         return Err(std::io::Error::last_os_error());
     }
-    let info = unsafe { info.assume_init() };
+    Ok(unsafe { info.assume_init() })
+}
+
+#[cfg(windows)]
+pub fn has_single_local_link(file: &fs::File) -> std::io::Result<bool> {
+    let info = handle_information(file)?;
     Ok(info.links == 1 && info.attributes & 0x400 == 0)
+}
+
+// A session-local substitution check, never a durable workbook or database ID.
+#[derive(PartialEq, Eq)]
+pub struct WatchIdentity {
+    directory: (u64, u64),
+    file: (u64, u64),
+}
+
+pub fn watch_identity(file: &fs::File, folder: &Path) -> Result<WatchIdentity, String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let identity = |handle: &fs::File| {
+            let info = handle_information(handle).map_err(err)?;
+            if info.index == [0, 0] || info.attributes & 0x400 != 0 {
+                return Err("Не удалось проверить привязку файла или папки.".to_owned());
+            }
+            let index = (u64::from(info.index[0]) << 32) | u64::from(info.index[1]);
+            Ok((u64::from(info.volume), index))
+        };
+        // Read attributes only, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT.
+        let directory = fs::OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(0x02000000 | 0x00200000)
+            .open(folder)
+            .map_err(err)?;
+        Ok(WatchIdentity {
+            directory: identity(&directory)?,
+            file: identity(file)?,
+        })
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let directory = fs::symlink_metadata(folder).map_err(err)?;
+        let file = file.metadata().map_err(err)?;
+        Ok(WatchIdentity {
+            directory: (directory.dev(), directory.ino()),
+            file: (file.dev(), file.ino()),
+        })
+    }
+    #[cfg(not(any(windows, unix)))]
+    Err("Невозможно проверить привязку файла на этой платформе.".into())
 }
 
 #[cfg(windows)]
@@ -1393,7 +1449,6 @@ mod analytics_tests;
 #[cfg(test)]
 #[path = "import/import_wide_apply_tests.rs"]
 mod import_wide_apply_tests;
-
 #[cfg(test)]
 #[path = "management/management_tests.rs"]
 mod management_tests;

@@ -353,7 +353,14 @@ def _check_late_summary_and_trend(page, metric):
     expect(
         table.get_by_role("button", name="Скачать CSV страницы", exact=False).first
     ).to_be_visible()
-    table.get_by_role("button", name="Скачать CSV", exact=True).first.click()
+    export_page = table.locator(".table-export:visible").first
+    export_all = table.get_by_role("button", name="Скачать CSV", exact=True).first
+    expect(export_all).to_be_visible()
+    page_box, all_box = export_page.bounding_box(), export_all.bounding_box()
+    assert abs(page_box["y"] - all_box["y"]) <= 0.5
+    assert abs(page_box["height"] - all_box["height"]) <= 0.5
+    assert all_box["x"] - page_box["x"] - page_box["width"] >= 6
+    export_all.click()
     page.wait_for_function("dailyFixture.calls.some(c=>c.name==='reference_trend_csv')")
     chart = page.evaluate(
         "dailyFixture.calls.findLast(c=>c.name==='reference_trend_csv').args"

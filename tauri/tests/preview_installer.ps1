@@ -28,6 +28,9 @@ if (!$installer.WaitForExit(180000) -or $installer.ExitCode -ne 0 -or !(Test-Pat
 }
 python -c "import pathlib,sys; b=pathlib.Path(sys.argv[1]).read_bytes().lower(); sys.exit('Diagnostic or obsolete build') if any(x in b for x in (b'analiz_smoke_data_root',b'v2029944-ui/html-test')) else None" $exe
 if ($LASTEXITCODE) { throw 'Installed executable failed isolation checks' }
+node tauri/tests/preview-key.cjs $exe
+if ($LASTEXITCODE) { throw 'Wrong installed Preview key or channel' }
+$ordinaryHash = (Get-FileHash -LiteralPath $exe).Hash
 $document = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty),([System.Windows.Automation.ControlType]::Document)
 # Sample native updater connections on the disposable runner. No packet data,
 # addresses or unrelated process information is written to the artifact.
@@ -85,6 +88,47 @@ $uninstall = Start-Process -FilePath (Join-Path $dest 'uninstall.exe') -Argument
 if (!$uninstall.WaitForExit(180000) -or $uninstall.ExitCode -ne 0 -or (Test-Path -LiteralPath $exe)) {
     throw 'Could not isolate the subsequent diagnostic installation'
 }
+# Use the same disposable runner after the clean install and restart checks.
+# Start the published predecessor, seed a synthetic preference, then upgrade in place.
+$previous = Join-Path $env:RUNNER_TEMP 'preview5-setup.exe'
+$uri = 'https://github.com/v2029944-ui/analiz/releases/download/tauri-preview-v2.0.0-preview.5/Analiz_2.0.0-preview.5_x64-setup.exe'
+curl.exe --fail --location --retry 3 --max-time 90 --output $previous $uri
+if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $previous).Hash -ne 'a759723b2ac0daa1a358406697fbfe94fec60fff0d4e8204f5eb151c203e33ac') {
+    throw 'Published Preview 5 could not be verified'
+}
+foreach ($package in @($previous, $setup)) {
+    $install = Start-Process -FilePath $package -ArgumentList "/S /D=$dest" -WindowStyle Hidden -PassThru
+    if (!$install.WaitForExit(180000) -or $install.ExitCode -ne 0) { throw 'Preview upgrade installation failed' }
+    $new = $package -eq $setup
+    if (((Get-FileHash -LiteralPath $exe).Hash -eq $ordinaryHash) -ne $new) { throw 'Unexpected installed binary' }
+    $app = Start-Process -FilePath $exe -WorkingDirectory $dest -PassThru
+    try {
+        $ready = $false
+        for ($i = 0; $i -lt 240; $i++) {
+            Start-Sleep -Milliseconds 250
+            $app.Refresh()
+            if ($app.HasExited) { throw 'Unexpected exit during upgrade check' }
+            if ($app.MainWindowHandle -eq [IntPtr]::Zero -or !(Test-Path -LiteralPath $db)) { continue }
+            $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+            if ($window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $document)) { $ready = $true; break }
+        }
+        if (!$ready -or (Test-Path -LiteralPath $legacy)) { throw 'Preview upgrade did not open the expected profile' }
+        Start-Sleep -Seconds 3
+        if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000) -or $app.ExitCode -ne 0) { throw 'Exit during upgrade failed' }
+    } finally {
+        if (!$app.HasExited) { Stop-Process -Id $app.Id -Force }
+    }
+    if (!$new) {
+        python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('INSERT INTO kv(name,json) VALUES (?,?)',('preview-upgrade-probe','12345')); c.commit(); c.close()" $db
+    } else {
+        python -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); ok=c.execute('PRAGMA integrity_check').fetchall()==[('ok',)] and c.execute('SELECT json FROM kv WHERE name=?',('preview-upgrade-probe',)).fetchone()==('12345',); c.close(); sys.exit(0 if ok else 1)" $db
+    }
+    if ($LASTEXITCODE) { throw 'Preview settings or SQLite integrity check failed' }
+}
+$uninstall = Start-Process -FilePath (Join-Path $dest 'uninstall.exe') -ArgumentList "/S _?=$dest" -WindowStyle Hidden -PassThru
+if (!$uninstall.WaitForExit(180000) -or $uninstall.ExitCode -ne 0 -or (Test-Path -LiteralPath $exe)) { throw 'Upgrade uninstall failed' }
+if ($hash -ne (Get-FileHash -LiteralPath $setup).Hash) { throw 'Installer changed during upgrade' }
+Write-Host "Preview 5 to $($config.version) upgrade retained a synthetic SQLite preference"
 "$hash  setup.exe" | Set-Content -Encoding ASCII (Join-Path $dir 'SHA256SUMS')
 [ordered]@{
     repository=$env:GITHUB_REPOSITORY
@@ -94,6 +138,8 @@ if (!$uninstall.WaitForExit(180000) -or $uninstall.ExitCode -ne 0 -or (Test-Path
     model=$config.plugins.analiz.dataModel
     launches=2
     nativeTcpSamples=$observations
+    upgradeFrom="2.0.0-preview.5"
+    previewKeyVerified=$true
     installerSha256=$hash
     diagnostic=$false
     signed=$false

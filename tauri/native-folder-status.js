@@ -123,6 +123,8 @@ function displayFolder(path){
   return /^[a-z]:/i.test(rest)?rest:path;
 }
 function describeFile(file){
+ const issue=window.nativeFolderAutoImport?.partsFileIssue?.(folder,file.name);
+ if(issue)return issue;
  if(file.nativeTooLarge??file.tooLarge)return 'Превышен предел нативного импорта (100 МиБ)';
  if(!file.nativeSignature)return 'Файл недоступен для проверки';
  const source=window.nativeFolderAutoImport?.partsFileName?.(folder,file.name);

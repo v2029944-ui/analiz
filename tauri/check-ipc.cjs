@@ -338,13 +338,27 @@ function structDeclaration(name, file, direction = 'Serialize', configuration) {
   let extendsClause = '';
   let optional = false;
   let omitNull = false;
+  let skipped = false;
   // rustfmt may wrap a long serde attribute over several lines. Keep every
   // argument for the strict attribute checks below.
   const body = definition[2].replace(/#\[serde\(([^()[\]]*)\)\]/g, (_, args) =>
     '#[serde(' + args.trim().replace(/\s*\n\s*/g, ' ') + ')]');
   for (const line of body.trim().split('\n').map(line => line.trim())) {
     if (line.startsWith('//')) continue;
+    // Only a standalone serde(skip) on one response field omits it from IPC.
+    // Reject stacked attributes and a dangling skip instead of hiding the next field.
+    if (skipped) {
+      if (!/^(?:pub )?\w+: (?:[\w<> ,;[\]]|::)+,$/.test(line)) {
+        throw new Error(`Unsupported serde declaration for ${name}: ${line}`);
+      }
+      skipped = false;
+      continue;
+    }
     const serde = compactAttribute(line);
+    if (direction === 'Serialize' && serde === '#[serde(skip)]' && !flatten && !rename && !optional) {
+      skipped = true;
+      continue;
+    }
     if (direction === 'Serialize' && serde === '#[serde(flatten)]') {
       flatten = true;
       continue;
@@ -382,6 +396,7 @@ function structDeclaration(name, file, direction = 'Serialize', configuration) {
     optional = false;
     omitNull = false;
   }
+  if (skipped) throw new Error(`Dangling serde skip for ${name}`);
   return interfaceDeclaration(name + extendsClause, fields);
 }
 

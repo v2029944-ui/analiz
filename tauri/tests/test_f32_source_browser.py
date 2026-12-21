@@ -33,6 +33,7 @@ fixture = (
 extra = r"""
 const oldInvoke=window.__TAURI__.core.invoke.bind(window.__TAURI__.core);
 const parts=window.partsFixture={mode:'shared',available:true,pending:false,report_parts:true,folder:'/fixture/team',generation:2,workspace_token:'fixture',calls:[],names:['Подрядчик','Собственные работы'],conflict:false,selectedPath:'/fixture/a.xlsx',confirm:true};
+let reviewed;
 window.__TAURI__.core.invoke=async (cmd,args={})=>{
  if(cmd==='native_import_form')return window.importFixture.nativeImportForm(args.form);
  if(cmd==='native_import_periods')return window.importFixture.nativeImportPeriods(args.kind,args.start,args.count);
@@ -46,20 +47,31 @@ window.__TAURI__.core.invoke=async (cmd,args={})=>{
  if(cmd==='native_parts_import_preview'){
    if(args.source==='/fixture/wide-invalid.xlsx')throw Error('Проверьте столбцы Excel.');
    const day=args.options.kind==='wide'?(args.source==='/fixture/wide-rest.xlsx'?'2024-01-07':'2024-01-06'):args.options.options.start;
-   if(args.replaceLegacy)return {
+   // The native Apply rechecks the plan and returns a complete PartsImportReview.
+   const preview=plan=>{
+     reviewed={source:args.source,plan:{...plan,revision:fixture.revision,sourceName:args.source.split('/').pop()}};
+     return structuredClone(reviewed.plan);
+   };
+   if(args.replaceLegacy)return preview({
     reviewToken:'e'.repeat(128),source:{id:args.sourceId,name:parts.names[0]},reportCount:1,
     replacementCount:0,otherSourceCount:0,changedCount:1,quality:{},
     sampleDays:[{day,replaces:false,sourceAmount:null,sourceIncompleteAmount:{knownAmount:100},
        combinedAmount:null,combinedIncompleteAmount:{knownAmount:100}}],
     legacyReplacement:{reportId:'legacy-day',day,previousAmount:null,activeAmount:null,missingSource:parts.names[1]},
     legacyPreviousIncompleteAmount:{knownAmount:160}
-   };
+   });
    if(parts.conflict&&day==='2024-01-06')throw Error('2024-01-06: За эту дату уже есть дневной отчёт без источника.');
-   return {reviewToken:'f'.repeat(128),source:{id:args.sourceId,name:parts.names[args.sourceId==='a'?0:1]},reportCount:1,replacementCount:1,otherSourceCount:1,changedCount:1,quality:{},
+   return preview({reviewToken:'f'.repeat(128),source:{id:args.sourceId,name:parts.names[args.sourceId==='a'?0:1]},reportCount:1,replacementCount:1,otherSourceCount:1,changedCount:1,quality:{},
     otherSource:{id:args.sourceId==='a'?'b':'a',name:parts.names[args.sourceId==='a'?1:0]},
-    jointDays:{[day]:{manualColumns:false,matchingFileOrData:true,replaces:true}},workReductions:{[day]:{"Север":{"Снятая работа":[1,0]}}},sampleDays:[{day,replaces:true,previousAmount:100,sourceAmount:130,combinedAmount:190}]};
+    jointDays:{[day]:{manualColumns:false,matchingFileOrData:true,replaces:true}},workReductions:{[day]:{"Север":{"Снятая работа":[1,0]}}},sampleDays:[{day,replaces:true,previousAmount:100,sourceAmount:130,combinedAmount:190}]});
  }
- if(cmd==='native_parts_import_apply'){parts.generation++;fixture.revision++;return {source:{id:'a',name:parts.names[0]},changedCount:1};}
+ if(cmd==='native_parts_import_apply'){
+   if(!reviewed||args.source!==reviewed.source||args.sourceId!==reviewed.plan.source.id||
+      args.reviewToken!==reviewed.plan.reviewToken||fixture.revision!==reviewed.plan.revision)
+     throw Error('Stale or mismatched review');
+   const result=structuredClone(reviewed.plan);
+   reviewed=null;parts.generation++;fixture.revision++;return result;
+ }
  if(cmd==='native_import_sheets')return [{name:'Дни',component:'xl/worksheets/sheet1.xml'}];
  if(cmd==='native_legacy_import_sheets')return ['xl/worksheets/sheet1.xml'];
  if(cmd==='native_legacy_import_preview')return {reviewToken:'a'.repeat(64),reportCount:1,rowCount:1,conflicts:{},quality:{}};
@@ -304,6 +316,7 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
         and replacement["reviewToken"] == "e" * 128
     )
     assert page.evaluate("partsFixture.backupPickers") == 2
+    expect(page.get_by_role("heading", name="Отчёты сохранены")).to_be_visible()
     print(
         "Prepared Chromium: legacy and wide day conflicts, replacement totals, optional copy, cancellation and confirmation passed"
     )

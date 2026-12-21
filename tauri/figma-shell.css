@@ -34,8 +34,6 @@
   --figma-compact-metric-rule-inset: 17px;
   --figma-compact-rule-height: 1px;
   --figma-compact-filter-width: 188px;
-  --figma-compact-filter-top: 18px;
-  --figma-compact-filter-end: 10px;
   --figma-compact-table-heading-height: 40px;
   --figma-compact-table-offset: 70px;
   --figma-metric-weight: 600;
@@ -115,6 +113,8 @@
     line-height: var(--figma-line);
     margin: 0;
   }
+  #refRoot #s1:not(:has(.division-plot)) #summaryOrder,
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) #summaryOrder { display: none; }
   #refRoot #s1 .summary-actions { align-self: start; margin-top: var(--figma-gap-xs) }
 
 
@@ -481,6 +481,15 @@
     #refRoot #s1:not([data-full-summary]) .data-card tbody tr:nth-child(even) { background: var(--field-bg); }
     #refRoot #s2 .table-tools { grid-template-columns: minmax(0,1fr); gap: var(--figma-gap-sm) }
   }
+  /* Leave the amount and its label on one row, with the explanation below. */
+  @media (max-width:920px) {
+    #refRoot #s1:not([data-full-summary]) .metric-card:has(.metric-delta > .mut:not(.metric-base)) {
+      grid-template-columns: minmax(0,1fr) auto;
+    }
+    #refRoot #s1:not([data-full-summary]) .metric-delta:has(> .mut:not(.metric-base)) {
+      grid-column: 1 / -1;
+    }
+  }
   @media (max-width:560px) {
     #refRoot #s1 .title-row { flex-wrap: wrap }
     #refRoot #s1 .summary-actions { margin-top: 0 }
@@ -518,12 +527,11 @@
     }
     #refRoot #s1:not([data-full-summary]) .result-grid { margin-block-start: -4px; }
     #refRoot #s1:not([data-full-summary]) .data-card tfoot { display: none; }
-    #refRoot #s1:not([data-full-summary]) .title-row { position: relative; padding-inline-end: var(--figma-compact-filter-width); }
+    #refRoot #s1:not([data-full-summary]) .title-row > div:first-child { flex: 1 1 14rem; min-width: 0; }
+    #refRoot #s1:not([data-full-summary]) :is(.summary-actions,#summaryFilters) { align-self: center; margin-block: 0; }
     #refRoot #s1:not([data-full-summary]) #summaryFilters {
-      position: absolute;
-      inset: var(--figma-compact-filter-top) var(--figma-compact-filter-end) auto auto;
-      inline-size: var(--figma-compact-filter-width);
-      min-height: var(--figma-field-height);
+      max-inline-size: var(--figma-compact-filter-width);
+      min-height: 36px;
       text-decoration: underline;
       font-weight: 400;
     }

@@ -119,6 +119,9 @@ pub struct PartsJointDay {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PartsImportReview {
+    // Native session guard only. Never send these fingerprints to the UI or wire.
+    #[serde(skip)]
+    pub watch_layout: std::collections::BTreeSet<[u8; 32]>,
     pub review_token: String,
     pub revision: i64,
     pub source: PartsSource,
@@ -494,6 +497,7 @@ impl WorkbookReview<'_> {
             );
         }
         let mut review = PartsImportReview {
+            watch_layout: Default::default(),
             review_token: String::new(),
             revision,
             source,
@@ -566,6 +570,23 @@ impl WorkbookReview<'_> {
                 .iter()
                 .map(|row| row.organization.as_str())
                 .collect();
+            if matches!(self.options, PartsWorkbook::Wide { .. }) {
+                // Compare actual sheet components and coverage, including auto-selected
+                // sheets. Dates and their column pairs may grow with each new day.
+                let mut layout = Sha256::new();
+                serde_json::to_writer(
+                    &mut layout,
+                    &(
+                        &report.info.sheet,
+                        &report.sheet_name,
+                        report.info.mapping.header_row,
+                        report.info.mapping.work_col,
+                        &names,
+                    ),
+                )
+                .map_err(err)?;
+                review.watch_layout.insert(layout.finalize().into());
+            }
             let part = DayPart {
                 day,
                 source_id: self.selected_id,

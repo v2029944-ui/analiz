@@ -1,1 +1,14 @@
-{}
+{
+  "totals.png": [
+    "c3c7729b0053d237636bc6011eb5548d20f4979728c96e21cdedc1c166eacc64",
+    "156147578282a7bd692c14c7a7f706ade8c004e05896429cd402d9f8888607ee"
+  ],
+  "dynamics.png": [
+    "3431d1fad03dfea49c6be1412fcfbf12e85d47aaf8c083987c9f037fca04b918",
+    "ab4837b5ebe7a53b1ddfb668c3ba627b5ac0c823f2748d8b55af0e2302cb48bf"
+  ],
+  "coincident-lines.png": [
+    "328d4d4dc813bd09ee62012b018fab43d85ce10c3fcc34d0cf97cbc242f1cbd8",
+    "24d5cf87529d24007aa790fb5f06ac5b6cccc668c37351f1de9987faaf06e6d8"
+  ]
+}

@@ -1,6 +1,8 @@
 //! Session-only auto-import for manually reviewed Preview workbooks.
 //! Only the native side retains paths, signatures, and import options.
 use super::*;
+use crate::storage::{open_checked_folder_excel, watch_identity, WatchIdentity, EXCEL_BUSY};
+use std::time::Duration;
 
 #[cfg(test)]
 #[path = "parts_watch/tests.rs"]
@@ -50,6 +52,8 @@ pub struct PartsWatchFile {
     pub name: String,
     pub label: String,
     pub state: Option<String>,
+    pub reason: Option<String>,
+    pub action: Option<String>,
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
@@ -76,9 +80,32 @@ struct ListedFile {
 }
 
 struct Binding {
+    layout: std::collections::BTreeSet<[u8; 32]>,
+    identity: Option<WatchIdentity>,
     source: String,
     source_id: String,
     options: PartsWorkbook,
+}
+
+type Issue = (&'static str, &'static str);
+const REBIND: Issue = (
+    "Изменились файл, папка, лист или подразделение",
+    "Выключите автоимпорт, проверьте книгу и задайте правило заново.",
+);
+const CHANGED: Issue = ("Файл, источник или база изменились", "Проверьте файл и источник вручную.");
+const UNCERTAIN: Issue = ("Результат записи неизвестен", "Сверьте день, источник и ревизию в базе до включения автоимпорта.");
+const BUSY: Issue = ("Файл занят после трёх попыток", "Закройте книгу и проверьте её вручную.");
+
+fn review_issue(review: &PartsImportReview) -> Issue {
+    if review.replacement_count > 0 || review.legacy_replacement.is_some() {
+        ("Замена сохранённого дня", "Откройте файл и подтвердите замену вручную.")
+    } else if review.other_source_count > 0 {
+        ("На дату есть другой источник", "Проверьте совместный учёт вручную.")
+    } else if review.report_count == 0 {
+        ("Нет дневных отчётов", "Проверьте лист и заголовки дат.")
+    } else {
+        ("Есть замечания к импорту", "Откройте файл для проверки замечаний.")
+    }
 }
 
 struct Entry {
@@ -86,6 +113,7 @@ struct Entry {
     label: String,
     signature: String,
     state: Option<&'static str>,
+    issue: Option<Issue>,
 }
 
 #[derive(Default)]
@@ -98,7 +126,7 @@ struct Session {
 }
 
 impl Session {
-    fn status(&self, imported: usize, error: Option<String>) -> PartsWatchStatus {
+    fn status(&self, imported: usize) -> PartsWatchStatus {
         let files = self
             .files
             .iter()
@@ -106,6 +134,8 @@ impl Session {
                 name: name.clone(),
                 label: entry.label.clone(),
                 state: entry.state.map(str::to_owned),
+                reason: entry.issue.map(|(reason, _)| reason.to_owned()),
+                action: entry.issue.map(|(_, action)| action.to_owned()),
             })
             .collect();
         PartsWatchStatus {
@@ -113,7 +143,8 @@ impl Session {
             enabled: self.enabled,
             files,
             imported,
-            error,
+            error: self.files.iter().find(|(_, e)| e.issue == Some(UNCERTAIN))
+                .map(|(name, _)| format!("Автоимпорт остановлен. Проверьте результат записи «{name}». {}", UNCERTAIN.1)),
         }
     }
 
@@ -136,6 +167,18 @@ pub struct PartsWatcher {
 }
 
 trait Workbooks {
+    fn wait(&self, delay: Duration) {
+        std::thread::sleep(delay);
+    }
+    fn source_matches(&self, binding: &Binding, label: &str) -> bool;
+    fn open(&self, context: &Context) -> Result<Option<std::fs::File>, String> {
+        self.registration_file(context)
+    }
+    fn registration_file(&self, context: &Context) -> Result<Option<std::fs::File>, String> {
+        let path = Path::new(&context.folder).join(&context.name);
+        open_checked_folder_excel(&path, &context.native_signature).map(Some)
+    }
+
     fn listing(&self) -> Result<Listing, String>;
     fn context(&self, source: &str) -> Result<Context, String>;
     fn review(
@@ -153,6 +196,25 @@ struct Excel<'a> {
 }
 
 impl Workbooks for Excel<'_> {
+    fn source_matches(&self, binding: &Binding, label: &str) -> bool {
+        let Ok(status) = self.runtime.status() else {
+            return false;
+        };
+        if status.workspace_token != self.workspace || !status.available || status.pending
+            || status.parts_folder_available != Some(true) {
+            return false;
+        }
+        let sources = if status.personal_excel {
+            self.runtime.personal_excel_sources(
+                &self.app.state::<crate::storage::AppRestoreLock>(), self.workspace)
+        } else {
+            self.runtime.parts_import_sources(self.workspace)
+        };
+        sources.is_ok_and(|list| {
+            list.iter().any(|s| s.id == binding.source_id && s.name == label)
+        })
+    }
+
     fn listing(&self) -> Result<Listing, String> {
         let listing = self.runtime.poll_excel_folder(Some(self.workspace))?;
         serde_json::from_value(listing).map_err(|error| error.to_string())
@@ -183,6 +245,7 @@ impl Workbooks for Excel<'_> {
             source,
             options,
             source_id,
+            ..
         } = binding;
         if status.personal_excel {
             let input = WorkbookInput {
@@ -271,7 +334,9 @@ impl PartsWatcher {
                 "Проверьте дневной файл с датами в заголовках и выберите источник заново.".into(),
             );
         }
-        let binding = Binding {
+        let mut binding = Binding {
+            layout: Default::default(),
+            identity: None,
             source,
             source_id,
             options: PartsWorkbook::Wide { options },
@@ -284,6 +349,11 @@ impl PartsWatcher {
         {
             return Err(STALE.into());
         }
+        // Hold the verified file through the manual review, just as during apply.
+        let guard = files.registration_file(&context)?;
+        binding.identity = guard.as_ref()
+            .map(|file| watch_identity(file, Path::new(&context.folder)))
+            .transpose()?;
         // Recreate the manual review. A modified rule must never silently follow
         // a different sheet, source, or revision of the selected file.
         let review = files.review(&binding, None)?;
@@ -295,6 +365,7 @@ impl PartsWatcher {
         {
             return Err(STALE.into());
         }
+        binding.layout = review.watch_layout;
         let mut session = self.session()?;
         if session.enabled
             || epoch != session.epoch
@@ -314,9 +385,67 @@ impl PartsWatcher {
                 signature,
                 label: review.source.name,
                 state: None,
+                issue: None,
             },
         );
-        Ok(session.status(0, None))
+        Ok(session.status(0))
+    }
+
+    // The queue owns this scan, but pause/reset can invalidate its epoch while
+    // sleeping. Never sleep under the session lock or retry the apply path.
+    fn preview(
+        &self,
+        files: &impl Workbooks,
+        epoch: u64,
+        binding: &Arc<Binding>,
+        label: &str,
+        context: &Context,
+    ) -> Result<(PartsImportReview, Option<std::fs::File>), Issue> {
+        for attempt in 0..=2 {
+            if attempt != 0 {
+                files.wait(Duration::from_secs(3));
+            }
+            let active = || self.session().is_ok_and(|s| {
+                s.enabled && s.epoch == epoch && s.files.get(&context.name)
+                    .is_some_and(|e| Arc::ptr_eq(&e.binding, binding) && e.signature == context.native_signature)
+            });
+            if !active() || !files.source_matches(binding, label)
+                || files.context(&binding.source).as_ref() != Ok(context) || !active() {
+                return Err(CHANGED);
+            }
+            // Keep the checked read handle through apply. Only a sharing/lock
+            // violation at open qualifies, never an error from the parser or DB.
+            let guard = match files.open(context) {
+                Ok(file) => file,
+                Err(reason) if reason == EXCEL_BUSY => continue,
+                Err(_) => return Err(("Файл недоступен", "Проверьте доступ к книге вручную.")),
+            };
+            if !active() {
+                return Err(CHANGED);
+            }
+            let identity = guard.as_ref()
+                .map(|file| watch_identity(file, Path::new(&context.folder)))
+                .transpose()
+                .map_err(|_| REBIND)?;
+            if binding.identity != identity {
+                return Err(REBIND);
+            }
+            let review = files.review(binding, None).map_err(|_| (
+                "Не удалось проверить книгу", "Проверьте формат, лист и даты вручную."
+            ))?;
+            if review.revision != context.revision || review.source.id != binding.source_id
+                || review.source.name != label || files.context(&binding.source).as_ref() != Ok(context) {
+                return Err(CHANGED);
+            }
+            if review.watch_layout != binding.layout {
+                return Err(REBIND);
+            }
+            if !eligible(&review, &binding.source_id) {
+                return Err(review_issue(&review));
+            }
+            return Ok((review, guard));
+        }
+        Err(BUSY)
     }
 
     fn scan(
@@ -334,6 +463,9 @@ impl PartsWatcher {
                 || (!session.enabled && enable.is_none())
             {
                 return Err(STOPPED.into());
+            }
+            if session.files.values().any(|entry| entry.issue == Some(UNCERTAIN)) {
+                return Ok(session.status(0));
             }
             session.folder.clone().ok_or(STALE)?
         };
@@ -353,9 +485,8 @@ impl PartsWatcher {
         }
 
         let mut imported = 0;
-        let mut error = None;
         for file in listing.files {
-            let binding = {
+            let (binding, label) = {
                 let mut session = self.session()?;
                 if epoch != session.epoch {
                     break;
@@ -363,15 +494,20 @@ impl PartsWatcher {
                 let Some(entry) = session.files.get_mut(&file.name) else {
                     continue;
                 };
-                if entry.signature == file.native_signature {
+                if entry.issue == Some(REBIND) || entry.signature == file.native_signature {
                     continue;
                 }
                 entry.signature.clone_from(&file.native_signature);
                 entry.state = Some("manual");
-                if file.native_too_large || file.native_signature.is_empty() {
+                entry.issue = Some(CHANGED);
+                if file.native_too_large {
+                    entry.issue = Some(("Книга больше 100 МиБ", "Уменьшите размер книги."));
                     continue;
                 }
-                Arc::clone(&entry.binding)
+                if file.native_signature.is_empty() {
+                    continue;
+                }
+                (Arc::clone(&entry.binding), entry.label.clone())
             };
             let Ok(context) = files.context(&binding.source) else {
                 continue;
@@ -382,15 +518,16 @@ impl PartsWatcher {
             {
                 continue;
             }
-            let Ok(review) = files.review(&binding, None) else {
-                continue;
+            let (review, _guard) = match self.preview(files, epoch, &binding, &label, &context) {
+                Ok(result) => result,
+                Err(issue) => {
+                    let mut session = self.session()?;
+                    if let Some(entry) = session.files.get_mut(&file.name) {
+                        entry.issue = Some(issue);
+                    }
+                    continue;
+                }
             };
-            if !eligible(&review, &binding.source_id)
-                || review.revision != context.revision
-                || files.context(&binding.source).as_ref() != Ok(&context)
-            {
-                continue;
-            }
             if self.session()?.epoch != epoch {
                 break;
             }
@@ -402,16 +539,17 @@ impl PartsWatcher {
                     accept_other_source: false,
                     accept_quality: false,
                 };
-                if let Err(reason) =
-                    files.review(&binding, Some((&review.review_token, &confirmation)))
+                if files
+                    .review(&binding, Some((&review.review_token, &confirmation)))
+                    .is_err()
                 {
                     // This signature is consumed even if the caller lost the receipt.
                     // Never replay an uncertain write.
                     let mut session = self.session()?;
-                    if session.epoch == epoch {
+                    if let Some(entry) = session.files.get_mut(&file.name) {
+                        entry.issue = Some(UNCERTAIN);
                         session.stop(false);
                     }
-                    error = Some(format!("Автоимпорт остановлен. Проверьте результат записи «{}» перед повтором. {reason}", file.name));
                     break;
                 }
                 imported += 1;
@@ -424,9 +562,10 @@ impl PartsWatcher {
                 .filter(|entry| Arc::ptr_eq(&entry.binding, &binding))
             {
                 entry.state = state;
+                entry.issue = None;
             }
         }
-        Ok(self.session()?.status(imported, error))
+        Ok(self.session()?.status(imported))
     }
 
     fn run(
@@ -442,7 +581,7 @@ impl PartsWatcher {
             PartsWatchAction::Enable { folder } => self.scan(files, workspace, epoch, Some(folder)),
             PartsWatchAction::Scan => self.scan(files, workspace, epoch, None),
             PartsWatchAction::Pause | PartsWatchAction::Reset => {
-                Ok(self.session()?.status(0, None))
+                Ok(self.session()?.status(0))
             }
         }
     }
