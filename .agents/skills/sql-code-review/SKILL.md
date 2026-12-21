@@ -1,6 +1,6 @@
 ---
 name: sql-code-review
-description: Review SQLite and rusqlite SQL correctness, injection risks, schema dependencies and regression impact in HTML-test. Use for SQL review or before changing tables, columns, migrations or analytics formulas.
+description: Ревью запросов SQLite и rusqlite, формул, зависимостей схемы и миграций «Анализа работ» 2.0. Для диагностики скорости отдельно используй sql-optimization.
 ---
 
 # SQL review and dependency trace
@@ -12,3 +12,5 @@ Inspired by [SQL code review](https://github.com/github/awesome-copilot/tree/mai
 - For changed calculations test independent source-row expectations, missing/partial reports and incompatible units. Do not silently coerce NULL to zero or average averages.
 - For schema changes map readers, writers, backup/restore and shared snapshots; identify incompatibility and test on isolated copies. Follow repository approval and separate-PR rules.
 - Report confirmed defects first, severity, file/line, reproduction, expected/actual behavior and minimal fix; label hypotheses and untested paths. Do not change code during review unless requested.
+- Начни с ключа исходной записи и ожидаемого числа строк на каждом JOIN. Сравни выборку до группировки, после включения групп и после объединения источников А/Б. Ищи размножение строк при нескольких совпадениях. `SUM(DISTINCT значение)` потеряет равные значения разных строк.
+- Отдельно проверь фильтр, знаменатель и охват запроса итога. Итог по всей выборке не должен стать итогом видимой страницы. Для значений на экране и в выгрузке следуй `$analiz-calculation-validator`.

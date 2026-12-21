@@ -1,6 +1,6 @@
 ---
 name: frontend-design
-description: Design or refine compact, consistent analytical UI in HTML-test; use for layout, typography, themes, controls and responsive desktop design.
+description: Компоненты и компоновка «Анализа работ» 2.0. Используй для правок визуальной иерархии, отступов, тем и поведения элементов на разной ширине.
 ---
 
 # Analytical frontend design
@@ -12,3 +12,5 @@ Inspired by [Anthropic frontend-design](https://github.com/anthropics/skills/tre
 - Keep filters, navigation and primary actions predictable. Use available width efficiently; long Russian labels must wrap or truncate with accessible full text without hiding essential information.
 - Respect existing scale options and narrow windows; avoid fixed dimensions that clip controls. Do not introduce frameworks, fonts, CDN or dependencies without approval.
 - For Figma handoff use the supplied design only when requested; preserve functional behavior. Validate actual screenshots via ui-ux-review when available.
+- В `tauri/unified-build.cjs` проверь, какие CSS входят в сборку. Проверь всплывающие меню отдельно от родительской панели, в том числе область вне области действия темы. Согласуй фон строки и цвет текста, иконки, отметки и границы во всех состояниях.
+- Отделяй переход к разделу от команды, которая меняет данные. Покажи обязательный выбор источника до действия, причину запрета рядом с кнопкой и ход операции в видимой области. Проверь обратную связь после прокрутки и отмены.
