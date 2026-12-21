@@ -587,6 +587,38 @@ class Workspace(unittest.TestCase):
         expect(page.locator("#storage")).to_be_hidden()
         expect(settings).to_be_focused()
 
+    def test_folding_a_pending_period_keeps_scroll_and_right_inset(self):
+        self.open()
+        page = self.page
+        page.set_viewport_size({"width": 1440, "height": 650})
+        fold = page.locator("#reportShell .filter-fold")
+        trigger = fold.locator(":scope > summary")
+        trigger.click()
+        period = fold.locator("[data-period-selection]")
+        draft = "day:single" if period.input_value() != "day:single" else "week:range"
+        period.select_option(draft)
+        expect(fold.locator("[data-cancel-filters]")).to_be_visible()
+        page.locator("#sharedHeader .main-nav button").first.focus()
+        page.evaluate("scrollTo(0,560)")
+
+        def position():
+            return page.evaluate("""async () => {
+              await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+              const box=document.querySelector('#reportShell .report-filter').getBoundingClientRect();
+              return [scrollY,box.left,box.right];
+            }""")
+
+        start = position()
+        self.assertGreater(start[0], 150)
+        for key, opened in (("Enter", False), ("Enter", True), ("Escape", False)):
+            trigger.press(key)
+            expect(fold).to_have_js_property("open", opened)
+            current = position()
+            for value, old in zip(current, start):
+                self.assertAlmostEqual(value, old, delta=2, msg=(key,start,current))
+            if opened:
+                expect(period).to_have_value(draft)
+
     def test_top_filters_fit_the_available_width_with_and_without_the_rail(self):
         self.open()
         page = self.page

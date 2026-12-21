@@ -884,7 +884,10 @@ def _import_year_with_cancellation(a, b, workbook, folder, baseline):
     dialog, owner = a.confirmations.find_dialog(prompt)
     a.confirmations.answer(dialog, owner, prompt, 2)
     wait_for_text(a.page, "#unifiedImportStatus", "Сохранение отменено", 30_000)
-    expect(save).to_be_focused(timeout=30_000)
+    review = a.page.locator("#importReviewHeading")
+    expect(review).to_be_visible(timeout=30_000)
+    expect(review).to_be_focused(timeout=30_000)
+    expect(save).to_be_enabled()
     assert a.state()["reports"] == b.state()["reports"] == 0
     assert generations(folder) == baseline, "Cancelled import published shared data"
     save.click()

@@ -568,6 +568,10 @@
     --max:calc(var(--desktop-frame-limit) - var(--work-inset));
     box-sizing:border-box;padding-inline-end:var(--work-inset);
   }
+  #refRoot:not([data-filter-sidebar]) > #reportShell {
+    /* Absolute and in-flow filter cards must use the same containing width. */
+    width:calc(100% - var(--work-inset));padding-inline-end:0;margin-inline:0 var(--work-inset);
+  }
 }
 @media screen and (min-width:901px) and (max-aspect-ratio:2/1) {
   #refRoot:not([data-filter-placement="side"]) > :is(#s1,#s2,.tools-layout,#reportShell) {

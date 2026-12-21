@@ -822,9 +822,10 @@ function openFilters(){
  fold.querySelector('summary').focus({preventScroll:true});
 }
 function closeFilters(restoreFocus=false){
- pauseDraft();
  const fold=one('.filter-fold');
+ // Capture height before repainting the applied dates and draft status.
  if(fold.open)keepFilterSpace();
+ pauseDraft();
  fold.open=false;
  if(restoreFocus){
   const summary=fold.querySelector('summary');
