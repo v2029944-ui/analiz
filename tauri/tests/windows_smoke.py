@@ -377,13 +377,15 @@ class NativeConfirmations:
                 "SELECT revision FROM storage_revision WHERE singleton=1"
             ).fetchone()[0]
 
-    def cancel_then_accept(self, trigger, prompt):
-        self.confirmation_cycles(trigger, prompt, accept=True)
+    def cancel_then_accept(self, trigger, prompt, *, cancel_focus=None):
+        self.confirmation_cycles(trigger, prompt, accept=True, cancel_focus=cancel_focus)
 
     def cancel_only(self, trigger, prompt, drafts=None):
         self.confirmation_cycles(trigger, prompt, drafts=drafts)
 
-    def confirmation_cycles(self, trigger, prompt, accept=False, drafts=None):
+    def confirmation_cycles(
+        self, trigger, prompt, accept=False, drafts=None, *, cancel_focus=None
+    ):
         revision = self.revision()
         before = drafts() if drafts else None
         closer = OwnedFileDialogs(self)
@@ -394,6 +396,13 @@ class NativeConfirmations:
             ("cancel", "close", "escape") + (("accept",) if accept else ())
         ):
             if index:
+                if cancel_focus is not None:
+                    # Import cancellation returns to the review. Reach Save by Tab.
+                    expect(cancel_focus).to_be_focused(timeout=30_000)
+                    for _ in range(20):
+                        trigger.page.keyboard.press("Tab")
+                        if trigger.evaluate("el => document.activeElement === el"):
+                            break
                 expect(trigger).to_be_focused(timeout=30_000)
                 trigger.press("Enter")
             else:
@@ -448,7 +457,9 @@ class NativeConfirmations:
                 )
             if action != "accept":
                 expect(trigger).to_be_enabled(timeout=30_000)
-                expect(trigger).to_be_focused(timeout=30_000)
+                target = cancel_focus if cancel_focus is not None else trigger
+                expect(target).to_be_visible(timeout=30_000)
+                expect(target).to_be_focused(timeout=30_000)
                 assert self.revision() == revision, (
                     "Cancelled native confirmation changed storage",
                     prompt,
@@ -920,6 +931,7 @@ def import_year(page, workbook, confirmations):
     confirmations.cancel_then_accept(
         page.locator("#saveImport"),
         "Повторно проверить Excel и сохранить 366 отчётов",
+        cancel_focus=page.locator("#importReviewHeading"),
     )
     wait_for_text(page, "#unifiedImportStatus", "Сохранено отчётов: 366", 120_000)
     wait_for_text(page, "#unifiedIndexStatus", "Отчётов: 366", 90_000)

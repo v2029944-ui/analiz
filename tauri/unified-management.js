@@ -981,7 +981,11 @@ function init(showConfirmation){
     options.find(control=>control.dataset.auditClear)?.focus();
    }
   });
-  const clear=button('Снять выбор',()=>{auditSelected.clear();updateSelection();});
+  const clear=button('Снять выбор',()=>{
+   if(!matches())return;
+   // Only clear names and exclusions. The current filter still owns this page.
+   auditSelected.all=false;auditNames.clear();updateSelection();
+  });
   clear.dataset.auditClear='true';audit.selectAll=()=>{if(matches()&&result.total){selectWholeResult();updateSelection();}};
   const assign=button('Назначить группу…',guard(async()=>{
    const count=selectedCount();

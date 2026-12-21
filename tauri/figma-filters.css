@@ -242,6 +242,8 @@
   #refRoot #sheet .filter-list-actions button {font-size:13px}
   #refRoot #sheet .filter-checkboxes {padding:4px var(--figma-gap-xs);border:0}
   #refRoot #sheet .filter-checkboxes label {padding:4px 0;gap:12px;min-height:42px;font-size:14px}
+  #refRoot #sheet .filter-checkboxes label,
+  #refRoot #sheet .filter-checkboxes label > span {color:var(--text)}
   #refRoot #sheet .filter-checkboxes label:hover {
     color:var(--text);background:var(--hover);
   }
@@ -289,6 +291,8 @@
     appearance:none;display:inline-grid;place-content:center;box-sizing:border-box;
     inline-size:20px;block-size:20px;min-inline-size:20px;min-block-size:20px;
     padding:0;flex:none;border:1.5px solid var(--text);border-radius:4px;vertical-align:middle;
+    /* Keep the glyph and fill in sync when switching accent or state. */
+    transition-property:box-shadow;
     background:var(--field-bg);color:var(--on-accent);
   }
   #refRoot :is(#sheet,#refNative,#s1,#s2,#reportShell) input[type=checkbox]:not([role=switch],.desktop-switch,.multi-choice input):is(:checked,:indeterminate) {
@@ -318,5 +322,7 @@
   #refRoot .period-calendar .cal-grid button:focus-visible {outline:2px solid currentColor;outline-offset:-3px}
 }
 @media (forced-colors:active) {
+  /* Keep the folder silhouette in system colors, including high contrast. */
+  #refRoot #sheet .work-group-option::before {forced-color-adjust:none;background:CanvasText}
   #refRoot #refNative input[type=checkbox]:not([role=switch],.desktop-switch,.multi-choice input) {appearance:auto}
 }

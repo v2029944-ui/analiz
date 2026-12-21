@@ -876,6 +876,10 @@ test('audit distinguishes page, all, cancelled assignment and changed filters ac
     await list.scrollWindow.go(0);assert.ok(checks().every(c=>c.checked));
     await list.scrollWindow.go(1);assert.deepEqual(checks().map(c=>c.checked),[false,true]);
     await press('Снять выбор');assert.ok(checks().every(c=>!c.checked));
+    await press('Выбрать страницу');
+    await list.scrollWindow.go(0);assert.ok(checks().every(c=>!c.checked));
+    await list.scrollWindow.go(1);assert.ok(checks().every(c=>c.checked));
+    await press('Снять выбор');
    }
   }
   await press('Выбрать страницу');

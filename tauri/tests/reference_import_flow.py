@@ -261,6 +261,7 @@ def _save_weekly_import(page, confirmations):
     confirmations.cancel_then_accept(
         page.locator("#saveImport"),
         "Повторно проверить Excel и сохранить 6 отчётов",
+        cancel_focus=page.locator("#importReviewHeading"),
     )
     wait_for_text(page, "#unifiedImportStatus", "Сохранено отчётов: 6", 90_000)
     expect(

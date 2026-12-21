@@ -706,6 +706,15 @@ class Workspace(unittest.TestCase):
         expect(row.locator(".work-picker-toggle")).to_have_attribute("aria-expanded", "false")
         page.keyboard.press("Escape")
         expect(fold.locator('[data-pick=works]')).to_be_focused()
+        page.emulate_media(forced_colors="active")
+        fold.locator('[data-pick=works]').click()
+        expect(box).to_be_visible()
+        self.assertTrue(group.evaluate("""el=>{
+          const icon=getComputedStyle(el,'::before');
+          return icon.backgroundColor===getComputedStyle(el).color&&
+            getComputedStyle(el.parentElement.querySelector('input')).appearance==='auto';
+        }"""))
+        page.keyboard.press("Escape")
 
     def test_local_operation_hints_finish_independently_and_do_not_duplicate_csv(self):
         self.open()

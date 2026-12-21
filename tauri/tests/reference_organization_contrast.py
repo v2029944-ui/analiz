@@ -117,6 +117,19 @@ CHECKBOX_CONTRAST = """async box => {
     if(a!==255)throw Error('No opaque background');
     return 'rgb('+[r,g,b]+')';
   }
+  async function settleRow(){
+    // Inherited colors and the surface can start separate transitions. Wait
+    // for the live row, including its ancestors, without finishing unrelated UI.
+    for(let pass=0;pass<6;pass++){
+      await new Promise(done=>requestAnimationFrame(done));
+      const animations=label.getAnimations({subtree:true});
+      for(let n=label.parentElement;n;n=n.parentElement)animations.push(...n.getAnimations());
+      const pending=animations.filter(a=>a instanceof CSSTransition&&a.playState!=='finished');
+      if(!pending.length)return;
+      await Promise.allSettled(pending.map(a=>a.finished));
+    }
+    throw Error('Theme did not settle on the checkbox row');
+  }
   const out=[],saved=[html.dataset.theme,html.dataset.palette,html.dataset.design];
   const initial=[box.checked,box.indeterminate,box.disabled];
   const set=([theme,palette,design])=>{
@@ -127,13 +140,13 @@ CHECKBOX_CONTRAST = """async box => {
   try{
     for(const theme of ['light','dark'])for(const palette of ['minimal','neon','paper','corporate','industrial','glass']){
       set([theme,palette,palette]);
+      await settleRow();
       for(const state of ['unchecked','checked','mixed','disabled','disabledChecked','disabledMixed']){
         box.checked=state==='checked'||state==='disabledChecked';
         box.indeterminate=state==='mixed'||state==='disabledMixed';
         box.disabled=state.startsWith('disabled');
         if(!box.disabled)box.focus({preventScroll:true});
-        // Sample the final colors, not an intermediate theme transition.
-        for(const a of document.getAnimations())if(a instanceof CSSTransition)a.finish();
+        await settleRow();
         const bg=surface(label),s=getComputedStyle(box),mark=getComputedStyle(box,'::before');
         const text=label.querySelector('span')||label;
         const sample={theme,palette,state,hover:label.matches(':hover'),focus:box.matches(':focus-visible'),
@@ -147,6 +160,7 @@ CHECKBOX_CONTRAST = """async box => {
     }
   }finally{
     set(saved);[box.checked,box.indeterminate,box.disabled]=initial;
+    await settleRow();
   }
   return out;
 }"""
