@@ -13,7 +13,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 from reference_f32_smb import workbook
-from windows_smoke import api, wait_for_app_state, wait_for_webview_page
+from windows_smoke import api, wait_for_app_state, wait_for_text, wait_for_webview_page
 
 DAY = "2024-01-06"
 NEXT = "2024-01-07"
@@ -69,9 +69,15 @@ def launch(pw, binary, root):
         )
         assert page.evaluate("window.__TAURI__.core.invoke('updater_configured')") is False
         # The deliberately unkeyed diagnostic build still has a usable manual control.
-        page.wait_for_function("document.getElementById('checkAppUpdate') && document.getElementById('appUpdateStatus')?.textContent.includes('Preview')")
+        # A delayed status must also work under the installed page's strict CSP.
+        wait_for_app_state(
+            page,
+            "document.getElementById('checkAppUpdate') && "
+            "document.getElementById('appUpdateStatus')?.textContent.includes('Preview')",
+            "Preview manual control",
+        )
         page.locator("#checkAppUpdate").evaluate("button => button.click()")
-        page.wait_for_function("document.getElementById('appUpdateStatus')?.textContent.includes('не настроено')")
+        wait_for_text(page, "#appUpdateStatus", "не настроено")
         assert page.locator("#installAppUpdate").evaluate("button => button.hidden")
         assert (
             page.evaluate("window.__TAURI__.app.getVersion()")
