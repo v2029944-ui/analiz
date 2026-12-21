@@ -287,9 +287,14 @@ class _FilterLayout:
 
     def check_reset_focus(self, scale, scrolled_y, reset):
         page = self.page
-        # Enter the final action by keyboard from its preceding available
-        # control. Both focus transitions must leave the document pinned.
-        previous_button = self.content.locator("button:enabled:visible").nth(-2)
+        # A preserved draft enables Apply after Reset. Find the actual
+        # predecessor of Reset and traverse that boundary with the keyboard.
+        controls = self.content.locator("button:enabled:visible")
+        index = controls.evaluate_all(
+            "nodes=>nodes.findIndex(n=>n.matches('.filter-reset'))"
+        )
+        assert index > 0, (scale, index)
+        previous_button = controls.nth(index - 1)
         previous_button.focus()
         expect(previous_button).to_be_focused()
         page.keyboard.press("Tab")
@@ -310,6 +315,13 @@ class _FilterLayout:
                 "el => ({scrollTop:el.scrollTop,scrollHeight:el.scrollHeight,clientHeight:el.clientHeight})"
             ),
         )
+        apply = self.content.locator("[data-apply-filters]")
+        if apply.is_enabled():
+            page.keyboard.press("Tab")
+            expect(apply).to_be_focused()
+            page.keyboard.press("Shift+Tab")
+            expect(reset).to_be_focused()
+            page.evaluate(_LAYOUT_FRAME)
         assert abs(page.evaluate("scrollY") - scrolled_y) <= 2, (
             scale,
             scrolled_y,
