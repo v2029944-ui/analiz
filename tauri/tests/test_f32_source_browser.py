@@ -691,3 +691,60 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     print(
         "Prepared Chromium: shared activation cancels, rejects a stale review, and displays the verified reserve"
     )
+
+    # A local hint is a reminder only. Reload the actual prepared renderer
+    # in the same browser profile and observe every synthetic folder request.
+    folder = browser.new_page(viewport={"width": 720, "height": 900})
+    folder.route("https://desktop.local.test/**", serve)
+    folder.add_init_script(fixture + "\n" + extra + r"""
+    Object.assign(partsFixture,{parts_only:true,parts_folder_available:true,daily_source_filters:true});
+    const invokeFolder=window.__TAURI__.core.invoke;
+    window.folderCalls=[];
+    window.__TAURI__.core.invoke=async (cmd,args={})=>{
+      folderCalls.push([cmd,args]);
+      if(cmd==='list_excel')return {folder:null,revision:fixture.revision,files:[],rules:{}};
+      if(cmd==='native_import_folder_context')
+        return {folder:'/fixture',name:'day.xlsx',nativeSignature:'sig',revision:fixture.revision,rule:null};
+      if(cmd==='native_parts_watch')
+        return {folder:'/fixture',files:[{name:'day.xlsx',label:'Подрядчик',state:null}],enabled:false};
+      return invokeFolder(cmd,args);
+    };
+    """)
+
+    def reopen_import():
+        folder.goto("https://desktop.local.test/")
+        folder.wait_for_function("window.appReady && window.nativeFolderAutoImport && window.sharedWorkspace.state")
+        folder.evaluate("referenceDesktop.openPanel('upload')")
+        folder.locator("#uploadSourceFolder").click()
+        expect(folder.locator("#sourceAutoImport")).to_be_disabled()
+        expect(folder.locator("#f32ImportSource :checked")).to_have_count(0)
+        assert not folder.evaluate("""folderCalls.some(([cmd,args])=>
+          ['native_parts_watch','native_import_sheets','native_parts_import_preview','native_parts_import_apply'].includes(cmd)||
+          cmd==='list_excel'&&args.background)""")
+
+    reopen_import()
+    hint = folder.locator("#folderHint")
+    for remember in (False, True):
+        expect(hint).to_be_hidden()
+        folder.evaluate("unifiedReports.openSource('/fixture/day.xlsx')")
+        folder.locator('#importLayoutChoices [data-layout="daily-wide"]').click()
+        folder.locator("#importType").select_option("day")
+        folder.locator("#f32ImportSource input").first.check()
+        folder.locator("#inspectFile").click()
+        choice = folder.locator("#rememberFolderHint")
+        expect(choice).to_be_visible()
+        expect(choice).not_to_be_checked()
+        if remember:
+            choice.press("Space")
+        folder.locator("#saveDailyFolderRule").press("Enter")
+        expect(folder.locator("#unifiedImportStatus")).to_contain_text("Правило действует")
+        assert folder.evaluate("""folderCalls.filter(([cmd])=>cmd==='native_parts_watch')
+            .map(([cmd,args])=>args.action.kind)""") == ["register"]
+        expect(folder.locator("#sourceAutoImport")).not_to_be_checked()
+        reopen_import()
+    expect(hint).to_contain_text("day.xlsx")
+    folder.locator("#forgetFolderHint").press("Enter")
+    reopen_import()
+    expect(hint).to_be_hidden()
+    folder.close()
+    print("Prepared Chromium: optional local reminder, manual binding and forget after reload passed")

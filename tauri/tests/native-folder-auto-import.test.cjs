@@ -24,6 +24,10 @@ function mount(options={}){
   list:async()=>options.list?options.list():snapshot
  }};
  if(options.workspace)window.sharedWorkspace={state:options.workspace};
+ if(options.storage){
+  window.localStorage=options.storage;
+  for(const id of ['folderHint','folderHintText','forgetFolderHint','sourceFolderStatus'])e[id]=element();
+ }
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../native-folder-auto-import.js'),'utf8'),{
   window,document:{getElementById:k=>e[k],createElement:element},console:{warn:(...args)=>warnings.push(args)},
   setTimeout:options.setTimeout??setTimeout,clearTimeout:options.clearTimeout??clearTimeout,Date:options.Date??Date
@@ -34,9 +38,9 @@ function mount(options={}){
   toggle:enabled=>{e.sourceAutoImport.checked=enabled;return e.sourceAutoImport.events.change();}
  };
 }
-async function watched(confirm){
+async function watched(confirm,storage,rememberHint=false){
  const workspace={parts_only:true,parts_folder_available:true,available:true,pending:false,workspace_token:'first',auto_import_blocked:true};
- const x=mount({workspace,confirm});
+ const x=mount({workspace,confirm,storage});
  const item=x.snapshot.files[0];
  const review={source:{id:'b',name:'Источник Б'},revision:1,reviewToken:'a'.repeat(128)};
  const input={token:'first',source:x.snapshot.folder+'\\'+item.name,options:{kind:'day',start:null},review,context:{...item,folder:x.snapshot.folder,revision:1}};
@@ -49,7 +53,7 @@ async function watched(confirm){
   return result;
  };
  assert.equal(x.e.sourceAutoImport.disabled,true);
- await x.auto.rememberPartsFile(input);
+ x.saved=await x.auto.rememberPartsFile({...input,rememberHint});
  return {...x,item,workspace,input,review,result};
 }
 test('A/B sends the confirmed review once and forwards scan hints without parsing or applying files in JS',async()=>{
@@ -441,4 +445,58 @@ test('a workbook unlocked before the retry is imported exactly once',async()=>{
  await x.auto.updateSnapshot(x.snapshot);
  assert.deepEqual(x.requests('apply').map(request=>request.name),['one.xlsx']);
  assert.equal(x.auto.fileStatus(x.snapshot.folder,x.snapshot.files[0],x.snapshot.rules['one.xlsx']),'imported');
+});
+
+function hintStorage(){
+ const values=new Map();
+ return {values,getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value),removeItem:key=>values.delete(key)};
+}
+test('A/B hint is opt-in, profile-local, inert on restart and forgettable without a session',async()=>{
+ const storage=hintStorage();
+ const plain=await watched(undefined,storage);
+ assert.equal(plain.saved,true);assert.equal(storage.values.size,0);
+ await watched(()=>false,storage,true);assert.equal(storage.values.size,0);
+ const x=await watched(undefined,storage,true);
+ assert.equal(x.saved,'remembered');
+ assert.equal(x.requests('enable').length,0);
+ const [key]=storage.values.keys();
+ const mapping={header_row:2,work_col:1,first_day_col:3,total_count_col:4,total_amount_col:null,ignored:'not a preference'};
+ const options={...x.input.options,organizations:['private'],year:2026,sheets:['Дни'],mappings:{Дни:mapping}};
+ await x.auto.rememberPartsFile({...x.input,options,rememberHint:true});
+ assert.deepEqual(JSON.parse(storage.getItem(key)),{file:'one.xlsx',source:'Источник Б',sheets:['Дни'],year:2026,layout:[['Дни',2,1,3,4,null]]});
+ const restart=(profile=storage)=>mount({workspace:{...x.workspace,workspace_token:'different database'},storage:profile});
+ const y=restart();
+ assert.equal(y.e.folderHint.hidden,false);assert.match(y.e.folderHintText.textContent,/one.xlsx.*Источник Б.*2026/);
+ assert.match(y.e.folderHintText.textContent,/Дни.*строка заголовков 2/);
+ assert.equal(y.e.sourceAutoImport.disabled,true);
+ await y.auto.updateSnapshot(x.snapshot);await y.toggle(true);
+ assert.deepEqual(y.calls,[]);assert.equal(y.auto.isEnabled(),false);
+ assert.equal(restart(hintStorage()).e.folderHint.hidden,true);
+ y.e.forgetFolderHint.events.click();
+ assert.equal(storage.values.size,0);assert.equal(restart().e.folderHint.hidden,true);
+});
+test('A/B invalid hints, denied local storage and stale confirmations cannot authorize work',async()=>{
+ const storage=hintStorage(),x=await watched(undefined,storage,true);
+ const [key]=storage.values.keys(),good=storage.getItem(key);
+ for(const value of ['{','null','{}','x'.repeat(8193),JSON.stringify({...JSON.parse(good),workspaceToken:'other'}),JSON.stringify({...JSON.parse(good),layout:[['foo',0,1,2,3,4]]})]){
+  storage.setItem(key,value);
+  const y=mount({workspace:x.workspace,storage});
+  assert.match(y.e.folderHintText.textContent,/повреждена/);assert.deepEqual(y.calls,[]);
+  y.e.forgetFolderHint.events.click();assert.equal(storage.values.size,0);
+ }
+ storage.setItem(key,good);
+ const denied=()=>{throw Error('denied');};
+ const y=await watched(undefined,{getItem:denied,setItem:denied,removeItem:denied},true);
+ assert.equal(y.saved,'unavailable');assert.match(y.e.folderHintText.textContent,/прочитать/);
+ y.e.forgetFolderHint.events.click();assert.match(y.e.folderHintText.textContent,/удалить/);
+ assert.equal(y.auto.isEnabled(),false);
+ const other={...x.input,review:{...x.review,source:{id:'a',name:'Другой'}}};
+ await assert.rejects(x.auto.rememberPartsFile({...other,rememberHint:true,isCurrent:()=>false}),/Повторите/);
+ await x.auto.rememberPartsFile(other);assert.equal(storage.getItem(key),good);
+ let current=true;
+ const original=x.api.nativePartsWatch;
+ x.api.nativePartsWatch=async req=>{current=false;return original(req);};
+ assert.equal(await x.auto.rememberPartsFile({...other,rememberHint:true,isCurrent:()=>current}),false);
+ assert.equal(x.e.sourceAutoImport.disabled,true);assert.equal(storage.getItem(key),good);
+ assert.equal(x.requests('reset').length,1);
 });

@@ -950,6 +950,14 @@ mod tests {
         let revision = store.revision().unwrap();
         let job = ManagementJob::new();
         std::thread::scope(|scope| {
+            // Keep the parser at the exact cancellation point. Busy polling
+            // can starve the worker on a loaded runner or miss its commit.
+            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+            let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+            job.on_record(500, move || {
+                entered_tx.send(()).unwrap();
+                let _ = resume_rx.recv();
+            });
             let handle = scope.spawn(|| {
                 store.unified_rename_organizations(
                     revision,
@@ -958,18 +966,12 @@ mod tests {
                     &job,
                 )
             });
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-            while job.records_processed() < 500
-                && !handle.is_finished()
-                && std::time::Instant::now() < deadline
-            {
-                std::thread::yield_now();
-            }
-            assert!(
-                job.records_processed() >= 500,
-                "rename did not reach streamed report parsing"
-            );
+            entered_rx
+                .recv_timeout(std::time::Duration::from_secs(15))
+                .expect("rename did not reach streamed report parsing");
+            assert_eq!(job.records_processed(), 500);
             assert!(job.cancel());
+            resume_tx.send(()).unwrap();
             assert!(handle.join().unwrap().is_err());
         });
         assert_eq!(store.load().unwrap(), before);

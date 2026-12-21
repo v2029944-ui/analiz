@@ -398,8 +398,18 @@ def _check_summary_exports(page, metric):
         expect(active_tab).to_be_focused()
     page.wait_for_function("dailyFixture.prints.at(-1)?.text.includes('60,00')")
     assert RENAMED in page.evaluate("dailyFixture.prints.at(-1).text")
+    choice = page.locator("#summaryPairedCsv")
+    explanation = page.locator("#summaryCsvExplanation")
+    expect(explanation).to_contain_text("прежний CSV")
+    summary_csv.focus()
+    summary_csv.press("Tab")
+    expect(choice).to_be_focused()
+    choice.press("Space")
+    expect(explanation).to_contain_text("Два средних для одной выгрузки")
+    choice.press("Shift+Tab")
+    expect(summary_csv).to_be_focused()
     page.evaluate("dailyFixture.holdPicker=true")
-    summary_csv.click()
+    summary_csv.press("Enter")
     page.wait_for_function("dailyFixture.picker!==null")
     page.evaluate("dailyFixture.revision++; unifiedUI.refreshWorkspace()")
     page.wait_for_function(
@@ -407,6 +417,9 @@ def _check_summary_exports(page, metric):
     )
     page.evaluate("dailyFixture.picker('/synthetic/stale.csv')")
     expect(summary_csv).to_be_enabled()
+    expect(summary_csv).to_be_focused()
+    expect(choice).not_to_be_checked()
+    expect(explanation).to_contain_text("прежний CSV")
     assert (
         page.evaluate(
             "dailyFixture.calls.filter(c=>c.name==='native_daily_summary_csv').length"
