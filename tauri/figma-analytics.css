@@ -27,7 +27,7 @@
   font-size:1.25rem;font-weight:600;color:var(--text);margin:0;
 }
 #refNative[data-panel] .detail-empty p {font-size:1rem;color:var(--muted);margin:0}
-#refNative[data-panel] .detail-empty-actions {display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:auto}
+#refNative[data-panel] .detail-empty-actions {display:flex;flex-wrap:wrap;align-items:stretch;gap:12px;margin-top:auto}
 #refNative[data-panel] .detail-empty-actions button {width:auto;min-height:40px}
 #refNative[data-panel] .detail-empty-actions .detail-primary {
   color:var(--on-accent);background:var(--accent-fill);border-color:var(--accent-fill);
@@ -35,7 +35,7 @@
 #refNative[data-panel] .detail-example-link {
   align-self:start;justify-self:start;width:auto;border:0;background:transparent;padding:4px 0;color:var(--accent);cursor:pointer;
 }
-#refNative .detail-empty-actions .detail-example-link {margin-inline-start:auto}
+#refNative .detail-empty-actions .detail-example-link {align-self:stretch;margin-inline-start:auto}
 #refNative .detail-workspace[data-example=open] > :not(.detail-example) {display:none!important}
 #refNative[data-panel] .detail-example {display:grid;gap:16px}
 #refNative[data-panel] .detail-example > .detail-example-link {justify-self:end}
@@ -489,6 +489,10 @@
     background:var(--field-bg);border-radius:var(--radius-control);
   }
   #refNative #structureResults > .metric-plot .chart-ranking {padding:var(--figma-gap-sm)}
+  #refNative .metric-table > .button.table-export:has(+ .button:not([hidden])) {
+    font-size: 13px;
+    margin-block-end: 0;
+  }
   #refNative .detail-workspace:not(#changes) :is(#chartsContainer,.metric-table) > .button {
     min-height:var(--tool-button-height);border-radius:var(--tool-button-radius);
   }

@@ -29,11 +29,11 @@
     & :is(#s1,#s2) :is(.down,.numeric-fall) { color: var(--desktop-fall); }
   }
   #refRoot #sharedHeader .app-header { border-color: var(--workspace-rule) }
-  /* The error close button must not sit over Back on management pages. */
+  /* Reserve space between the header and management tabs for active notices. */
   #refRoot[data-management-open] .desktop-notices {
-    inset-inline: 0;
+    position: relative;
+    inset: auto;
     margin-inline: auto;
-    max-width: min(32rem, 100% - 15rem);
   }
   #refRoot #sharedHeader .app-header .head-tools { gap: 10px }
   #refRoot #sharedHeader .head-tools :is(.btn,.workspace-icon) {
@@ -312,9 +312,20 @@
     color: var(--text);
     border: 1px solid var(--desktop-panel-border);
     padding-inline: 12px;
-    min-height: 35px;
+    min-height: 36px;
     border-radius: var(--radius-control);
   }
+  #refRoot #s1 .data-card .card-heading {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  #refRoot #s1 .data-card .card-heading .btn { margin-inline-start: auto; }
+  #refRoot #s1 .card-heading label:has(#summaryPairedCsv):not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  #refRoot #s1 #summaryPairedCsv { margin: 0; }
   #refRoot #s1 :is(.data-card .card-heading .btn,[data-print-report]):enabled:hover { background: var(--hover); }
   #refRoot #s1 :is(.data-card .card-heading .btn,[data-print-report]) svg { order: -1; width: 16px; }
   #refRoot[data-theme] #reportShell > .report-filter { border-color: var(--desktop-panel-border); border-radius: min(12px, var(--workspace-radius)); }

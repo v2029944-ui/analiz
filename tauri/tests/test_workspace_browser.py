@@ -211,6 +211,33 @@ class Workspace(unittest.TestCase):
         self.open()
         self.assertEqual(read_cards(), original[2:] + original[:2])
 
+    def test_summary_actions_align_without_overlap(self):
+        self.open()
+        page = self.page
+        page.evaluate("document.fonts.ready")
+        for width in (720, 920, 921, 1320):
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 900})
+                actions = page.locator("#s1 .title-row button:visible")
+                expect(actions).to_have_count(2)
+                left, right = actions.evaluate_all("""buttons => buttons.map(button => {
+                    const {left, right, top, height} = button.getBoundingClientRect();
+                    return {left, right, top, height};
+                }).sort((a, b) => a.left - b.left)""")
+                self.assertGreaterEqual(right["left"] - left["right"], 6)
+                self.assertAlmostEqual(left["top"], right["top"], delta=0.5)
+                self.assertAlmostEqual(left["height"], right["height"], delta=0.5)
+                csv = page.locator("#s1 .data-card .card-heading button").bounding_box()
+                option = page.locator("#s1 label:has(#summaryPairedCsv)").bounding_box()
+                gap = option["x"] - csv["x"] - csv["width"]
+                self.assertGreaterEqual(gap, 6)
+                self.assertLessEqual(gap, 16)
+                self.assertAlmostEqual(
+                    option["y"] + option["height"] / 2,
+                    csv["y"] + csv["height"] / 2,
+                    delta=0.5,
+                )
+
     def test_summary_table_first_and_reversible_order(self):
         page = self.page
         page.set_viewport_size({"width": 1320, "height": 900})
@@ -612,6 +639,15 @@ class Workspace(unittest.TestCase):
                     return a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom;
                 }""")
                 )
+                tabs = page.locator("#managementTabs button:visible")
+                self.assertGreater(tabs.count(), 0)
+                self.assertTrue(tabs.evaluate_all("""buttons => {
+                    const b = document.querySelector('#flash').getBoundingClientRect();
+                    return buttons.every(button => {
+                        const a = button.getBoundingClientRect();
+                        return a.bottom <= b.top || a.top >= b.bottom || a.right <= b.left || a.left >= b.right;
+                    });
+                }"""))
         page.locator("#backBtn").click(timeout=2000)
         expect(page.locator("#storage")).to_be_hidden()
 
