@@ -8,6 +8,7 @@ const stable = require('../src-tauri/tauri.conf.json');
 test('the preview setup and updater use a dedicated binary, versioned asset and isolated channel', () => {
   const result = manifest(config, ' test-signature ');
   assert.equal(config.bundle.windows.nsis.installMode, 'currentUser');
+  assert.equal(config.plugins.updater.requireSignedVersion, true);
   assert.notEqual(config.productName, stable.productName);
   assert.equal(result.version, config.version);
   assert.deepEqual(result.platforms, {'windows-x86_64': {
@@ -28,7 +29,8 @@ test('the Preview manifest rejects the production 2.x product name', () => {
 });
 
 test('the preview packager refuses stable metadata, mixed endpoints and missing signatures', () => {
-  for (const changed of [{identifier: stable.identifier}, {version: '1.13.23'}, {version: '2.0.0'},
+  for (const changed of [{plugins: {...config.plugins, updater: {...config.plugins.updater, requireSignedVersion: false}}},
+    {identifier: stable.identifier}, {version: '1.13.23'}, {version: '2.0.0'},
     {mainBinaryName: 'analiz-rabot-tauri'}, {plugins: stable.plugins},
     {plugins: {updater: {endpoints: [...config.plugins.updater.endpoints, ...stable.plugins.updater.endpoints]}}}]) {
     assert.throws(() => manifest({...config, ...changed}, 'test-signature'), /Preview/);

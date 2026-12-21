@@ -22,6 +22,7 @@ module.exports = {
     'ipc-contract.d.ts', // Generated public Rust command declarations, checked by check:ipc.
     'tests/*.test.cjs',
     'tests/shared_report_paging.js', // Injected by windows_shared_smoke.py.
+    'tests/preview-key.cjs', // Called by the native Preview workflow and installer test.
     'check-update-signing.cjs', // Invoked directly by the release workflow.
     'publish.cjs',
   ],

@@ -96,7 +96,12 @@ jobs:
           python-version: '3.12'
       - name: Build unsigned Preview installer without diagnostic features
         id: ordinary
+        env:
+          ANALIZ_PREVIEW_UPDATER_PUBLIC_KEY: ${{ vars.ANALIZ_PREVIEW_UPDATER_PUBLIC_KEY }}
         run: |
+          # Public verification material only. The private signer stays outside CI.
+          node tauri/tests/preview-key.cjs
+          if ($LASTEXITCODE) { throw 'Invalid Preview verification key' }
           npm ci --prefix tauri --no-audit --no-fund --include=optional
           if ($LASTEXITCODE) { throw 'Frontend installation failed' }
           npm --prefix tauri run build:preview:installer
@@ -108,6 +113,8 @@ jobs:
           Move-Item -LiteralPath $setup[0].FullName -Destination "$env:RUNNER_TEMP/preview-unsigned/setup.exe"
       - name: Install and restart the ordinary Preview on a disposable profile
         id: restart
+        env:
+          PREVIEW_EXPECTED_PUBLIC: ${{ vars.ANALIZ_PREVIEW_UPDATER_PUBLIC_KEY }}
         shell: powershell
         run: ./tauri/tests/preview_installer.ps1
       - name: Match installed Preview to the original build before upload

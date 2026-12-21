@@ -68,6 +68,11 @@ def launch(pw, binary, root):
             state
         )
         assert page.evaluate("window.__TAURI__.core.invoke('updater_configured')") is False
+        # The deliberately unkeyed diagnostic build still has a usable manual control.
+        page.wait_for_function("document.getElementById('checkAppUpdate') && document.getElementById('appUpdateStatus')?.textContent.includes('Preview')")
+        page.locator("#checkAppUpdate").evaluate("button => button.click()")
+        page.wait_for_function("document.getElementById('appUpdateStatus')?.textContent.includes('не настроено')")
+        assert page.locator("#installAppUpdate").evaluate("button => button.hidden")
         assert (
             page.evaluate("window.__TAURI__.app.getVersion()")
             == json.loads(CONFIG.read_text(encoding="utf-8"))["version"]

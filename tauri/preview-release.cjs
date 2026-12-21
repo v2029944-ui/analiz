@@ -24,6 +24,7 @@ function validatePreview(preview) {
   if (!/^2\.\d+\.\d+-preview\.(0|[1-9]\d*)$/.test(version) ||
       identifier !== 'local.analiz.rabot.tauri.preview.ab' || mainBinaryName !== 'analiz-rabot-preview' ||
       plugins?.analiz?.dataModel !== 'parts-only' ||
+      plugins?.updater?.requireSignedVersion !== true ||
       !Array.isArray(endpoints) || endpoints.length !== 1 ||
       endpoints[0] !== base + 'tauri-preview-updates/' + manifestName) {
     throw Error('Проверьте версию, идентификатор, имя программы и отдельный канал Preview.');

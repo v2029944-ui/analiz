@@ -1,13 +1,14 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Анализ работ 2.0 Preview",
-  "version": "2.0.0-preview.5",
+  "version": "2.0.0-preview.6",
   "mainBinaryName": "analiz-rabot-preview",
   "identifier": "local.analiz.rabot.tauri.preview.ab",
   "build": { "beforeBuildCommand": "node prepare.cjs --preview" },
   "plugins": {
     "analiz": { "dataModel": "parts-only" },
     "updater": {
+      "requireSignedVersion": true,
       "endpoints": [
         "https://github.com/v2029944-ui/analiz/releases/download/tauri-preview-updates/tauri-preview.json"
       ]

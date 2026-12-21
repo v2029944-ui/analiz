@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const path=require('node:path');
 const {manifest}=require('../release.cjs');
-async function fixture({configured=true,available=true,deferred='',storageFailure=false,version='0.2.0',onConfirm}={}){
+async function fixture({preview=false,configured=true,available=true,deferred='',storageFailure=false,version='0.2.0',onConfirm}={}){
   const ids={},events=[];
   class Node{
     constructor(tag,text){this.tag=tag;this.textContent=text;this.children=[];this.listeners={};}
@@ -16,7 +16,7 @@ async function fixture({configured=true,available=true,deferred='',storageFailur
     for(const value of [{event:'Started',data:{contentLength:100}},{event:'Progress',data:{chunkLength:50}},{event:'Finished'}])onEvent(value);
   }};
   const ctx={localStorage:{getItem:k=>{if(storageFailure)throw Error('blocked');return saved.get(k);},setItem:(k,v)=>{if(storageFailure)throw Error('blocked');saved.set(k,v);}},state:{},elem:(tag,text)=>new Node(tag,text),document:{getElementById:id=>ids[id],querySelector:()=>main},confirm:async()=>{if(onConfirm)await onConfirm(ctx);return approved;}};
-  ctx.window={tauriOperations:{saves:0,reads:0,updating:false},appReady:Promise.resolve(),__TAURI__:{core:{invoke:async()=>configured},updater:{check:async()=>{checks++;if(error)throw error;return available?update:null;}}}};
+  ctx.window={sharedWorkspace:{state:{parts_only:preview}},tauriOperations:{saves:0,reads:0,updating:false},appReady:Promise.resolve(),__TAURI__:{core:{invoke:async()=>configured},updater:{check:async()=>{checks++;if(error)throw error;return available?update:null;}}}};
   await vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../updates.js'),'utf8'),ctx);
   return {ids,ctx,main,saved,counts:()=>({downloads,checks,closed}),approve:value=>approved=value,fail:value=>error=value};
 }
@@ -118,4 +118,32 @@ test('an active synchronization or pending publication keeps the running version
  await f.ids.installAppUpdate.listeners.click();assert.equal(f.counts().downloads,0);
  f.ctx.window.sharedWorkspace.state.pending=false;
  await f.ids.installAppUpdate.listeners.click();assert.equal(f.counts().downloads,1);
+});
+
+test('Preview only checks on request and requires confirmation before installation',async()=>{
+  const f=await fixture({preview:true,version:'2.0.0-preview.7'});
+  assert.equal(f.counts().checks,0);
+  assert.match(f.ids.appUpdateStatus.textContent,/Preview/);
+  assert.equal(f.ids.installAppUpdate.hidden,true);
+  await f.ids.checkAppUpdate.listeners.click();
+  assert.equal(f.counts().checks,1);
+  assert.equal(f.ids.installAppUpdate.hidden,false);
+  await f.ids.installAppUpdate.listeners.click();
+  assert.equal(f.counts().downloads,0);
+  f.approve(true);
+  await f.ids.installAppUpdate.listeners.click();
+  assert.equal(f.counts().downloads,1);
+});
+test('Preview refuses an unconfigured channel and a release outside Preview',async()=>{
+  const empty=await fixture({preview:true,configured:false});
+  await empty.ids.checkAppUpdate.listeners.click();
+  assert.equal(empty.counts().checks,0);
+  assert.equal(empty.ids.installAppUpdate.hidden,true);
+  const wrong=await fixture({preview:true,version:'2.0.0'});
+  await wrong.ids.checkAppUpdate.listeners.click();
+  assert.equal(wrong.ids.installAppUpdate.hidden,true);
+  wrong.approve(true);
+  await wrong.ids.installAppUpdate.listeners.click();
+  assert.equal(wrong.counts().downloads,0);
+  assert.equal(wrong.counts().closed,1);
 });

@@ -3,6 +3,7 @@
   await window.appReady;
   const tauri=window.__TAURI__,panel=document.getElementById('onlineUpdates'),main=document.getElementById('refRoot')||document.querySelector('main');
   if(!tauri?.updater||!panel||!main)return;
+  const preview=window.sharedWorkspace?.state?.parts_only===true;
   const deferredKey='work-reports-update-deferred-v1',operations=window.tauriOperations;
   let busy=false,update=null;
   panel.append(elem('p','Новая версия скачивается и устанавливается только после подтверждения. Отчёты и настройки сохраняются. Программа закроется на время установки.','muted small'));
@@ -59,7 +60,12 @@
       if(!await tauri.core.invoke('updater_configured')){if(update){await update.close();update=null;}showAvailable(false);message('В этой сборке онлайн-обновление не настроено: требуется выпуск с ключом проверки подписи.');return;}
       if(update){await update.close();update=null;}
       showAvailable(false);message('Проверяем новую версию…');
-      update=await tauri.updater.check({timeout:15000});
+      const candidate=await tauri.updater.check({timeout:15000});
+      if(preview&&candidate&&!/^2\.\d+\.\d+-preview\.(0|[1-9]\d*)$/.test(candidate.version)){
+        await candidate.close();
+        throw Error('Ожидалась версия канала Preview.');
+      }
+      update=candidate;
       message(update?'Доступна версия '+update.version+' (установлена '+update.currentVersion+').':'Установлена актуальная версия.');
       showAvailable(manual);
     }catch(err){showAvailable(false);message('Не удалось проверить обновления: '+(err?.message||String(err))+'. Можно повторить проверку позже.',true);}
@@ -85,5 +91,7 @@
   }
   install.addEventListener('click',installUpdate);bannerInstall.addEventListener('click',installUpdate);
   check.addEventListener('click',()=>checkUpdate(true));
-  await checkUpdate();
+  // Checking the Preview channel is opt-in. Do not contact GitHub at startup.
+  if(preview)message('Обновления Preview проверяются только по кнопке «Проверить обновления».');
+  else await checkUpdate();
 })();
