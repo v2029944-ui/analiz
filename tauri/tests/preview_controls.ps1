@@ -60,3 +60,20 @@ function Test-PreviewOffer([string]$Message, [bool]$Install) {
         if ($window.FindFirst($scope, $condition)) { throw 'Unexpected update offer' }
     }
 }
+
+function Close-PreviewWindow {
+    # Get-Process can discard the exit code if it opens the handle after
+    # the window closes. Keep that handle until the code has been read.
+    $null = $app.Handle
+    $app.Refresh()
+    if ($app.HasExited) { throw 'Preview exited before the close request' }
+    if ($app.MainWindowHandle -eq [IntPtr]::Zero) { throw 'No Preview window to close' }
+    if (!$app.CloseMainWindow()) { throw 'Preview refused the normal close request' }
+    if (!$app.WaitForExit(30000)) {
+        $app.Refresh()
+        throw "Preview did not exit in 30 s (responding=$($app.Responding), window=$($app.MainWindowHandle))"
+    }
+    $code = $app.ExitCode
+    if ($null -eq $code) { throw 'Windows returned no Preview exit code' }
+    if ($code -ne 0) { throw "Preview exited with code $code" }
+}

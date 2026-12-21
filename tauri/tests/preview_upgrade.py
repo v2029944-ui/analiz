@@ -64,49 +64,69 @@ def verify(root, db, revision):
     backup.unlink()
 
 
-def controls(process, command):
+def controls(pid, command):
     script = Path(__file__).with_name("preview_controls.ps1").read_text("utf8")
-    powershell(f"$app=Get-Process -Id {process.pid};\n{script}\n{command}")
+    powershell(
+        f"$app=Get-Process -Id {pid};\n"
+        r'if ($app.Path -ne "$env:RUNNER_TEMP\preview-upgrade\analiz-rabot-preview.exe") '
+        "{ throw 'Unexpected Preview process' }\n"
+        f"{script}\n{command}"
+    )
+
+
+def installed_window():
+    # Match only the process in our installation directory. NSIS can return
+    # well before WebView2 has rendered, so verify the UI separately.
+    pid = powershell(r"""
+    $until = (Get-Date).AddSeconds(180)
+    do {
+      Start-Sleep -Milliseconds 500
+      $instances = @(Get-Process -Name analiz-rabot-preview -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq "$env:RUNNER_TEMP\preview-upgrade\analiz-rabot-preview.exe" })
+      if ($instances.Count -gt 1) { throw 'More than one installed Preview process' }
+      if ($instances.Count -eq 1 -and $instances[0].MainWindowHandle -ne [IntPtr]::Zero) {
+        return $instances[0].Id
+      }
+    } while ((Get-Date) -lt $until)
+    throw 'No installed Preview window'
+    """)
+    return int(pid)
+
+
+def check_window(pid, version, set_size=False):
+    assert re.fullmatch(r"2\.\d+\.\d+-preview\.\d+", version)
+    action = "$true" if set_size else "$false"
+    controls(pid, f"Test-PreviewSettings '{version}' {action}")
+    print(f"Installed UI reports {version}, scale 90%", flush=True)
 
 
 def launch(exe, version, set_size=False):
-    assert re.fullmatch(r"2\.\d+\.\d+-preview\.\d+", version)
     process = subprocess.Popen([exe], cwd=exe.parent)
-    action = "$true" if set_size else "$false"
-    controls(process, f"Test-PreviewSettings '{version}' {action}")
-    print(f"Installed UI reports {version}, scale 90%", flush=True)
+    assert installed_window() == process.pid
+    check_window(process.pid, version, set_size)
     return process
 
 
 def close(process):
-    assert powershell(f"(Get-Process -Id {process.pid}).CloseMainWindow()") == "True"
+    controls(process.pid, "Close-PreviewWindow")
     assert process.wait(timeout=30) == 0
 
 
 def channel_upgrade(process, db, version):
     confirmation = NativeConfirmations(process.pid, db)
-    controls(process, f"Test-PreviewOffer 'Доступна версия {version} (установлена {PREVIOUS}).' $true")
+    controls(process.pid, f"Test-PreviewOffer 'Доступна версия {version} (установлена {PREVIOUS}).' $true")
     prompt = f"Скачать и установить версию {version}?"
     hwnd, owner = confirmation.find_dialog(prompt)
     confirmation.answer(hwnd, owner, prompt, 1)
     assert process.wait(timeout=180) == 0
     print("Native download, signature check and handoff completed", flush=True)
-    # The updater restarts the new executable. Wait for the NSIS child
-    # before closing that instance and verifying an independent launch.
-    powershell(r"""
-    $until = (Get-Date).AddSeconds(180)
-    do {
-      Start-Sleep -Milliseconds 500
-      $p = Get-Process -Name analiz-rabot-preview -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -eq "$env:RUNNER_TEMP\preview-upgrade\analiz-rabot-preview.exe" }
-      if ($p -and $p.MainWindowHandle -ne [IntPtr]::Zero) {
-        Start-Sleep -Seconds 5
-        if (!$p.CloseMainWindow() -or !$p.WaitForExit(30000) -or $p.ExitCode -ne 0) {throw 'Restart failed'}
-        return
-      }
-    } while ((Get-Date) -lt $until)
-    throw 'No restarted Preview window'
-    """)
+    # The updater owns the new instance. Confirm its identity, rendered
+    # version and saved preference before the independent launch below.
+    restarted = installed_window()
+    assert restarted != process.pid
+    check_window(restarted, version)
+    controls(restarted, "Close-PreviewWindow")
+    print("Automatic restart and normal exit 0 verified", flush=True)
 
 
 def main():
@@ -154,7 +174,7 @@ def main():
         assert installed == os.environ["EXPECTED_APP_HASH"].lower()
     process = launch(exe, version)
     if channel:
-        controls(process, "Test-PreviewOffer 'Установлена актуальная версия.' $false")
+        controls(process.pid, "Test-PreviewOffer 'Установлена актуальная версия.' $false")
     close(process)
     verify(root, db, revision)
     print(f"{PREVIOUS} to {version}, channel={channel}, installed SHA256={installed}, "
