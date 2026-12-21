@@ -266,6 +266,7 @@ setPartsMode(Boolean(window.sharedWorkspace?.state?.auto_import_blocked || windo
 window.nativeFolderAutoImport=Object.freeze({updateSnapshot,stopForWorkspaceChange,forgetWorkspaceSession,setPartsMode,fileStatus,
  rememberPartsFile:input=>partsWatcher?.register(input),
  pauseParts:()=>partsWatcher?.pause(),
+ partsFileIssue:(folder,name)=>partsWatcher?.issue(folder,name),
  partsFileName:(folder,name)=>partsWatcher?.name(folder,name),
  lastSuccessfulImport:folder=>folder&&folder===activeFolder?lastImport:null,
  isEnabled:()=>partsWatcher?partsWatcher.enabled():session!==null});
@@ -277,16 +278,38 @@ function createPartsWatcher(){
  const current=()=>window.sharedWorkspace?.state;
  const hint='Откройте файл из папки для проверки. Выберите источник А или Б и запомните настройки дневного файла с датами в заголовках. Папка и правила действуют до закрытия программы.';
  const ready=token=>current()?.parts_only&&current().parts_folder_available&&current().available&&!current().pending&&current().workspace_token===token;
+ const describe=file=>(file.reason||'Требует ручной проверки')+'. '+(file.action||'Откройте файл для проверки.');
+ let blocked=false;
  function show(result){
+  blocked=!!result.error;
   files=new Map(result.files.map(file=>[file.name,file]));
   activeFolder=result.folder;
   enabled=control.checked=result.enabled;
-  control.disabled=!files.size;
-  const manual=result.files.filter(file=>file.state==='manual').map(file=>file.name);
-  if(result.error)status(result.error);
-  else if(enabled&&manual.length)status('Автоимпорт включён. Проверьте вручную: '+manual.slice(0,5).join(', ')+'.');
-  else status(files.size?'Правил в этом сеансе: '+files.size+'. Автоимпорт '+(enabled?'включён':'выключен')+'. Проверяются только последующие изменения этих файлов.':hint);
+  control.disabled=blocked||!files.size;
+  render(result,false);
   notifyStatus();
+ }
+ function render(result,expanded){
+  const manual=result.files.filter(file=>file.state==='manual');
+  const n=manual.length,last=n%10,teen=n%100>=11&&n%100<=14;
+  const count=!teen&&last===1?'Требует проверки '+n+' файл':
+   'Требуют проверки '+n+(!teen&&last>=2&&last<=4?' файла':' файлов');
+  const explanation=result.error||(files.size?'Правил в этом сеансе: '+files.size+'. Автоимпорт '+(enabled?'включён':'выключен')+'. Проверяются только последующие изменения этих файлов.':hint);
+  status(explanation+' '+count+'.'+(n?' Проверьте вручную:':''));
+  const panel=$('sourceAutoStatus');
+  for(const file of expanded?manual:manual.slice(0,5)){
+   const row=document.createElement('span');
+   row.textContent=file.name+' — '+describe(file);
+   panel.append(document.createElement('br'),row);
+  }
+  if(n>5){
+   const button=document.createElement('button');
+   button.type='button';button.className='button secondary';
+   button.textContent=expanded?'Свернуть':'Показать все';
+   button.setAttribute('aria-expanded',String(expanded));
+   button.addEventListener('click',()=>{render(result,!expanded);panel.querySelector?.('button')?.focus();});
+   panel.append(document.createElement('br'),button);
+  }
  }
  const empty={folder:null,enabled:false,files:[]};
  async function stop(reset,message){
@@ -304,6 +327,7 @@ function createPartsWatcher(){
   if(enabled||control.checked)throw Error('Выключите автоимпорт перед изменением правил.');
   const version=epoch;
   if(!ready(token)||review.legacyReplacement)throw Error('Проверьте файл и источник заново.');
+  if(blocked&&!await window.confirm('Вы сверили сохранённый день, источник и ревизию в базе?'))return false;
   if(!await window.confirm('Следить за «'+context.name+'» для источника «'+review.source.name+'» в этом сеансе? Текущую версию сохраните вручную. После включения автоимпорта будут добавляться только новые дни.'))return false;
   if(enabled||version!==epoch||!ready(token))throw Error('Повторите проверку файла.');
   workspace=token;
@@ -314,28 +338,45 @@ function createPartsWatcher(){
   if(version!==epoch||!ready(token))return false;
   show(result);return true;
  }
+ let flight=null;
  async function run(action){
   const version=epoch,token=workspace;
+  // Coalesce timer and filesystem hints. Only a successful reply can
+  // authorize another scan, never a second queued command after a lost reply.
+  if(flight?.version===version){flight.pending=true;return;}
+  const request=flight={version,pending:false};
+  let received=false;
   try{
    const result=await api.nativePartsWatch({workspaceToken:token,action});
+   received=true;
    if(version===epoch&&ready(token))show(result);
    if(result.imported&&ready(token)){
     lastImport=Date.now();
     if(await window.nativeWorkspaceRefresh?.()!==true)throw Error('Обновите данные вручную.');
    }
   }catch(error){
-   if(version===epoch)await stop(false,'Автоимпорт остановлен. '+String(error?.message||error));
+   if(version!==epoch&&(received||token!==workspace))return;
+   if(received)await stop(false,'Автоимпорт остановлен. '+String(error?.message||error));
+   else{
+    // The command may have saved data. Drop all old bindings before another opt-in.
+    const stopping=epoch;
+    await stop(true,'Нет ответа. Сверьте день, источник и ревизию в базе. Проверьте файлы вручную и задайте правила заново.');
+    if(stopping+1===epoch)blocked=true;
+   }
+  }finally{
+   if(flight===request)flight=null;
   }
+  if(request.pending&&version===epoch&&enabled&&ready(token))return run({kind:'scan'});
  }
  function update(snapshot){
   if(!snapshot)return enabled?stop(false,'Не удалось прочитать папку. Автоимпорт остановлен.'):undefined;
   if(activeFolder&&activeFolder!==snapshot.folder)return reset();
-  if(enabled&&ready(workspace))return run({kind:'scan'});
+  if((enabled||flight?.version===epoch)&&ready(workspace))return run({kind:'scan'});
  }
  async function toggle(){
   if(!control.checked)return pause();
   const version=++epoch;
-  if(!files.size||!ready(workspace)||!await window.confirm('Включить автоимпорт на этот сеанс? Будут добавляться новые дни без замечаний. Замены и повторное использование файла для другого источника требуют ручной проверки.')){
+  if(blocked||!files.size||!ready(workspace)||!await window.confirm('Включить автоимпорт на этот сеанс? Будут добавляться новые дни без замечаний. Замены и повторное использование файла для другого источника требуют ручной проверки.')){
    if(version===epoch)control.checked=false;
    return;
   }
@@ -345,6 +386,10 @@ function createPartsWatcher(){
  }
  show(empty);
  return {register,update,toggle,reset,pause,enabled:()=>enabled,
+  issue:(folder,name)=>{
+   const file=folder===activeFolder&&files.get(name);
+   return file?.state==='manual'?describe(file):null;
+  },
   name:(folder,name)=>folder===activeFolder?files.get(name)?.label:null,
   fileStatus:(folder,file)=>folder===activeFolder?files.get(file.name)?.state:null};
 }

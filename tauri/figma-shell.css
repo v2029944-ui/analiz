@@ -115,6 +115,8 @@
     line-height: var(--figma-line);
     margin: 0;
   }
+  #refRoot #s1:not(:has(.division-plot)) #summaryOrder,
+  #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) #summaryOrder { display: none; }
   #refRoot #s1 .summary-actions { align-self: start; margin-top: var(--figma-gap-xs) }
 
 
@@ -480,6 +482,15 @@
     #refRoot #s1:not([data-full-summary]) .data-card tbody tr { border-bottom: 1px solid var(--border); }
     #refRoot #s1:not([data-full-summary]) .data-card tbody tr:nth-child(even) { background: var(--field-bg); }
     #refRoot #s2 .table-tools { grid-template-columns: minmax(0,1fr); gap: var(--figma-gap-sm) }
+  }
+  /* Leave the amount and its label on one row, with the explanation below. */
+  @media (max-width:920px) {
+    #refRoot #s1:not([data-full-summary]) .metric-card:has(.metric-delta > .mut:not(.metric-base)) {
+      grid-template-columns: minmax(0,1fr) auto;
+    }
+    #refRoot #s1:not([data-full-summary]) .metric-delta:has(> .mut:not(.metric-base)) {
+      grid-column: 1 / -1;
+    }
   }
   @media (max-width:560px) {
     #refRoot #s1 .title-row { flex-wrap: wrap }

@@ -67,7 +67,7 @@ function fixture(initial=personal) {
       assert.equal(args.workspaceToken,scenario.server.workspace_token);
       scenario.transferApplied=args;
       scenario.server={...scenario.server,generation:1};
-      return {imported:args.selectedIds.length,revision:4,backupPath:'C:/local/transfer-backups/snapshot.sqlite3'};
+      return {imported:args.selectedIds.length,revision:args.targetRevision+args.selectedIds.length,backupPath:'C:/local/transfer-backups/snapshot.sqlite3'};
     }
     if(name==='native_parts_import_sources')return scenario.sources;
     if(['shared_workspace_rename_parts_source','smoke_personal_rename_source','native_personal_rename_parts_source'].includes(name))return scenario.rename(args);
@@ -404,6 +404,160 @@ test('switching back confirms, never moves reports and never crosses pending pub
   const offline=fixture({...team,available:false});await offline.window.sharedWorkspace.init();
   offline.scenario.accept=true;await offline.click('sharedWorkspaceDisconnect');
   assert.equal(offline.scenario.stops,0);assert.equal(offline.refreshes.at(-1).mode,'personal');
+});
+
+async function ordinaryTransfer(direction='toShared'){
+ const f=fixture({...team,parts_only:true,report_parts:true});
+ vm.runInNewContext(script('native-errors'),f.context);
+ await f.window.sharedWorkspace.init();
+ f.node('reportTransferDirection').value=direction;
+ f.handlers.get('reportTransferDirection-change')();
+ await f.click('personalTransferPreview');
+ await f.click('personalTransferSelectAll');
+ f.scenario.accept=true;
+ const api=f.window.__TAURI__.core,invoke=api.invoke;
+ f.writes=0;f.reads=0;
+ api.invoke=async(name,args)=>{
+  if(name==='shared_workspace_status'){
+   f.reads++;
+   if(f.readFailure)throw Error('status unavailable');
+  }
+  if(name!=='shared_workspace_transfer_apply')return invoke(name,args);
+  f.writes++;
+  if(f.refusal)throw f.refusal;
+  const receipt=await invoke(name,args);
+  return f.reply?f.reply(receipt):receipt;
+ };
+ f.message=()=>f.node('personalTransferResult').textContent;
+ f.mark=()=>f.node('personalTransferChecked').listeners.click();
+ f.apply=()=>f.click('personalTransferApply');
+ return f;
+}
+
+function assertUnresolved(f){
+ assert.equal(f.writes,1);
+ assert.match(f.message(),/результат переноса неизвестен/i);
+ assert.match(f.message(),/не повторяйте перенос/i);
+ assert.match(f.message(),/сверьте/i);
+ assert.doesNotMatch(f.message(),/не выполнен|не сохранено|повторите действие|перенесено отчётов|резервная копия/i);
+ assert.equal(f.node('personalTransferApply').disabled,true);
+ assert.equal(f.node('personalTransferChecked').hidden,false);
+}
+
+for(const direction of ['toShared','toPersonal']){
+ for(const [label,reply] of [
+  ['lost',()=>{throw Error('response channel closed');}],
+  ['retry advice',()=>{throw Error('Операция не выполнена. Повторите действие.');}],
+  ['null',()=>null],['missing',()=>undefined],['empty',()=>({})],
+  ['wrong count',r=>({...r,imported:2})],['zero',r=>({...r,imported:0})],
+  ['no revision',r=>({...r,revision:undefined})],['stale revision',r=>({...r,revision:3})],
+  ['unsafe revision',r=>({...r,revision:2**53})],['no backup',r=>({...r,backupPath:'   '})],
+  ['unconfirmed',r=>({...r,confirmed:false})],['pending receipt',r=>({...r,pending:true})]
+ ])test('K-040 '+direction+' '+label+' cannot be counted as a receipt',async()=>{
+  const f=await ordinaryTransfer(direction);f.reply=reply;await f.apply();
+  assert.equal(f.scenario.transferApplied.direction,direction);
+  assertUnresolved(f);assert.equal(f.reads,1);
+  assert.match(f.message(),direction==='toShared'?/из личной в общую/i:/из общей в личную/i);
+  await f.apply();assert.equal(f.writes,1);
+  assert.equal(f.calls.some(c=>c.name==='shared_workspace_sync'),false);
+ });
+ test('K-040 '+direction+' complete receipt with one accepted command',async()=>{
+  const f=await ordinaryTransfer(direction);await f.apply();await f.apply();
+  assert.equal(f.writes,1);assert.equal(f.reads,Number(direction==='toShared'));
+  assert.match(f.message(),/Перенесено отчётов: 1/);assert.match(f.message(),/snapshot.sqlite3/);
+  assert.equal(f.node('personalTransferApply').disabled,true);
+ });
+ test('K-040 '+direction+' selects ordinary rows only, not A, A+B or their links',async()=>{
+  const f=await ordinaryTransfer(direction);
+  const statuses=['composed_source','composed_source','composed_dependency','composed_target','conflict','duplicate','ready'];
+  f.scenario.transferPreview={sourceRevision:7,targetRevision:3,pageSize:50,pageIndex:0,totalReports:7,
+    rows:statuses.map((status,i)=>({status,id:['A','A+B','week','overlap','collision','copy','ordinary'][i],
+      reportType:i===2?'week':'day',start:'2024-01-01',end:'2024-01-01'}))};
+  await f.click('personalTransferPreview');await f.click('personalTransferSelectAll');
+  for(const [i,label] of f.node('personalTransferList').children.entries()){
+   assert.equal(label.children[0].disabled,i!==6);assert.equal(label.children[0].checked,i===6);
+  }
+  await f.apply();assert.equal(f.writes,1);
+  assert.deepEqual(Array.from(f.scenario.transferApplied.selectedIds),['ordinary']);
+ });
+}
+
+test('K-040 status, redraws and filter changes cannot clear an unresolved transfer',async()=>{
+ const f=await ordinaryTransfer();f.reply=()=>{throw Error('Ответ потерян');};await f.apply();
+ assertUnresolved(f);
+ for(const id of ['reportTransferDirection','reportTransferFrom','reportTransferTo']){
+  if(id==='reportTransferDirection')f.node(id).value='toPersonal';
+  f.handlers.get(id+'-change')();assertUnresolved(f);
+ }
+ await f.click('personalTransferPreview');await f.click('personalTransferSelectAll');await f.apply();
+ assertUnresolved(f);assert.equal(f.calls.some(c=>c.name==='shared_workspace_sync'),false);
+ f.scenario.server={...team,workspace_token:'team-reloaded',generation:4};
+ await f.tick();assertUnresolved(f);assert.match(f.message(),/из личной в общую/i);
+ const n=f.calls.length;
+ await f.mark();assert.equal(f.calls.length,n,'manual acknowledgement does not issue IPC');
+ await f.apply();assert.equal(f.writes,1);assert.equal(f.node('personalTransferApply').disabled,true);
+ assert.match(f.message(),/заново|новый просмотр/i);
+ f.reply=null;await f.click('personalTransferPreview');await f.apply();assert.equal(f.writes,1);
+ await f.click('personalTransferSelectAll');await f.apply();
+ assert.equal(f.writes,2);assert.equal(f.scenario.transferApplied.direction,'toPersonal');
+ assert.match(f.message(),/Перенесено отчётов: 1/);
+});
+
+test('K-040 pending and disconnection forbid manual acknowledgement, return to same folder keeps warning',async()=>{
+ const f=await ordinaryTransfer();
+ f.reply=()=>{f.scenario.server={...team,pending:true,available:false};throw Error('Публикация не подтверждена.');};
+ await f.apply();assertUnresolved(f);
+ assert.equal(f.window.sharedWorkspace.state.pending,true);
+ assert.equal(f.node('personalTransferChecked').disabled,true);
+ await f.mark();assertUnresolved(f);
+ assert.equal(f.calls.some(c=>/sync|discard/.test(c.name)),false);
+ f.scenario.server={...team,available:false};await f.tick();await f.mark();assertUnresolved(f);
+ f.scenario.server=personal;await f.tick();assert.equal(f.node('personalTransferPanel').hidden,true);
+ f.scenario.selected=team.folder;await f.click('sharedWorkspaceConnect');
+ assertUnresolved(f);assert.equal(f.node('personalTransferChecked').disabled,false);
+});
+
+test('K-040 failed status read has a read-only action separate from manual reconciliation',async()=>{
+ const f=await ordinaryTransfer();f.readFailure=true;f.reply=()=>null;
+ await f.apply();assertUnresolved(f);assert.match(f.message(),/не удалось.*состояние/i);
+ await f.mark();assertUnresolved(f);assert.equal(f.reads,2);
+ f.readFailure=false;await f.mark();assertUnresolved(f);
+ assert.equal(f.reads,3);assert.equal(f.calls.some(c=>/sync|discard/.test(c.name)),false);
+ await f.mark();assert.equal(f.reads,3);assert.equal(f.writes,1);
+ assert.equal(f.node('personalTransferChecked').hidden,true);
+});
+
+test('K-040 interrupted display after dispatch cannot silently restore the plan',async()=>{
+ const f=await ordinaryTransfer();
+ let finish;f.reply=()=>new Promise(resolve=>{finish=resolve;});
+ const pending=f.apply();await new Promise(resolve=>setImmediate(resolve));assert.equal(f.writes,1);
+ f.handlers.get('reportTransferFrom-change')();await f.apply();
+ f.window.unifiedUI.refreshWorkspace=async()=>{throw Error('view closed');};
+ finish(null);await pending;assertUnresolved(f);
+ assert.equal(f.calls.some(c=>/sync|discard/.test(c.name)),false);
+});
+
+test('K-040 cancel, denied preview and changed revision do not dispatch',async()=>{
+ const f=await ordinaryTransfer();f.scenario.accept=false;await f.apply();assert.equal(f.writes,0);
+ f.scenario.accept=true;f.scenario.checkTransfer=()=>{throw Error('Отчёт отсутствует в исходной базе.');};
+ await f.apply();assert.match(f.message(),/отсутствует/);assert.equal(f.writes,0);
+ f.scenario.checkTransfer=null;f.scenario.transferPreview={sourceRevision:7,targetRevision:5};
+ await f.apply();assert.match(f.message(),/изменилась/);assert.equal(f.writes,0);
+ assert.doesNotMatch(f.message(),/результат переноса неизвестен/i);
+});
+
+test('K-040 known pre-write conflict remains specific even when apply refused it',async()=>{
+ const f=await ordinaryTransfer();f.refusal='Ничего не изменено. Отчёты для проверки:\nID: пересекается с составным днём';
+ await f.apply();assert.equal(f.scenario.transferApplied,null);
+ assert.match(f.message(),/пересекается с составным/);assert.doesNotMatch(f.message(),/неизвестен/);
+ assert.equal(f.node('personalTransferPreview').disabled,false);
+});
+
+test('K-040 post-receipt status failure cannot reverse success or invite a retry',async()=>{
+ const f=await ordinaryTransfer();f.readFailure=true;await f.apply();
+ assert.equal(f.writes,1);assert.match(f.message(),/Перенесено отчётов: 1/);
+ assert.match(f.message(),/Не удалось обновить экран/);
+ assert.doesNotMatch(f.message(),/повторите действие|не выполнен|неизвестен/i);
 });
 
 test('reviewed personal reports migrate only selected new rows and preserve conflict entries',async()=>{

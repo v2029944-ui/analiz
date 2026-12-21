@@ -1130,3 +1130,62 @@ fn ordinary_transfer_with_parts_in_both_bases_preserves_backups_and_rejects_whol
     ).unwrap(), "unavailable-synthetic-folder");
     assert_eq!(fs::read(&legacy_backup).unwrap(), original_v4);
 }
+
+#[test]
+fn manual_period_reimport_checks_consent_and_the_current_shared_head() {
+    use crate::storage::{import_apply_tests, ImportConfirmation, ImportJob};
+    use analiz_import_core::StageArea;
+
+    let root = tempfile::tempdir().unwrap();
+    let folder = directory_at(root.path(), "period-repeat");
+    Checkout::open(&folder, &directory_at(root.path(), "seed"))
+        .unwrap()
+        .commit()
+        .unwrap();
+    activate_fixture(root.path(), &folder, read_head(&folder).unwrap().unwrap());
+    let area = StageArea::open(root.path().join("stage")).unwrap();
+    let source = root.path().join("weekly.xlsx");
+    import_apply_tests::fixture(&source, 2);
+    let runtime = Runtime::new(root.path().join("writer")).unwrap();
+    let active = connect_runtime(&runtime, &folder);
+    let token = Some(active.workspace_token.as_str());
+    let apply = |allow, race| {
+        let input = import_apply_tests::prepared(&area, &source, "week", "2024-01-01");
+        runtime.execute(token, Access::ManualPeriodWrite, |store| {
+            let preview = store.preview_import(&input)?;
+            let result = store.apply_import(
+                &input,
+                &preview,
+                ImportConfirmation {
+                    replace_exact: allow,
+                    ..Default::default()
+                },
+                &ImportJob::new(),
+                |_| {},
+            )?;
+            if race {
+                let peer = Runtime::new(root.path().join("peer")).unwrap();
+                let status = connect_runtime(&peer, &folder);
+                let other = &status.workspace_token;
+                let sources = peer.parts_import_sources(other).unwrap();
+                peer.rename_parts_source(other, status.generation.unwrap(), &sources[1].id, "Б-2")
+                    .unwrap();
+            }
+            Ok(result)
+        })
+    };
+    let first = apply(false, false).unwrap();
+    let current = read_head(&folder).unwrap().unwrap();
+    assert!(apply(false, false).unwrap_err().contains("explicit confirmation"));
+    let repeat = apply(true, false).unwrap();
+    assert_ne!(first.operation_id, repeat.operation_id);
+    assert_eq!((repeat.reports, repeat.rows, repeat.replaced), (0, 0, 0));
+    assert_eq!(repeat.revision, first.revision);
+    assert_eq!(read_head(&folder).unwrap(), Some(current));
+
+    // A competing writer advances the head while the identical input is checked.
+    assert!(apply(true, true).unwrap_err().contains("обновилась"));
+    assert_eq!(head(&folder).unwrap(), current.number + 1);
+    assert!(!runtime.status().unwrap().pending);
+    assert!(runtime.execute(token, Access::ManualPeriodWrite, |_| Ok(())).is_err());
+}

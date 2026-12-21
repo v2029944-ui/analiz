@@ -1764,6 +1764,17 @@ impl Runtime {
         let mut candidate = checkout.fork(&self.cache_dir(&state)?)?;
         candidate.storage.inherit_folder_import(&checkout.storage);
         let (value, reserve) = action(&candidate.storage)?;
+        // Only the F-32 manual period route can return a confirmed empty
+        // import here. Inserts, replacements and settings writes all advance
+        // storage_revision. Recheck the shared base even when discarding a fork.
+        if access == Access::ManualPeriodWrite
+            && checkout.storage.parts_checkout
+            && reserve.is_none()
+            && candidate.storage.revision()? == checkout.storage.revision()?
+        {
+            self.latest(&mut state)?;
+            return Ok(value);
+        }
         if !checkout.storage.parts_checkout || !matches!(parts_write, PartsWrite::Reviewed(_)) {
             state.selection.config = Some(candidate.storage.local_config()?);
             self.save_selection(&state.selection)?;

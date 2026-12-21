@@ -1173,6 +1173,8 @@ export interface PartsWatchFile {
   name: string;
   label: string;
   state: string | null;
+  reason: string | null;
+  action: string | null;
 }
 
 export interface PartsWatchStatus {

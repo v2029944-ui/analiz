@@ -111,6 +111,14 @@ test('invalid Rust listing or unavailable folder reports an error instead of inv
   assert.match(error.nodes.sourceFolderStatus.textContent,/disk unavailable/);
 });
 
+test('manual rows keep a specific reason and a next step',async()=>{
+ const files=[{name:'manual.xlsx',size:1,nativeSignature:'s',tooLarge:false}];
+ const panel=mount({listing:{folder:'C:/Excel',revision:1,files,rules:{}},autoImport:{
+  updateSnapshot(){},partsFileName:()=>'Б',fileStatus:()=>'manual',partsFileIssue:()=>'Файл занят. Закройте книгу.'
+ }});
+ await panel.window.nativeFolderReady;
+ assert.equal(panel.nodes.sourceFolderRows.children[0].children[2].textContent,'Файл занят. Закройте книгу.');
+});
 test('autoimport updates visible rows and sync time without recreating their controls',async()=>{
  const files=['import.xlsx','review.xlsx','locked.xlsx'].map(name=>({name,size:1,nativeSignature:name==='locked.xlsx'?null:'sig',tooLarge:false}));
  let completed=false;

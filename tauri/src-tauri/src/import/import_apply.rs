@@ -27,6 +27,7 @@ pub struct ImportPreview {
     counts: ImportCounts,
     generation: String,
     quality: QualityCounts,
+    shared_period: bool,
     personal_period: Option<PersonalPeriodPlan>,
     plan_hash: String,
 }
@@ -406,6 +407,7 @@ impl Storage {
                 generation,
                 plan_hash,
                 quality: prepared.quality().clone(),
+                shared_period: self.parts_checkout,
                 personal_period,
                 counts,
             })
@@ -525,6 +527,9 @@ impl Storage {
         job: &ImportJob,
         progress: impl FnMut(ImportProgress),
     ) -> Result<ImportReceipt, String> {
+        if preview.shared_period != self.parts_checkout {
+            return Err("Import mode changed; preview again.".into());
+        }
         if self.parts_checkout {
             if prepared.mode() != ImportMode::Manual {
                 return Err("В общей базе F-32 этот импорт доступен только вручную.".into());
@@ -682,6 +687,112 @@ struct Publication<'a> {
     started: Instant,
 }
 
+// Compare the entire native document, including ordered rows, controls and
+// source metadata. Only rebind the preparation nonce in known ID fields.
+// Shared wire snapshots omit desktopFolder and recreate manual ownership
+// with an empty folder. Never grant local folder authority from that value.
+fn identical_shared_period(
+    tx: &Connection,
+    prepared: &PreparedImport<'_>,
+    report: &analiz_import_core::PreparedReport,
+    anchor: Option<&str>,
+    job: &ImportJob,
+) -> Result<Option<String>, String> {
+    let saved = tx
+        .query_row(
+            "SELECT r.rowid, r.id, o.folder='', l.anchor_id
+            FROM reports r JOIN report_source_ownership o ON o.report_id=r.id
+            JOIN import_receipts c ON c.operation_id=substr(r.id,8,64)
+            LEFT JOIN report_source_diagnostic_links l ON l.report_id=r.id
+            WHERE r.report_type=?1 AND r.period_start=?2 AND r.period_end=?3
+               AND r.source_name=?4 AND o.source_name=?4 AND o.mode='manual'
+               AND (o.folder=?5 OR o.folder='')
+               AND r.id='native-'||c.operation_id||'-'||?6
+               AND length(c.operation_id)=64 AND c.operation_id NOT GLOB '*[^0-9a-f]*'",
+            params![
+                report.kind,
+                report.start,
+                report.end,
+                prepared.source_name(),
+                prepared.source_folder(),
+                report.ordinal,
+            ],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, bool>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(err)?;
+    let Some((rowid, id, remote, link)) = saved else {
+        return Ok(None);
+    };
+    let mut blob = tx
+        .blob_open("main", "reports", "json", rowid, true)
+        .map_err(err)?;
+    let folder = if remote {
+        let path = serde_json::to_string(prepared.source_folder()).map_err(err)?;
+        format!(r#","desktopFolder":{path}"#)
+    } else {
+        String::new()
+    };
+    if blob.len() as u64 + folder.len() as u64 != report.bytes {
+        return Ok(None);
+    }
+    // All generated IDs precede the unbounded arrays. A different layout
+    // simply cannot establish equality. Never materialize a whole workbook.
+    let mut prefix = vec![0; blob.len().min(512 * 1024)];
+    blob.read_exact(&mut prefix).map_err(err)?;
+    // The chunk can end in the middle of a UTF-8 code point.
+    let header = prefix.utf8_chunks().next().map_or("", |chunk| chunk.valid());
+    let Some(tail) = header.strip_prefix(&format!(r#"{{"id":"{id}","#)) else {
+        return Ok(None);
+    };
+    let mut normalized = format!(r#"{{"id":"{}",{tail}"#, report.id);
+    if remote {
+        let field = r#","sourceHash":"#;
+        normalized = normalized.replacen(field, &format!("{folder}{field}"), 1);
+    }
+    match (anchor, link) {
+        (Some(new), Some(old)) => {
+            let Some(operation) = id.get(7..71) else {
+                return Ok(None);
+            };
+            if old != new.replacen(prepared.operation_id(), operation, 1) {
+                return Ok(None);
+            }
+            let field = format!(r#","sourceDiagnosticsReport":"{old}","#);
+            if !normalized.contains(&field) {
+                return Ok(None);
+            }
+            normalized = normalized.replacen(
+                &field,
+                &format!(r#","sourceDiagnosticsReport":"{new}","#),
+                1,
+            );
+        }
+        (None, None) => {}
+        _ => return Ok(None),
+    }
+    let mut hash = Sha256::new();
+    hash.update(normalized);
+    hash.update(&prefix[header.len()..]);
+    let mut buffer = [0; 65536];
+    loop {
+        job.check()?;
+        let n = blob.read(&mut buffer).map_err(err)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    Ok((format!("{:x}", hash.finalize()) == report.sha256).then_some(id))
+}
+
 fn write_prepared_import(
     tx: &rusqlite::Transaction<'_>,
     prepared: &PreparedImport<'_>,
@@ -751,6 +862,7 @@ fn write_prepared_import(
         .next_report(0)
         .map_err(err)?
         .and_then(|first| first.provenance.map(|_| first.id));
+    let mut unchanged = std::collections::BTreeMap::new();
     let deletion_plan = if prepared.mode() == ImportMode::Folder {
         Some("import_source_plan")
     } else if confirmation.replace_exact && preview.personal_period.is_some() {
@@ -763,8 +875,34 @@ fn write_prepared_import(
         let mut after = 0;
         while let Some(report) = prepared.next_report(after).map_err(err)? {
             job.check()?;
-            tx.execute("INSERT OR IGNORE INTO temp.import_exact_plan SELECT id FROM reports WHERE report_type=?1 AND period_start=?2 AND period_end=?3",params![report.kind,report.start,report.end]).map_err(err)?;
+            let exact = tx
+                .execute(
+                    "INSERT OR IGNORE INTO temp.import_exact_plan SELECT id FROM reports
+                    WHERE report_type=?1 AND period_start=?2 AND period_end=?3",
+                    params![report.kind, report.start, report.end],
+                )
+                .map_err(err)?;
+            if preview.shared_period && catalog.is_none() && exact == 1 {
+                if let Some(id) = identical_shared_period(
+                    tx,
+                    prepared,
+                    &report,
+                    diagnostic_anchor.as_deref(),
+                    job,
+                )? {
+                    unchanged.insert(report.ordinal, id);
+                }
+            }
             after = report.ordinal;
+        }
+        // Linked wide periods form one diagnostic unit. Never leave a link
+        // pointing at an anchor that the rest of a mixed batch will replace.
+        if diagnostic_anchor.is_some() && unchanged.len() as u64 != prepared.report_count() {
+            unchanged.clear();
+        }
+        for id in unchanged.values() {
+            tx.execute("DELETE FROM temp.import_exact_plan WHERE report_id=?1", [id])
+                .map_err(err)?;
         }
         Some("import_exact_plan")
     } else {
@@ -800,8 +938,14 @@ fn write_prepared_import(
     let mut bytes = 0;
     let mut reports = 0;
     let mut all_rows = 0;
+    let mut retained_rows = 0;
     while let Some(report) = prepared.next_report(after).map_err(err)? {
         job.check()?;
+        if unchanged.contains_key(&report.ordinal) {
+            retained_rows += report.rows;
+            after = report.ordinal;
+            continue;
+        }
         if (report.rows == 0 && !report.is_explicit_zero())
             || report.bytes == 0
             || report.bytes > i32::MAX as u64
@@ -923,7 +1067,10 @@ fn write_prepared_import(
         reports += 1;
         after = report.ordinal;
     }
-    if reports != prepared.report_count() || all_rows != prepared.row_count() {
+    let retained = unchanged.len() as u64;
+    if reports + retained != prepared.report_count()
+        || all_rows + retained_rows != prepared.row_count()
+    {
         return Err("Prepared report manifest mismatch.".into());
     }
     if let Some(settings) = catalog {
@@ -931,14 +1078,22 @@ fn write_prepared_import(
     }
     // Detect source/index changes during I/O; external filesystem changes after this
     // observation cannot be synchronized with SQLite and are not claimed atomic.
-    prepared.validate_source_and_database(cancel).map_err(err)?;
+    if retained > 0 {
+        prepared.validate(cancel).map_err(err)?;
+    } else {
+        prepared.validate_source_and_database(cancel).map_err(err)?;
+    }
     let committed = ImportReceipt {
         operation_id: receipt_key.into(),
         revision: read_model::revision(tx)?,
         reports,
         rows: all_rows,
-        replaced: counts.replacements,
+        replaced: counts.replacements - retained,
     };
+    if retained > 0 && reports == 0 {
+        job.verify_source_before_commit()?;
+        return Ok(committed);
+    }
     tx.execute(
         "INSERT INTO import_receipts VALUES(?1,?2,?3,?4,?5)",
         params![
@@ -946,7 +1101,7 @@ fn write_prepared_import(
             committed.revision,
             reports,
             all_rows,
-            counts.replacements
+            committed.replaced
         ],
     )
     .map_err(err)?;

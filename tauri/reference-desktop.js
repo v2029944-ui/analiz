@@ -282,6 +282,45 @@
       (!panel || byId('refRoot').hasAttribute('data-summary-analytics'));
   }
 
+  function initSummaryLayout() {
+    const screen = byId('s1'), results = byId('summaryResults');
+    const table = results.querySelector('.data-card');
+    const layout = byId('summaryLayout'), order = byId('summaryOrder');
+    const preference = 'analiz.summary.order';
+    function showTableFirst(first) {
+      // Only move the table. The plot keeps its React root and metric.
+      if (first) results.prepend(table);
+      else results.append(table);
+      order.textContent = first ? 'Сначала график' : 'Сначала таблица';
+    }
+    try {
+      if (window.localStorage.getItem(preference) === 'chart') showTableFirst(false);
+    } catch { /* The template already has the default order. */ }
+    order.addEventListener('click', () => {
+      const first = results.firstElementChild !== table;
+      showTableFirst(first);
+      try { window.localStorage.setItem(preference, first ? 'table' : 'chart'); }
+      catch { /* Keep the choice for this session only. */ }
+    });
+    layout.addEventListener('click', () => {
+      const full = layout.getAttribute('aria-pressed') !== 'true';
+      layout.setAttribute('aria-pressed', String(full));
+      layout.textContent = full ? 'Компактная сводка' : 'К полной сводке';
+      screen.toggleAttribute('data-full-summary', full);
+      layout.scrollIntoView({block:'center', behavior:'instant'});
+    });
+    // When responsive CSS hides the focused control, keep a visible way back.
+    screen.addEventListener('focusout', event => {
+      if (event.relatedTarget || screen.hidden || !event.target.closest('#divisionChart, .insight-card, #summaryOrder, #summaryLayout')) return;
+      if (event.target.getClientRects().length && !event.target.closest('[inert]')) return;
+      const target = layout.getClientRects().length ? layout : order;
+      if (target !== event.target && target.getClientRects().length) {
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'center', behavior:'instant'});
+      }
+    });
+  }
+
   function init() {
     const root = byId('refRoot'), tools = byId('toolsPage');
     window.sqlRowScroll.observeTables(root);
@@ -375,14 +414,8 @@
       }
     });
     byId('refImport').addEventListener('click', event => openPanel('upload', event.currentTarget));
-    const summaryLayout = byId('summaryLayout');
+    initSummaryLayout();
     byId('summaryFilters').addEventListener('click', () => window.referenceFilters.openFilters());
-    summaryLayout.addEventListener('click', () => {
-      const full = summaryLayout.getAttribute('aria-pressed') !== 'true';
-      summaryLayout.setAttribute('aria-pressed', String(full));
-      summaryLayout.textContent = full ? 'Компактная сводка' : 'К полной сводке';
-      byId('s1').toggleAttribute('data-full-summary', full);
-    });
     byId('referenceAdjacentHistory')?.addEventListener('click', event => openPanel('changes', event.currentTarget));
     byId('backBtn').addEventListener('click', () => {
       if(!window.unifiedReports?.closeReportRows?.())closePanel();

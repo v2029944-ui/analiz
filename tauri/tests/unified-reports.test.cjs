@@ -1803,3 +1803,172 @@ test('personal import refreshes names for the same ID at a new revision and drop
  assert.equal(select.value,'');
  assert.deepEqual(select.children.map(node=>node.textContent),['Выберите источник','Общая А','Общая Б']);
 });
+
+async function directExcel({apply,preview,confirm,personal=false,period=false,select=true,periodPlan={}}={}){
+ const a={id:'a',name:'Первый'},b={id:'b',name:'Второй'};
+ const state={mode:personal?'personal':'shared',folder:personal?null:'lab',personal_excel:personal,
+  available:true,pending:false,report_parts:!personal,workspace_token:'here',generation:2};
+ const review={source:a,sourceName:'day.xlsx',reviewToken:'c'.repeat(128),revision:1,
+  reportCount:1,changedCount:1,replacementCount:1,otherSourceCount:1,otherSource:b,quality:{},
+  jointDays:{'2024-02-01':{manualColumns:true,matchingFileOrData:false,replaces:true}},
+  workReductions:{'2024-02-01':{}},sampleDays:[{day:'2024-02-01',replaces:true,previousAmount:100,sourceAmount:130,combinedAmount:190}]};
+ const calls={apply:0,confirm:0,sync:0,refresh:0};
+ let sent;
+ const send=async args=>{
+  calls.apply++;
+  sent=args;
+  return apply?apply(review):{...review};
+ };
+ const ui=mount({chooseWideXlsx:async()=>'/fixture/day.xlsx',nativePartsImportSources:async()=>[a,b],
+  nativePartsImportPreview:async()=>preview?preview(review):review,nativePartsImportApply:send,
+  nativeLegacyImportPreview:async()=>({reviewToken:'a'.repeat(64),revision:1,reportCount:1,rowCount:2,
+   conflicts:{new_reports:1,replacements:0},quality:{},sampleReports:[],...periodPlan}),nativeLegacyImportApply:send,sharedSync:()=>{calls.sync++;}});
+ ui.window.sharedWorkspace={state,sync:()=>{calls.sync++;}};
+ ui.window.confirm=()=>{calls.confirm++;return confirm?confirm(ui):true;};
+ ui.UI.refresh=async()=>{calls.refresh++;ui.snapshot();};
+ ui.snapshot();const n=ui.nodes;
+ await n.excelFile.click();n.importFormat.value='legacy';await n.importFormat.fire('change');await flush();
+ n.importType.value=period?'week':'day';await n.importType.fire('change');n.importWeek.value='2024-02-01';
+ if(select&&!period){n.f32ImportSource.value='a';await n.f32ImportSource.fire('change');}
+ const inspect=async()=>{await n.inspectFile.click();await flush();};
+ const save=async()=>{n.replaceExisting.checked=n.f32ImportOtherSource.checked=true;await n.saveImport.click();await flush();
+  if(!period&&calls.apply){
+   assert.equal(sent.reviewToken,review.reviewToken);assert.equal(sent.sourceId,'a');
+   assert.equal(sent.confirmation.replacePart,true);assert.equal(sent.confirmation.acceptOtherSource,true);
+  }
+ };
+ await inspect();
+ return {ui,n,state,calls,save,inspect,status:()=>n.unifiedImportStatus.textContent};
+}
+function assertUnknownExcel(x){
+ const message=x.status();
+ assert.match(message,/результат .*неизвестен/i);
+ assert.match(message,/не повторяйте запись/i);
+ assert.match(message,/проверьте состояние общей базы и сверьте отчёты/i);
+ assert.doesNotMatch(message,/не сохранено|не изменены|сохранены|изменено дней|повторите действие|проверьте Excel заново/i);
+ assert.deepEqual(x.calls,{apply:1,confirm:1,sync:0,refresh:0});
+ assert.equal(x.n.saveImport.disabled,true);assert.equal(x.n.importPreview.children.length,0);
+ assert.equal(x.n.replaceExisting.checked,false);assert.equal(x.n.f32ImportOtherSource.checked,false);
+}
+for(const [kind,reason] of [
+ ['pending','Изменения пока не подтверждены общей папкой: Отказано в доступе. (os error 5) Повторите синхронизацию; не повторяйте импорт.'],
+ ['lost reply',Error('response channel closed')],['lost reply RU','Ответ потерян'],['empty rejection',null]
+])test('K-039 shared Excel '+kind,async()=>{
+ const x=await directExcel({apply:()=>{throw reason;}});
+ await x.save();assertUnknownExcel(x);
+ await x.n.saveImport.click();assert.equal(x.calls.apply,1);
+});
+test('K-039 malformed or unrelated results cannot acknowledge a write',async t=>{
+ for(const [name,value] of Object.entries({
+  empty:null,missing:undefined,partial:{source:{id:'a',name:'Первый'},changedCount:1},
+  source:{source:{id:'b',name:'Второй'}},name:{sourceName:'other.xlsx'},token:{reviewToken:'b'.repeat(128)},
+  day:{sampleDays:[{day:'2024-02-02',combinedAmount:190}]},otherDays:{jointDays:{}},changes:{workReductions:{}},
+  revision:{revision:2},quality:{quality:null},detail:{sampleDays:null},second:{otherSource:{id:'a',name:'Первый'}},count:{changedCount:0},excess:{changedCount:2},fraction:{changedCount:0.5},
+  string:{changedCount:'1'},reports:{reportCount:2},replacement:{replacementCount:0},joint:{otherSourceCount:0}
+ }))await t.test(name,async()=>{
+  const x=await directExcel({apply:r=>value==null||name==='partial'?value:{...r,...value}});
+  await x.save();assertUnknownExcel(x);
+ });
+});
+test('K-039 no dispatch on missing choice, stale context, invalid preview, refusal or cancellation',async t=>{
+ for(const [name,opts,expected] of [
+  ['selection',{select:false},/Выберите источник/],
+  ['invalid token',{preview:r=>({...r,reviewToken:'bad'})},/токен/],
+  ['file',{preview:()=>{throw Error('Файл изменён');}},/Файл изменён/],
+  ['cancel',{confirm:()=>false},/отменено/],
+  ['dialog',{confirm:()=>{throw Error('Нет подтверждения');}},/Нет подтверждения/],
+  ['revision',{confirm:ui=>{ui.UI.revision++;return true;}},/изменились/],
+  ['workspace',{confirm:ui=>{ui.window.sharedWorkspace.state.workspace_token='next';return true;}},/изменились/],
+  ['generation',{confirm:ui=>{ui.window.sharedWorkspace.state.generation++;return true;}},/изменились/]
+ ])await t.test(name,async()=>{
+  const x=await directExcel(opts);await x.save();
+  assert.match(x.status(),expected);assert.doesNotMatch(x.status(),/неизвестен/);assert.equal(x.calls.apply,0);
+ });
+ const x=await directExcel();await x.n.saveImport.click();assert.match(x.status(),/совместный учёт/);
+ x.n.f32ImportOtherSource.checked=true;await x.n.saveImport.click();assert.match(x.status(),/замену/);
+ assert.equal(x.calls.confirm+x.calls.apply,0);
+});
+test('K-039 lost reply survives reads, new reviews, pending and a workspace round trip',async()=>{
+ const wait=deferred();
+ const x=await directExcel({apply:()=>wait.promise});
+ const {ui,n,state,calls}=x;
+ const first=x.save();await flush();await n.saveImport.click();assert.equal(calls.apply,1);
+ state.pending=true;state.available=false;ui.snapshot(null);wait.reject(Error('lost'));await first;
+ assertUnknownExcel(x);assert.equal(state.pending,true);
+ const notice=n.sharedImportWarning,checked=n.sharedImportChecked;
+ assert.equal(notice.hidden,false);assert.equal(checked.disabled,true);
+ await checked.click();assert.equal(state.pending,true);assert.equal(calls.sync,0);
+ state.pending=false;state.available=true;ui.snapshot();await flush();
+ assert.equal(notice.hidden,false);assert.match(text(notice),/сверьте отчёты/i);
+ const shared=ui.window.sharedWorkspace;
+ shared.state={mode:'personal',personal_excel:true,available:true,pending:false,workspace_token:'home'};
+ ui.snapshot();await flush();assert.equal(notice.hidden,true);
+ state.workspace_token='renewed';shared.state=state;ui.snapshot();await flush();
+ await n.excelFile.click();n.importFormat.value='legacy';await n.importFormat.fire('change');await flush();
+ n.importType.value='day';await n.importType.fire('change');n.importWeek.value='2024-02-01';
+ n.f32ImportSource.value='a';await n.f32ImportSource.fire('change');await x.inspect();
+ assert.match(text(n.importPreview),/Первый/);
+ assert.equal(notice.hidden,false);assert.equal(n.saveImport.disabled,true);
+ await x.save();assert.equal(calls.apply,1);assert.equal(calls.confirm,1);
+ // Explicit local acknowledgement is not a receipt and must discard the intervening review.
+ await checked.click();assert.equal(n.saveImport.disabled,true);assert.equal(calls.apply,1);
+ assert.doesNotMatch(x.status(),/сохранены|изменено дней/i);
+ await x.inspect();assert.equal(n.saveImport.disabled,false);
+ assert.equal(n.replaceExisting.checked,false);assert.equal(n.f32ImportOtherSource.checked,false);
+ await n.saveImport.click();assert.equal(calls.apply,1);assert.equal(calls.sync,0);
+});
+test('K-039 valid shared receipt stays acknowledged even if refreshing fails',async()=>{
+ for(const fail of [false,true,'null']){
+  const x=await directExcel();
+  if(fail)x.ui.UI.refresh=async()=>{x.calls.refresh++;throw fail==='null'?null:Error('refresh failed');};
+  await x.save();assert.equal(x.calls.apply,1);assert.equal(x.calls.refresh,1);
+  assert.match(x.status(),/Источник «Первый». Изменено дней: 1\./);
+  assert.equal(x.status().includes('Не удалось обновить'),Boolean(fail));
+  assert.doesNotMatch(x.status(),/неизвестен|Не сохранено/);assert.equal(x.n.saveImport.disabled,true);
+ }
+});
+test('K-039 confirmed unchanged days, ordinary periods in shared A/B and personal rejection',async()=>{
+ const zero=await directExcel({preview:r=>Object.assign(r,{changedCount:0,replacementCount:0,otherSourceCount:0,
+  otherSource:undefined,jointDays:{},workReductions:{},sampleDays:[]})});
+ await zero.save();assert.match(zero.status(),/Изменено дней: 0/);
+ const period=await directExcel({period:true,apply:()=>null});await period.save();assertUnknownExcel(period);
+ const ok=await directExcel({period:true,apply:()=>({operation_id:'a'.repeat(64),revision:2,reports:1,rows:2,replaced:0})});
+ await ok.save();assert.match(ok.status(),/Сохранено отчётов: 1/);
+ const same=await directExcel({period:true,periodPlan:{conflicts:{new_reports:0,replacements:1}},
+  apply:()=>({operation_id:'b'.repeat(64),revision:1,reports:0,rows:0,replaced:0})});
+ await same.save();assert.match(same.status(),/Сохранено отчётов: 0/);
+ const stale=await directExcel({period:true,apply:()=>({operation_id:'c'.repeat(64),revision:0,reports:1,rows:2,replaced:0})});
+ await stale.save();assertUnknownExcel(stale);
+ const incomplete=await directExcel({period:true,apply:()=>({operation_id:'a'.repeat(64),revision:2,reports:0,rows:0,replaced:0})});
+ await incomplete.save();assertUnknownExcel(incomplete);
+ const personal=await directExcel({personal:true,apply:()=>{throw Error('Отказ личной базы');}});
+ await personal.save();assert.match(personal.status(),/Не сохранено: Отказ личной базы/);
+});
+
+test('K-039 preview does not survive a generation change before confirmation',async()=>{
+ const x=await directExcel();x.state.generation++;
+ await x.save();assert.equal(x.calls.confirm,0);assert.equal(x.calls.apply,0);
+ assert.match(x.status(),/изменились/);
+});
+test('K-039 shared warning is scoped to the original folder even if the reply is late',async()=>{
+ const wait=deferred(),x=await directExcel({apply:()=>wait.promise});
+ const first=x.save();await flush();
+ const workspace=x.ui.window.sharedWorkspace;
+ workspace.state={...x.state,folder:'other',workspace_token:'other'};
+ x.ui.snapshot();wait.reject(Error('lost'));await first;
+ assert.equal(x.n.sharedImportWarning.hidden,true);
+ assert.doesNotMatch(x.status(),/неизвестен|Не сохранено/);
+ workspace.state=x.state;x.ui.snapshot();assert.equal(x.n.sharedImportWarning.hidden,false);
+ assert.equal(x.calls.apply,1);assert.equal(x.calls.sync,0);
+});
+
+test('K-039 head changes during preview, or the command is unavailable before dispatch',async()=>{
+ const x=await directExcel(),wait=deferred();
+ x.ui.UI.api.nativePartsImportPreview=()=>wait.promise;
+ const inspect=x.inspect();await flush();x.state.generation++;
+ wait.resolve({});await inspect;
+ assert.match(x.status(),/изменились/);assert.equal(x.n.saveImport.disabled,true);
+ const y=await directExcel();delete y.ui.UI.api.nativePartsImportApply;
+ await y.save();assert.equal(y.calls.apply,0);assert.match(y.status(),/команда.*недоступна/i);
+ assert.doesNotMatch(y.status(),/неизвестен/i);
+});

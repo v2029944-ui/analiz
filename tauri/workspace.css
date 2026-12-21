@@ -410,8 +410,8 @@
   #refRoot #s1 #divisionChart:empty,
   #refRoot #s1:has(#summaryEmpty:not([hidden])) #divisionChart,
   #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) #divisionChart { display: none; }
-  #refRoot #s1 .result-grid:has(.division-plot) .data-card { grid-column: 1 / -1; grid-row: 2; }
-  #refRoot #s1 .result-grid:has(.division-plot) .insight-card { grid-row: 1; grid-column: 2; }
+  /* Auto-place the plot and insights together, in keyboard order. */
+  #refRoot #s1 .result-grid:has(.division-plot) .data-card { grid-column: 1 / -1; }
   #refRoot #s1 .division-plot {
     --series-then: var(--workspace-blue);
     --series-now: var(--workspace-green);
@@ -573,13 +573,36 @@
   #refRoot:not([data-filter-sidebar]) #s1 .metric-card .metric-delta { line-height: 1.5; font-size: 12px; }
   #refRoot:not([data-filter-sidebar]) #s1 .metric-card .metric-info { font-size: 12px; }
 }
+@media screen and (min-width: 1100px) {
+  /* Keep the warning and full-size labels in view above the table. */
+  #refRoot:not([data-filter-sidebar]) #s1:has(.quality-notice:not([hidden])):has(#summaryResults > .data-card:first-child) {
+    --figma-content-top: var(--figma-gap-xs);
+    --figma-screen-gap: var(--figma-gap-xs);
+    --figma-section-gap: var(--figma-gap-xs);
+    --figma-row-height: var(--figma-compact-table-heading-height);
+
+    & .metrics-grid:has(.paired-average) {
+      grid-template-columns: minmax(0,4fr) minmax(0,3fr) minmax(0,5fr);
+    }
+    & .title-row > div:first-child {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: var(--figma-gap-sm);
+    }
+    & .title-row h1 { margin: 0 !important; }
+    & .metric-card, & .data-card { padding-block: var(--figma-gap-xs) !important; }
+    & .data-card :is(th,td) { padding-block: var(--figma-gap-xs); }
+    & .data-card tfoot td { height: var(--figma-field-height); }
+    & .metric-value { margin-block: 0; }
+  }
+}
 @media screen and (max-width: 920px) {
   #refRoot #s1:not([data-full-summary]) #divisionChart { display: none; }
   #refRoot #s1:not([data-full-summary]) .metric-card { border-radius: 0; box-shadow: none; }
   #refRoot #s1:not([data-full-summary]) .metric-card:first-child { border-radius: 12px 12px 0 0 }
   #refRoot #s1:not([data-full-summary]) .metric-card:last-child { border-radius: 0 0 12px 12px }
-  #refRoot #s1 .result-grid:has(.division-plot) .insight-card { grid-row: auto; grid-column: 1 / -1; }
-  #refRoot #s1 .result-grid:has(.division-plot) .data-card { grid-row: auto }
+  #refRoot #s1:not([data-full-summary]) #summaryOrder { display: none; }
 }
 @media screen and (max-width: 850px) {
   #refRoot:not([data-filter-sidebar]) #reportShell .filter-fold:not([open]) > summary {

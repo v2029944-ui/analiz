@@ -95,7 +95,7 @@
 <h1><span class="summary-title-wide">Анализ выполненных работ</span><span class="summary-title-compact">Сводка</span></h1>
 <p class="report-range"></p>
 <p class="compact-report-range"></p>
-</div><div class="summary-actions"><button class="btn" hidden data-print-report title="Печать сводки (Ctrl+P)">Печать / PDF</button></div><button type="button" class="btn" id="summaryFilters">Изменить фильтры</button></div>
+</div><div class="summary-actions"><button type="button" class="btn" id="summaryOrder" aria-controls="summaryResults">Сначала график</button><button class="btn" hidden data-print-report title="Печать сводки (Ctrl+P)">Печать / PDF</button></div><button type="button" class="btn" id="summaryFilters">Изменить фильтры</button></div>
 <section class="card summary-empty" id="summaryEmpty" aria-labelledby="summaryEmptyTitle" hidden>
 <svg class="empty-workbook" viewBox="0 0 196 134" fill="none" aria-hidden="true" focusable="false">
   <rect x="33" y="24" width="125" height="96" rx="10" fill="currentColor" opacity=".12" transform="rotate(-10 33 24)"/>
@@ -134,14 +134,14 @@
 <p class="mut" id="selectedWorkSummaryStatus" role="status"></p>
 </section>
 
-<section class="result-grid">
-<div id="divisionChart"></div>
+<section class="result-grid" id="summaryResults">
 <div class="card data-card" style="padding:20px 8px 12px">
 <div class="card-heading" style="display:flex;justify-content:space-between;align-items:center;padding:0 12px 8px"><h2 style="margin:0;font-size:18px">Подразделения</h2><button hidden class="btn ghost" style="min-height:36px">Скачать CSV</button></div>
 <div class="table-viewport"><table aria-label="Распределение по подразделениям">
 <thead><tr><th>Подразделение</th><th>Сумма</th><th>Количество</th><th style="width:150px">Доля</th><th>Сумма / количество</th><th>Изменение · Сумма</th></tr></thead>
 <tbody></tbody></table></div>
 </div>
+<div id="divisionChart"></div>
 <div class="card insight-card">
 <header><h2>Изменения по работам</h2></header>
 <div class="leader-directions" role="group" aria-label="Направление изменения">
