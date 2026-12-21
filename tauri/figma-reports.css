@@ -518,3 +518,16 @@
 #refNative #uploadConfirmationNote {white-space:pre-line;overflow-wrap:anywhere}
 #refNative .import-consent-error {font-weight:600;margin-block:.25rem .75rem}
 #refNative #uploadConfirmation .upload-review-actions {display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:center}
+
+#refNative #folderHint:not([hidden]) {
+  display: grid;
+  gap: var(--figma-gap-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: var(--figma-gap);
+  overflow-wrap: anywhere;
+}
+#refNative #folderHint p { margin: 0; white-space: pre-line; }
+#refNative #forgetFolderHint { justify-self: start; }
+#refNative #dailyWideOptions label:has(#rememberFolderHint) { margin-block-start: var(--figma-gap); }
+#refNative #rememberFolderHelp { margin-block: var(--figma-gap-sm); }

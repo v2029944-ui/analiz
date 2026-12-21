@@ -273,10 +273,70 @@ window.nativeFolderAutoImport=Object.freeze({updateSnapshot,stopForWorkspaceChan
 
 // Rust owns the file bindings, queue, review and commit. The webview only
 // requests user consent, forwards folder notifications and displays status.
+// Display-only preference in this app's WebView profile. Never pass its
+// fields to a form, a picker, an IPC request or a workspace snapshot.
+function localFolderHint(){
+ const key='analiz.parts.folder-hint.v1';
+ const panel=$('folderHint'),detail=$('folderHintText'),forget=$('forgetFolderHint');
+ const name=s=>typeof s==='string'&&s.trim()&&s.length<=255&&!/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(s);
+ const column=n=>Number.isInteger(n)&&n>=1&&n<=16384;
+ function describe(raw){
+  if(typeof raw!=='string'||raw.length>8192)throw Error();
+  const h=JSON.parse(raw);
+  if(!h||Object.keys(h).sort().join()!=='file,layout,sheets,source,year'||
+     !name(h.file)||/[\\/:]/.test(h.file)||!name(h.source)||
+     !(h.year===null||Number.isInteger(h.year)&&h.year>=1900&&h.year<=9999)||
+     !Array.isArray(h.sheets)||!h.sheets.every(name)||!Array.isArray(h.layout))throw Error();
+  const lines=['«'+h.file+'» · источник «'+h.source+'» · '+(h.year||'год из заголовков'),
+    'Листы — '+(h.sheets.length?h.sheets.join(', '):'автоматический выбор')];
+  for(const entry of h.layout){
+   if(!Array.isArray(entry)||entry.length!==6)throw Error();
+   const [sheet,row,work,first,count,amount]=entry;
+   if(!name(sheet)||!Number.isInteger(row)||row<1||row>1048576||!column(work)||!column(first)||
+      !(count===null||column(count))||!(amount===null||column(amount)))throw Error();
+   lines.push(sheet+' — строка заголовков '+row+', столбец работ '+work+', первый день '+first+
+    (count?', итог количества '+count:'')+(amount?', итог суммы '+amount:''));
+  }
+  return lines.join('\n');
+ }
+ function read(){
+  let raw;
+  try{raw=window.localStorage.getItem(key);}
+  catch{detail.textContent='Не удалось прочитать настройки на этом компьютере.';panel.hidden=false;return;}
+  panel.hidden=raw===null;
+  if(!panel.hidden){
+   try{detail.textContent=describe(raw);}
+   catch{detail.textContent='Подсказка повреждена. Удалите её или запомните новые настройки после проверки.';}
+  }
+ }
+ if(panel){
+  read();
+  forget.addEventListener('click',()=>{
+   try{window.localStorage.removeItem(key);}
+   catch{detail.textContent='Не удалось удалить подсказку. Повторите попытку.';return;}
+   detail.textContent='';panel.hidden=true;
+   $('sourceFolderChoose')?.focus();
+   $('sourceFolderStatus').textContent='Подсказка удалена. Правила этого сеанса не изменились.';
+  });
+ }
+ return (file,source,options)=>{
+  const layout=Object.entries(options.mappings||{}).map(([sheet,m])=>
+   [sheet,m.header_row,m.work_col,m.first_day_col,m.total_count_col??null,m.total_amount_col??null]);
+  try{
+   const raw=JSON.stringify({file,source,year:options.year??null,sheets:options.sheets||[],layout});
+   const text=describe(raw);
+   window.localStorage.setItem(key,raw);
+   detail.textContent=text;panel.hidden=false;
+   return true;
+  }catch{return false;}
+ };
+}
+
 function createPartsWatcher(){
+ const saveHint=localFolderHint();
  let enabled=false,epoch=0,workspace=null,files=new Map();
  const current=()=>window.sharedWorkspace?.state;
- const hint='Откройте файл из папки для проверки. Выберите источник А или Б и запомните настройки дневного файла с датами в заголовках. Папка и правила действуют до закрытия программы.';
+ const hint='Откройте файл из папки для проверки. Выберите источник, проверьте дневной файл с датами в заголовках и задайте правило на сеанс. Папка и правила действуют до закрытия программы.';
  const ready=token=>current()?.parts_only&&current().parts_folder_available&&current().available&&!current().pending&&current().workspace_token===token;
  const describe=file=>(file.reason||'Требует ручной проверки')+'. '+(file.action||'Откройте файл для проверки.');
  let blocked=false;
@@ -323,20 +383,29 @@ function createPartsWatcher(){
   if(version===epoch&&message)status(message);
  }
  const reset=()=>stop(true),pause=()=>stop(false);
- async function register({source,options,review,context,token}){
+ async function register({source,options,review,context,token,rememberHint=false,isCurrent=()=>true}){
   if(enabled||control.checked)throw Error('Выключите автоимпорт перед изменением правил.');
   const version=epoch;
   if(!ready(token)||review.legacyReplacement)throw Error('Проверьте файл и источник заново.');
   if(blocked&&!await window.confirm('Вы сверили сохранённый день, источник и ревизию в базе?'))return false;
-  if(!await window.confirm('Следить за «'+context.name+'» для источника «'+review.source.name+'» в этом сеансе? Текущую версию сохраните вручную. После включения автоимпорта будут добавляться только новые дни.'))return false;
-  if(enabled||version!==epoch||!ready(token))throw Error('Повторите проверку файла.');
+  const memory=rememberHint===true?' Подсказка на этом компьютере заменит предыдущую.':'';
+  if(!await window.confirm('Задать правило для «'+context.name+'» и источника «'+review.source.name+'» до закрытия программы?'+memory+' Текущую версию сохраните вручную. После включения автоимпорта будут добавляться только новые дни.'))return false;
+  if(enabled||version!==epoch||!ready(token)||!isCurrent())throw Error('Повторите проверку файла.');
   workspace=token;
   const result=await api.nativePartsWatch({workspaceToken:token,action:{kind:'register',rule:{
    source,options,folder:context.folder,name:context.name,signature:context.nativeSignature,revision:review.revision,
    sourceId:review.source.id,reviewToken:review.reviewToken
   }}});
   if(version!==epoch||!ready(token))return false;
-  show(result);return true;
+  if(!isCurrent()){
+   await stop(true,'Данные изменились. Проверьте файл и задайте правила заново.');
+   return false;
+  }
+  show(result);
+  if(rememberHint===true&&!result.error&&result.folder===context.folder&&files.has(context.name)){
+   return saveHint(context.name,review.source.name,options)?'remembered':'unavailable';
+  }
+  return !result.error;
  }
  let flight=null;
  async function run(action){

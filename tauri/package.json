@@ -1,6 +1,6 @@
 {
   "name": "analiz-rabot-tauri",
-  "version": "2.0.0-preview.6",
+  "version": "2.0.0-preview.7",
   "private": true,
   "engines": {
     "node": ">=24.22.3 <25"

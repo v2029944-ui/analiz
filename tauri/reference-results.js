@@ -5,7 +5,7 @@ const api=window.desktopAPI,$=selector=>document.querySelector(selector),all=sel
 const {titles,observed,hasReports,summaryAverage,incomplete,workLabel,workSelection}=window.analysisSummary,categories={up:'Рост',down:'Снижение',new:'Новые работы',gone:'Только в периоде сравнения'};
 let initialized=false,scope=null,screen='s1',generation=0,changesTicket=0,modalTicket=0,searchTimer=null,summaryData=null,changeData=null,changeRequest=null;
 let selectedSummaryAbort=null,selectedSummaryRows=null;
-let csvJob=null,pairedCsv=null;
+let csvJob=null,pairedCsv=null,csvExplanation=null;
 let modalHeading=null,shownSummaryRevision=null,shownChangesRevision=null,scopeBlocked=false;
 const CHANGES_PAGE_SIZE=50;
 let orgSort='amount',orgAscending=false,leaderDirection='up';
@@ -372,8 +372,8 @@ async function refreshSummary(s,ticket){
   const after=result.summary.after,available=observed(after);
   captions(s,['#s1']);shownSummaryRevision=s.revision;summaryData={scope:s,result,organizations:rows,observed:available,comparable};
   const csv=$('#s1 .data-card button');
-  csv.disabled=false;
-  if(pairedCsv)pairedCsv.disabled=false;
+  csv.disabled=csvJob?.tab==='s1';
+  if(pairedCsv)pairedCsv.disabled=csv.disabled;
   summaryCards(available,result,comparable.length,s.organizations.length);notice('#s1',s,comparable,result.summary);if(screen==='s2'&&changeData)notice('#s2',s,changeData.comparable,result.summary);summaryLeaders(result,s.metric);
   if(s.data?.source_id&&after.available_reports===0){
    $('#s1 .quality-notice').hidden=false;
@@ -651,7 +651,9 @@ async function saveCsv(anchor,title,s,tab,resultCurrent,write){
  const pane=activePanel(),token=s.workspaceToken??workspaceToken(),mine=generation;
  const current=()=>scope===s&&generation===mine&&screen===tab&&activePanel()===pane&&
   token===workspaceToken()&&resultCurrent();
+ const hadFocus=document.activeElement===anchor;
  const job={tab,control:new AbortController()};csvJob=job;
+ if(tab==='s1'&&pairedCsv)pairedCsv.disabled=true;
  anchor.disabled=true;
  try{
   const destination=await api.chooseCsvPath(title+'-'+s.from+'-'+s.to+'.csv');
@@ -663,7 +665,13 @@ async function saveCsv(anchor,title,s,tab,resultCurrent,write){
   if(csvJob===job){
    csvJob=null;
    anchor.disabled=tab==='s1'?!summaryData:!changeData?.total;
-   if(current())restoreOutputFocus(anchor);
+   if(tab==='s1'&&pairedCsv){
+    pairedCsv.disabled=anchor.disabled;
+    describeCsv();
+   }
+   // Focus may return after a revision change. Writing still requires current().
+   if(current()||(tab==='s1'&&hadFocus&&screen===tab&&activePanel()===pane&&
+       token===workspaceToken()&&!anchor.hidden))restoreOutputFocus(anchor);
   }
  }
 }
@@ -672,6 +680,15 @@ function exportChanges(anchor){
  if(!captured||!changeData?.total)return;
  return saveCsv(anchor,'izmeneniya',s,'s2',()=>captured===changeRequest,
   (path,signal)=>s.data?api.nativeDailyChangesCsv(dailyRequest(s,captured),path,signal):api.referenceChangesCsv(captured,path));
+}
+function describeCsv(){
+ if(!csvExplanation)return;
+ const paired=pairedCsv.checked;
+ const selection=paired?'Два средних для одной выгрузки.':'Выбран прежний CSV.';
+ const explanation=paired
+  ?'В строках и итоге учитываются только строки с суммой и количеством. Известная сумма / всё количество показана отдельно.'
+  :'В строках учитываются только пары суммы и количества, в итоге известная сумма делится на всё количество. Флажок разделит показатели на одну выгрузку.';
+ csvExplanation.textContent=selection+' '+explanation;
 }
 function exportSummary(){
  const data=summaryData,s=scope,anchor=$('#s1 .data-card button');
@@ -876,11 +893,15 @@ function init(){if(initialized)return;initialized=true;
  if(summaryExport){
   summaryExport.addEventListener('click',exportSummary);summaryExport.disabled=true;
   const label=el('label');
-  label.hidden=true;label.title='Только для следующей выгрузки. Среднее по заполненным строкам и известная сумма / всё количество отдельно.';
+  label.hidden=true;
   pairedCsv=el('input');pairedCsv.type='checkbox';pairedCsv.id='summaryPairedCsv';
   pairedCsv.checked=false;pairedCsv.disabled=true;
   label.append(pairedCsv,' Два средних в CSV');
-  summaryExport.parentElement.append(label);
+  csvExplanation=el('p');csvExplanation.id='summaryCsvExplanation';csvExplanation.hidden=true;
+  csvExplanation.setAttribute('aria-live','polite');
+  for(const control of [summaryExport,pairedCsv])control.setAttribute('aria-describedby',csvExplanation.id);
+  pairedCsv.addEventListener('change',describeCsv);
+  summaryExport.parentElement.append(label,csvExplanation);
  }
  for(const control of all('#s1 [data-leader-direction]'))control.addEventListener('click',()=>{
   leaderDirection=control.dataset.leaderDirection;summaryLeaders(summaryData?.result,scope?.metric||'amount');
@@ -918,7 +939,8 @@ function invalidateScope(value){
  summaryCsv.hidden=!showOutputs;
  if(pairedCsv){
   pairedCsv.checked=false;pairedCsv.disabled=true;
-  pairedCsv.parentElement.hidden=!showOutputs;
+  pairedCsv.parentElement.hidden=csvExplanation.hidden=!showOutputs;
+  describeCsv();
  }
  if(changesCsv.parentElement?.matches?.('.table-footer > div'))changesCsv.parentElement.hidden=!showOutputs;
  for(const print of all('[data-print-report]')){

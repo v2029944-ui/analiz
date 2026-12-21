@@ -270,15 +270,24 @@ choose.addEventListener('click',async()=>{
   }
 });
 refresh.addEventListener('click',()=>{void load();});
-window.addEventListener?.('native-folder-import-status',refreshImportStatus);
-if(typeof api.onFilesChanged==='function'){
-  const stop=api.onFilesChanged(()=>{
-    if(!closed){report('Состав папки изменился. Проверьте файлы перед импортом.');void load();}
-  });
-  if(typeof stop==='function'&&typeof window.addEventListener==='function'){
-    window.addEventListener('pagehide',()=>{closed=true;stop();},{once:true});
+// Preview folders are manually bound. A hint never subscribes to changes.
+let stopWatching=null;
+function syncWatching(){
+  if(closed||(partsOnly()&&!autoEnabled())){
+    stopWatching?.();stopWatching=null;
+    return;
   }
+  if(stopWatching||typeof api.onFilesChanged!=='function')return;
+  const stop=api.onFilesChanged(()=>{
+    if(!closed&&(!partsOnly()||autoEnabled())){
+      report('Состав папки изменился. Проверьте файлы перед импортом.');void load();
+    }
+  });
+  stopWatching=typeof stop==='function'?stop:()=>{};
 }
+window.addEventListener?.('native-folder-import-status',()=>{refreshImportStatus();syncWatching();});
+window.addEventListener?.('pagehide',()=>{closed=true;syncWatching();},{once:true});
+syncWatching();
 invalidate();
 if(window.unifiedReports)window.unifiedReports.refreshFolder=load;
 window.nativeFolderReady=load();

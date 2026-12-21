@@ -998,3 +998,26 @@ test('summary retry cannot double send or retry an obsolete selection',async()=>
  assert.equal(requests,1);gate.resolve();await pending;
  assert.equal(f.s1.getAttribute('aria-busy'),'false');assert.equal(retry(),undefined);
 });
+
+test('summary CSV explains each one-time choice and resets it on picker and write failures',async()=>{
+ const f=fixture(),results=f.window.referenceResults;
+ results.init();await results.refresh(f.scope);
+ const save=f.s1.querySelector('.data-card button'),check=f.s1.querySelector('#summaryPairedCsv');
+ const note=f.s1.querySelector('#summaryCsvExplanation');
+ for(const node of [save,check])assert.equal(node.getAttribute('aria-describedby'),note.id);
+ assert.equal(note.hidden,false);assert.match(note.textContent,/прежний CSV.*пары.*всё количество.*одну выгрузку/);
+ const names=[];
+ for(const fail of ['picker','write']){
+  check.checked=true;await check.fire('change');
+  assert.match(note.textContent,/Два средних.*одной выгрузки.*строках и итоге.*отдельно/);
+  f.api.chooseCsvPath=async name=>{assert.equal(check.disabled,true);names.push(name);if(fail==='picker')throw Error('picker');return name;};
+  f.api.referenceSummaryCsv=async()=>{throw Error('write');};
+  await save.click();
+  assert.equal(check.checked,false);assert.equal(check.disabled,false);
+  assert.match(note.textContent,/прежний CSV/);
+  f.api.chooseCsvPath=async name=>{names.push(name);return null;};
+  await save.click();
+ }
+ assert.deepEqual(names.map(n=>n.includes('paired')),[true,false,true,false]);
+ await results.refresh(null);assert.equal(note.hidden,true);
+});

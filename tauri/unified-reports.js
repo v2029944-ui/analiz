@@ -1359,8 +1359,18 @@ function init(showConfirmation){
    card.setAttribute('aria-pressed',String(card.dataset.layout===layout));
   }
  }
- function importLock(){partsOther.disabled=periodOverlap.disabled=importBusy;showPartSources();for(const id of ['excelFile','importType','importWeek','importMonth','sheetSelect','dailyYear','importMappingMode','replaceExisting'])$(id).disabled=importBusy||(id==='sheetSelect'&&!sourcePath);$('addImportMapping').disabled=importBusy;$('saveDailyFolderRule').disabled=importBusy||!review||personalPeriodReview();for(const root of [$('importColumnMappings'),$('importPeriodDates'),$('dailySheetChoices')])for(const control of root.querySelectorAll('input,select,textarea,button'))control.disabled=importBusy;updateImportStep();}
- function resetReview(message){extraPreviewPeriods=null;clearConsent();outcome.hidden=true;review=null;reviewContext=null;options=null;$('importPreview').replaceChildren();if(uploadMode==='quality'&&$('qualitySource').value==='pending'){qualityOffset=0;syncQualityPeriods();void loadQuality();}$('saveDailyFolderRule').hidden=true;$('saveImport').disabled=true;syncReplacement();updateImportStep();if(message!==undefined)status('unifiedImportStatus',message);}
+ const rememberHint=el('input');rememberHint.type='checkbox';rememberHint.id='rememberFolderHint';
+ const rememberLine=el('label',undefined,'checkline');rememberLine.hidden=true;
+ rememberLine.append(rememberHint,el('span','Запомнить настройки на этом компьютере'));
+ const rememberHelp=el('p','Сохранится только подсказка для последнего файла. После запуска заново выберите папку, файл и источник, проверьте параметры и отдельно включите автоимпорт.','muted small');
+ rememberHelp.id='rememberFolderHelp';rememberHelp.hidden=true;
+ rememberHint.setAttribute('aria-describedby',rememberHelp.id);
+ $('saveDailyFolderRule').before(rememberLine);
+ $('saveDailyFolderRule').before(rememberHelp);
+ function importLock(){rememberHint.disabled=importBusy;partsOther.disabled=periodOverlap.disabled=importBusy;showPartSources();for(const id of ['excelFile','importType','importWeek','importMonth','sheetSelect','dailyYear','importMappingMode','replaceExisting'])$(id).disabled=importBusy||(id==='sheetSelect'&&!sourcePath);$('addImportMapping').disabled=importBusy;$('saveDailyFolderRule').disabled=importBusy||!review||personalPeriodReview();for(const root of [$('importColumnMappings'),$('importPeriodDates'),$('dailySheetChoices')])for(const control of root.querySelectorAll('input,select,textarea,button'))control.disabled=importBusy;updateImportStep();}
+ function resetReview(message){
+  rememberHint.checked=false;rememberLine.hidden=rememberHelp.hidden=true;
+  extraPreviewPeriods=null;clearConsent();outcome.hidden=true;review=null;reviewContext=null;options=null;$('importPreview').replaceChildren();if(uploadMode==='quality'&&$('qualitySource').value==='pending'){qualityOffset=0;syncQualityPeriods();void loadQuality();}$('saveDailyFolderRule').hidden=true;$('saveImport').disabled=true;syncReplacement();updateImportStep();if(message!==undefined)status('unifiedImportStatus',message);}
  function changed(){++parameterTicket;resetReview(sourceWasChecked?'Настройки изменены. Проверьте Excel заново.':'');}
  function periodLayoutChanged(){
   $('importPeriodDates').replaceChildren(el('p','Даты наборов будут показаны после проверки Excel.','muted small'));
@@ -1724,7 +1734,8 @@ function init(showConfirmation){
   const watch=$('saveDailyFolderRule');
   watch.hidden=!(workspaceState()?.parts_folder_available&&sourceFolderContext&&$('importFormat').value==='daily-wide'&&
     !legacy&&!options.start&&!Object.keys(options.sequential_periods||{}).length);
-  if(!watch.hidden)watch.textContent='Запомнить настройки файла для автоимпорта · '+result.source.name;
+  rememberLine.hidden=rememberHelp.hidden=watch.hidden||!workspaceState()?.parts_only;
+  if(!watch.hidden)watch.textContent='Задать правило на этот сеанс · '+result.source.name;
   status('unifiedImportStatus','Проверка завершена. Сверьте источник и суммы перед сохранением.');
  }
  function sameFolderRule(left,right){
@@ -1959,10 +1970,20 @@ function init(showConfirmation){
    if(review.source){
     if(!workspaceState()?.parts_folder_available||$('importFormat').value!=='daily-wide'||selectedSource()!==review.source.id)
      throw Error('Проверьте настройки источника заново.');
+    const checked=review,context=sourceFolderContext,token=workspaceState().workspace_token;
+    const isCurrent=()=>review===checked&&sourceFolderContext===context&&reviewContext?.workspace===token&&
+     reviewContext.rev===UI.revision&&workspaceReady()&&workspaceState()?.workspace_token===token&&
+     selectedSource()===checked.source.id&&(!reviewContext.target||reviewContext.head===workspaceState()?.generation);
+    if(!isCurrent())throw Error('Проверьте файл и источник заново.');
     const saved=await window.nativeFolderAutoImport.rememberPartsFile({
-     source:sourcePath,options,review,context:sourceFolderContext,token:workspaceState().workspace_token
+     source:sourcePath,options,review,context,token,rememberHint:!rememberLine.hidden&&rememberHint.checked,isCurrent
     });
-    if(saved)status('unifiedImportStatus','Правило действует до закрытия программы. Сохраните проверенный файл и включите автоимпорт в разделе «Из папки».');
+    if(saved&&isCurrent()){
+     rememberHint.checked=false;
+     const message=saved==='remembered'?'Подсказка сохранена на этом компьютере. ':
+      saved==='unavailable'?'Не удалось сохранить подсказку на этом компьютере. ':'';
+     status('unifiedImportStatus',message+'Правило действует до закрытия программы. Сохраните проверенный файл и включите автоимпорт в разделе «Из папки».');
+    }
     return;
    }
    const rule={type:options.kind,format:options.kind==='day'&&!options.start?'daily-wide':'period-pairs',start:options.start||'',sheet:'',...(options.year?{year:options.year}:{}),...(options.sheets?.length?{sheets:options.sheets}:{} )};
@@ -2047,6 +2068,12 @@ function init(showConfirmation){
   const heading=el('h4','Загрузка отчётов из папки');heading.id='sourceFolderHeading';
   const toolbar=el('div',undefined,'folder-source-toolbar');toolbar.append(heading);panel.append(toolbar);
   window.unifiedReports.openSource=async path=>{await openUploadView('import');await chooseSource(null,path);if(sourcePath===path){const next=$('inspectFile').disabled?layoutCards.children[0]:$('inspectFile');next.focus?.();}};
+  const hint=el('section');hint.id='folderHint';hint.hidden=true;
+  const detail=el('p');detail.id='folderHintText';
+  const forget=el('button','Забыть настройки','button secondary');forget.type='button';forget.id='forgetFolderHint';
+  hint.append(el('strong','Подсказка с этого компьютера'),detail,
+   el('p','Сверьте базу, выберите папку и файл вручную. Заново проверьте источник, листы и столбцы, задайте правило на сеанс и отдельно включите автоимпорт.'),forget);
+  panel.append(hint);
   function text(tag,id,value){const node=el(tag,value);node.id=id;panel.append(node);return node;}
   const label=el('label',undefined,'checkline'),toggle=el('input',undefined,'desktop-switch');toggle.id='sourceAutoImport';toggle.type='checkbox';toggle.setAttribute('role','switch');toggle.setAttribute('aria-describedby','sourceAutoStatus');label.append(toggle,el('span','Автоматически добавлять новые проверенные отчёты в этом сеансе'));
   const autoStatus=text('p','sourceAutoStatus','Автоимпорт включается на текущий сеанс. Для файла нужно сохранённое правило. Замены, пересечения периодов и замечания требуют ручной проверки.');
