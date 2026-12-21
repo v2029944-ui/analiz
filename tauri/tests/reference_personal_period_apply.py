@@ -20,7 +20,7 @@ NEW_PERIODS = (
     ("week", "2024-03-04", "2024-03-10", 803, "Новая работа за неделю"),
     ("month", "2024-04-01", "2024-04-30", 1004, "Новая работа за месяц"),
 )
-SAVE_PROMPT = "Повторно проверить Excel и атомарно сохранить"
+SAVE_PROMPT = "Повторно проверить Excel и сохранить"
 # Control values from the synthetic acceptance workbook. Dates are shifted
 # outside the archive and other reports in this installed fixture.
 BATCH_DATES = (
@@ -266,9 +266,9 @@ class _PersonalPeriodImport:
         for start, end, _ in periods:
             expect(
                 review.get_by_role("row").filter(
-                    has=self.page.get_by_text(start, exact=True)
+                    has=self.page.get_by_text(".".join(reversed(start.split("-"))), exact=True)
                 )
-            ).to_contain_text(end)
+            ).to_contain_text(".".join(reversed(end.split("-"))))
         cards = review.locator(".kpi strong")
         report_count = str(len(periods))
         expect(cards.nth(0)).to_have_text(report_count)

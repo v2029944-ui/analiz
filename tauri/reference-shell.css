@@ -80,12 +80,12 @@
 :is(#s2,#sheet) .page-picker button{border:0;border-radius:6px;height:34px;min-width:36px;background:#232c38;color:#eef3f8;font-size:17px}
 :is(#s2,#sheet) .page-picker select{height:34px;color:#161a20;background-color:#f5c542;border:0;border-radius:6px;font-weight:700;min-width:46px;padding:0 5px}
 .page-picker button:disabled{opacity:.35}#s2 table+div{flex-wrap:wrap;gap:10px}
-.screen .sel,#sheet select{border:1px solid #445264;border-radius:9px;background-color:#141a22}select option{background:#1b222c;color:#e8edf3}
+.screen .sel,#sheet select{border:1px solid #445264;border-radius:9px;background-color:#141a22}select :is(option,optgroup){background:var(--surface);color:var(--text)}
 @supports (appearance:base-select){:is(.screen,#sheet) select,:is(.screen,#sheet) select::picker(select){appearance:base-select}
-:is(.screen,#sheet) select::picker(select){margin-block:4px;border:1px solid #455367;border-radius:10px;padding:4px;background:#1b222c;color:#e8edf3;max-height:300px;overflow:auto;box-shadow:0 8px 24px #0005}
+:is(.screen,#sheet) select::picker(select){margin-block:4px;border:1px solid #455367;border-radius:10px;padding:4px;background:var(--surface);color:var(--text);max-height:300px;overflow:auto;box-shadow:0 8px 24px #0005}
 :is(.screen,#sheet) select option{border-radius:6px;padding:8px 12px}
-:is(.screen,#sheet) select option:checked{background:#363122;color:#ffda69}
-:is(.screen,#sheet) select option:hover{background:#2c3745}
+:is(.screen,#sheet) select option:checked{background:var(--selected);color:var(--text)}
+:is(.screen,#sheet) select option:hover{background:var(--hover)}
 .screen .sel,.page-picker select{align-items:center}}
 
 .summary-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
@@ -905,7 +905,19 @@
 #reportShell .filter-reset {justify-self:end;align-self:center}
 #reportShell .filter-shortcuts .filter-reset {margin:0;border:1px solid var(--field-border);border-radius:7px;padding:4px 10px;min-height:30px}
 #reportShell [data-compare] {border-color:#79704f;background-color:#201f1b;color:#ffe39a}
-#reportShell [data-compare] option:checked {background:#493e22;color:#ffe599}
+#refRoot select :is(option,optgroup) {background:var(--surface);color:var(--text)}
+#refRoot select option:checked {background:var(--selected);color:var(--text);font-weight:600}
+#refRoot select option:disabled {color:var(--muted)}
+@supports (appearance:base-select) {
+ #refRoot select::picker(select) {
+  background:var(--surface);color:var(--text);border-color:var(--muted);
+  scrollbar-color:var(--muted) var(--surface);
+ }
+ #refRoot select option:enabled:is(:hover,:focus-visible) {
+  background:var(--hover);color:var(--text);outline:2px solid currentColor;outline-offset:-2px;
+ }
+ #refRoot select option::checkmark {color:currentColor}
+}
 #s2 .filter-sensitivity {border:0;padding:0}
 #s1 {--detail-spacing:16px}
 #s1 main {padding-bottom:var(--detail-spacing)!important}

@@ -620,6 +620,127 @@ class Workspace(unittest.TestCase):
                     page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 )
 
+    def test_calendar_adjacent_month_and_picker_palette(self):
+        self.open()
+        page = self.page
+        page.emulate_media(reduced_motion="reduce")
+        fold = page.locator("#reportShell .filter-fold")
+        fold.locator("summary").click()
+        trigger = fold.locator(".date-field-trigger").last
+        for initial, next_month in (("2023-12-18", "2024-01"), ("2024-01-15", "2024-02")):
+            trigger.evaluate("""(anchor,initial)=>referenceCalendar.open({
+                title:'Период', anchor, initial, apply:()=>{throw Error('unexpected change')}
+            })""", initial)
+            dialog = page.locator(".period-calendar")
+            for month in (initial[:7], next_month):
+                if month == next_month:
+                    dialog.get_by_role("button", name="Вперёд по календарю").click()
+                self.assertTrue(dialog.evaluate("""(el,month)=>
+                    [...el.querySelectorAll('[data-stamp]')].every(b=>
+                      b.classList.contains('adjacent')===!b.dataset.stamp.startsWith(month))
+                """, month))
+                if month == "2024-02":
+                    expect(dialog.locator('[data-stamp="2024-02-29"]')).to_be_enabled()
+                other = dialog.locator(".adjacent[aria-pressed=false]").first
+                expect(other).to_be_enabled()
+                for theme in ("light", "dark"):
+                    for palette in ("minimal", "glass", "neon", "paper", "corporate", "industrial"):
+                        page.evaluate("""([theme,palette])=>{
+                          for(const n of [document.documentElement,refRoot])
+                            Object.assign(n.dataset,{theme,palette,design:palette});
+                        }""", [theme, palette])
+                        self.assertTrue(other.evaluate("""el=>getComputedStyle(el).color!==
+                            getComputedStyle(el.parentElement.querySelector(
+                              'button:not(.adjacent)[aria-pressed=false]')).color"""), (theme, palette, month))
+            other.focus()
+            page.keyboard.press("ArrowRight")
+            expect(other).not_to_be_focused()
+            page.keyboard.press("Escape")
+            expect(dialog).to_have_count(0)
+        for selector in ("[data-period-selection]", "[data-compare]"):
+            field = fold.locator(selector)
+            previous = field.input_value()
+            field.click()
+            if page.evaluate("CSS.supports('appearance','base-select')"):
+                self.assertTrue(field.evaluate("""el=>{
+                  const selected=el.selectedOptions[0],picker=getComputedStyle(el,'::picker(select)');
+                  return el.matches(':open')&&picker.backgroundColor===getComputedStyle(el.querySelector('option:not(:checked)')).backgroundColor&&
+                    getComputedStyle(selected,'::checkmark').color===getComputedStyle(selected).color;
+                }"""))
+            page.keyboard.press("Escape")
+            expect(field).to_have_value(previous)
+
+    def test_work_rows_hover_keyboard_and_nested_group_selection(self):
+        self.open()
+        page = self.page
+        page.evaluate("""()=>{
+          const invoke=__TAURI__.core.invoke;
+          __TAURI__.core.invoke=async(cmd,args)=>{
+            const data=await invoke(cmd,args);
+            if(cmd==='unified_name_options'){
+              const group=data.rows.find(row=>row.kind==='group');
+              if(group)group.has_children=true;
+            }
+            return data;
+          };
+        }""")
+        fold = page.locator("#reportShell .filter-fold")
+        fold.locator("summary").click()
+        fold.locator('[data-pick=works]').click()
+        row = page.locator("#sheet .work-picker-row").first
+        label = row.locator("label").first
+        group = label.locator(".work-group-option")
+        box = label.get_by_role("checkbox")
+        expect(group).to_be_visible()
+        from reference_organization_contrast import check_marks
+        check_marks(page, label, self.output)
+        expect(row.locator(".work-picker-toggle")).to_have_attribute("aria-expanded", "false")
+        group.hover()
+        self.assertTrue(group.evaluate("""el=>getComputedStyle(el).color===
+            getComputedStyle(el,'::before').backgroundColor"""))
+        selected = box.is_checked()
+        group.click()
+        expect(box).to_be_checked(checked=not selected)
+        box.press("Space")
+        expect(box).to_be_checked(checked=selected)
+        expect(row.locator(".work-picker-toggle")).to_have_attribute("aria-expanded", "false")
+        page.keyboard.press("Escape")
+        expect(fold.locator('[data-pick=works]')).to_be_focused()
+
+    def test_local_operation_hints_finish_independently_and_do_not_duplicate_csv(self):
+        self.open()
+        page = self.page
+        export = page.locator("#s1 .data-card button").first
+        expect(export).to_be_enabled()
+        page.evaluate("""()=>{
+          const original=__TAURI__.core.invoke;
+          window.operationsTest={exports:0};
+          __TAURI__.dialog.save=async()=>'example.csv';
+          __TAURI__.core.invoke=async(name,args)=>{
+            if(name.endsWith('_csv')){
+              operationsTest.exports++;
+              return new Promise((resolve,reject)=>operationsTest.reject=reject);
+            }
+            return original(name,args);
+          };
+        }""")
+        export.click()
+        export.dispatch_event("click")
+        inline = page.locator("#s1 .data-card .operation-hint")
+        expect(inline).to_contain_text("Экспортируем CSV")
+        expect(inline).to_have_attribute("aria-hidden", "true")
+        self.assertEqual(page.evaluate("operationsTest.exports"), 1)
+        page.evaluate("s1.setAttribute('aria-busy','true')")
+        calculation = page.locator(".operation-hint").filter(has_text="Обновляем сводку")
+        expect(calculation).to_be_visible()
+        page.evaluate("operationsTest.reject(Error('test error'))")
+        expect(inline).to_have_count(0)
+        expect(calculation).to_be_visible()
+        expect(export).to_be_enabled()
+        page.evaluate("s1.setAttribute('aria-busy','false')")
+        expect(calculation).to_have_count(0)
+        expect(page.locator("#appActivity")).to_be_hidden()
+
     def test_activity_at_startup_and_overlapping_commands(self):
         page = self.page
         page.emulate_media(reduced_motion="reduce")

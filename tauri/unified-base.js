@@ -110,7 +110,7 @@ tableCsvButton=function(root,title,metric,caption,headers,rows,context,unit){
  }
  if(context&&typeof context.export==='function'){
   const button=el('button','Скачать CSV','button secondary');button.hidden=!context.visible;button.type='button';
-  button.addEventListener('click',async()=>{button.disabled=true;try{await context.export();}catch(error){O.notice(error.message||String(error),true);}finally{button.disabled=false;}});root.append(button);return;
+  button.addEventListener('click',async()=>{if(button.disabled)return;button.disabled=true;const finish=window.exportHint?.(button);try{await context.export();}catch(error){O.notice(error.message||String(error),true);}finally{finish?.();button.disabled=false;}});root.append(button);return;
  }
  const allRows=context?.allRows===true;
  originalCsv(root,allRows?title:title+' — текущая страница',metric,caption,headers,rows,

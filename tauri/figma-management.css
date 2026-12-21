@@ -107,11 +107,6 @@
 #refRoot #refNative[data-panel="upload"] #qualityHeading ~ .extended-filters {
   --quality-control-height:max(var(--figma-field-height),var(--tool-control-height));
 }
-@media (min-width:1001px) {
-  #refRoot #refNative[data-panel="upload"] #qualityHeading ~ .extended-filters {
-    grid-template-columns:minmax(max-content,1fr) repeat(3,minmax(0,1fr));
-  }
-}
 #refRoot #refNative[data-panel="upload"] #qualityHeading ~ .extended-filters > :is(label,.analysis-choice-field) {
   display:grid;align-content:start;gap:var(--field-gap);font-size:var(--figma-label-size);line-height:var(--label-leading);
 }
@@ -163,4 +158,56 @@
   #refNative:is([data-panel="upload"],[data-panel="groups"]) :is(.table-scroll,#reports) tbody tr:nth-child(even):not(.report-details-row) {background:var(--field-bg)}
   #refNative #reports .saved-reports-table tbody tr.report-record:nth-child(4n+3) {background:var(--field-bg)}
   #refNative #storage .preview-table :is(th,td):last-child {text-align:end}
+}
+
+#refRoot #refNative[data-panel="upload"] #qualityHeading ~ .extended-filters {
+  align-items:start;gap:14px 18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));
+}
+#refRoot #refNative #qualityHeading ~ .extended-filters > :is(.quality-extra-filters,.quality-filter-source) {
+  grid-column:1/-1;min-width:0;justify-self:stretch;
+}
+#refRoot #refNative .quality-extra-filters[open] .extended-filters {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px 16px;align-items:end;
+}
+#refRoot #refNative #qualityHeading ~ .extended-filters :is(label,input,select,button) {
+  min-width:0;max-width:100%;overflow-wrap:anywhere;
+}
+#refRoot #refNative #qualityHeading ~ .extended-filters :is(input,select,button) {
+  margin:0;height:auto;
+}
+#refRoot #refNative :is(.quality-filter-source,#groupAuditCoverage:not(:empty)) {
+  padding:12px 16px;background:var(--subtle);border-radius:8px;color:var(--text);overflow-wrap:anywhere;
+}
+#refRoot #refNative #qualityCategories {display:flex;flex-wrap:wrap;gap:8px}
+#refRoot #refNative #qualityCategories button[aria-pressed=true] {
+  background:var(--accent-fill);color:var(--on-accent);font-weight:600;
+}
+
+@media (min-width:1001px) {
+  #refRoot #refNative[data-panel="upload"] #qualityHeading ~ .extended-filters {
+    grid-template-columns:minmax(328px,1.5fr) repeat(3,minmax(0,1fr));
+    column-gap:12px;
+  }
+}
+#refRoot #toolsPage #refNative #qualityHeading ~ .extended-filters #qualityReset {
+  align-self:end;min-height:var(--quality-control-height);
+}
+#refRoot #toolsPage #refNative #upload #qualitySourceButtons button {
+  height:auto;min-height:calc(var(--quality-control-height) - 2 * var(--figma-rule) - 2px);
+}
+#refRoot #refNative #qualityHeading ~ .extended-filters > label:has(#qualitySort) {grid-column:span 2}
+@media (max-width:1000px) {
+  #refRoot #refNative #qualityHeading ~ .extended-filters > label:has(#qualitySort) {grid-column:auto}
+}
+#refRoot #toolsPage #refNative #upload .quality-extra-filters[open] .extended-filters label {
+  display:grid;align-content:start;gap:6px;line-height:20px;margin:0;padding:0;
+}
+#refRoot #toolsPage #refNative #upload .quality-extra-filters[open] label > :is(input,#qualityFromCalendar,#qualityToCalendar) {
+  height:auto;min-height:var(--quality-control-height);margin:0;
+}
+@media (min-width:1001px) {
+  #refRoot #toolsPage #refNative #upload #qualitySourceButtons {flex-wrap:nowrap}
+  #refRoot #toolsPage #refNative #upload #qualitySourceButtons button {
+    flex:1 1 auto;min-width:0;white-space:normal;
+  }
 }

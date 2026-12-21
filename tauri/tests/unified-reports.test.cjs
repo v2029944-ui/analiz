@@ -132,7 +132,7 @@ test('a diagnostic personal week or month uses manual preview without enabling r
   ui.nodes.importMonth.value=start.slice(0,7);
   await ui.nodes.inspectFile.click();
   assert.deepEqual(calls,[format]);
-  assert.ok(text(ui.nodes.importPreview).includes(end));
+  assert.ok(text(ui.nodes.importPreview).includes(end.split('-').reverse().join('.')));
   assert.match(text(ui.nodes.importPreview),/Замечание из XLSX/);
   assert.match(ui.nodes.unifiedImportStatus.textContent,/Отчёты не изменены/);
   assert.match(ui.nodes.unifiedImportStatus.textContent,/неизвестный или неподходящий источник/);
@@ -188,7 +188,7 @@ test('a validated personal period requires confirmation and uses cancellable man
   assert.equal(prompts.length,0);
   await ui.nodes.saveImport.click();
   assert.equal(calls.length,0);
-  assert.match(prompts[0],new RegExp('атомарно сохранить '+reportCount+' '));
+  assert.match(prompts[0],new RegExp('сохранить '+reportCount+' '));
   assert.match(prompts[0],/с замечаниями к Excel/);
   ui.window.confirm=()=>true;
   await ui.nodes.saveImport.click();
@@ -647,7 +647,7 @@ async function reviewedReplacement(){
 }
 test('native Promise import confirmation denies without picker/write and blocks duplicate prompts',async()=>{
  const {ui,calls,answer}=await reviewedReplacement();const pending=ui.nodes.saveImport.click();await flush();await ui.nodes.saveImport.click();assert.equal(calls.prompts,1);assert.equal(calls.pickers,0);assert.equal(calls.applies,0);assert.equal(ui.nodes.unifiedWideMapping.disabled,true);answer.resolve(false);await pending;assert.equal(calls.pickers,0);assert.equal(calls.applies,0);assert.equal(ui.nodes.saveImport.disabled,false);assert.match(ui.nodes.unifiedImportStatus.textContent,/отменено/);
- assert.equal(ui.nodes.saveImport.focused,true);
+ assert.equal(ui.nodes.importReviewHeading.focused,true);
 });
 test('native Promise import confirmation accepts exactly once after answering',async()=>{
  const {ui,calls,answer}=await reviewedReplacement();const pending=ui.nodes.saveImport.click();await flush();assert.equal(calls.pickers,0);assert.equal(calls.applies,0);answer.resolve(true);await pending;assert.equal(calls.prompts,1);assert.equal(calls.pickers,0);assert.equal(calls.applies,1);
@@ -993,6 +993,7 @@ test('a failed native picker keeps the reviewed workbook and source together',as
 test('quality calendar uses only observed staged period starts, including dates beyond preview samples',async()=>{
  const ui=mount({
   managementReportWindow:async()=>({rows:[{id:'saved',report_type:'week',start:'2023-08-07',end:'2023-08-13'}],total_rows:1}),
+  unifiedQualityPage:async()=>({issues:[],total:0,counts:{},periods:{'week:2023-08':1<<6}}),
   chooseWideXlsx:async()=>'/tmp/periods.xlsx',
   nativeLegacyImportPreview:async()=>({reviewToken:'a'.repeat(64),reportCount:83,rowCount:84,conflicts:{},quality:{},sampleReports:[],qualityPeriodMonths:{'day:2024-02':(1<<28)|1,'day:2024-03':2},qualityPeriodsPartial:false}),
   nativePreviewQualityPage:async()=>({issues:[],total:0,counts:{},next_offset:null})
@@ -1041,7 +1042,7 @@ test('saved weekly and monthly imports open the report list and daily imports op
   ui.window.referenceFilters={openImportedPeriod:r=>opened.push(r)};
   ui.window.referenceDesktop={navigate:id=>opened.push(id)};
   await ui.nodes.excelFile.click();await ui.nodes.inspectFile.click();
-  assert.match(text(ui.nodes.importPreview),/2024-02-05 — 2024-03-03/);
+  assert.match(text(ui.nodes.importPreview),/05\.02\.2024 — 03\.03\.2024/);
   await ui.nodes.saveImport.click();
   const buttons=ui.nodes.importPreview.querySelectorAll('button');
   const action=buttons.find(b=>b.textContent===(kind==='day'?'Открыть загруженный период':'Открыть список отчётов'));
@@ -1483,39 +1484,41 @@ test('report list formats date boundaries and opens warnings for only the select
  await link.click();await flush();
  assert.equal(queries.at(-1).report_id,'r0');assert.equal(queries.at(-1).source,'book.xlsx');
  assert.equal(ui.nodes.unifiedUploadQuality.attrs['aria-pressed'],'true');
+ ui.nodes.qualitySearch.value='manual';await ui.nodes.qualitySearch.fire('input');
+ await ui.nodes.qualityUnlink.click();await flush();
+ const latest=queries.at(-1);
+ assert.equal(latest.report_id,undefined);assert.equal(latest.source,null);
+ assert.equal(latest.from,null);assert.equal(latest.to,null);assert.equal(latest.search,'manual');
+ await link.click();await flush();
+ ui.nodes.qualityReportSource.value='custom.xlsx';await ui.nodes.qualityReportSource.fire('input');await flush();
+ assert.equal(queries.at(-1).source,'custom.xlsx');assert.equal(queries.at(-1).from,null);assert.equal(queries.at(-1).report_id,undefined);
  mixedTypes=true;
  await ui.window.unifiedReports.openView('list');
  const mixed=ui.nodes.reports.querySelectorAll('*').filter(n=>n.tag==='strong');
  assert.match(mixed[0].textContent,/^Неделя · /);
  assert.match(mixed[1].textContent,/^День · /);
 });
-test('one complete report group opens its existing issue details from the quality overview',async()=>{
+test('quality shows single, multiple and unassigned issues immediately in one table',async()=>{
  const issue={report_id:'r1',period_start:'2026-11-23',period_end:'2026-11-23',kind:'invalid',reason:'Проверка'};
  let result={issues:[issue],total:1,counts:{invalid:1}};
  const ui=mount({unifiedQualityPage:async()=>result});
  await ui.window.unifiedReports.openView('quality');
- const overview=ui.nodes.qualityReportOverview,details=ui.nodes.qualityTable.parentElement;
- assert.equal(overview.hidden,false);
- assert.equal(details.hidden,true);
  assert.equal(ui.nodes.qualitySummary.textContent,'Найдено 1 замечание в 1 отчёте');
- const toggle=overview.children.find(node=>node.tag==='button');
- await toggle.click();
- assert.equal(details.hidden,false);
- assert.equal(toggle.attrs['aria-expanded'],'true');
- await toggle.click();
- assert.equal(details.hidden,true);
+ assert.equal(ui.nodes.qualityTable.children.length,1);
+ assert.match(text(ui.nodes.qualityTable),/23\.11\.2026/);
  result={issues:[issue],total:51,counts:{invalid:51}};
  await ui.window.unifiedReports.openView('quality');
- assert.equal(overview.hidden,true);
- assert.equal(details.hidden,false);
+ assert.equal(ui.nodes.qualityTable.children.length,1);
  const another={...issue,report_id:'r2',period_start:'2026-11-24',period_end:'2026-11-24'};
  result={issues:[issue,another],total:2,counts:{invalid:2}};
  await ui.window.unifiedReports.openView('quality');
  assert.equal(ui.nodes.qualitySummary.textContent,'Найдено 2 замечания в 2 отчётах');
- const groups=ui.nodes.qualityTable.children;
- assert.deepEqual(Array.from(groups,group=>group.tag),['details','details']);
- assert.match(groups[0].children[0].textContent,/23 ноября 2026/);
- assert.match(groups[1].children[0].textContent,/24 ноября 2026/);
+ assert.equal(ui.nodes.qualityTable.children.length,1);
+ assert.match(text(ui.nodes.qualityTable),/23\.11\.2026.*24\.11\.2026/);
+ result={issues:[issue,another,{kind:'warning',reason:'Нет связи',sheet:'Лист',source_row:14,cells:['A14']}],total:3,counts:{invalid:2,warning:1}};
+ await ui.window.unifiedReports.openView('quality');
+ assert.equal(ui.nodes.qualityTable.children.length,1);
+ assert.match(text(ui.nodes.qualityTable),/23\.11\.2026.*24\.11\.2026.*A14.*Нет связи/);
 });
 
 test('keyboard focus moves through report cells with one table tab stop',async()=>{
@@ -1625,7 +1628,7 @@ test('daily replacement shows source-local reductions beyond sampled days and re
  n.importType.value='day';await n.importType.fire('change');n.importWeek.value='2024-01-01';
  await choosePart(n.f32ImportSource,'a');
  await n.inspectFile.click();
- assert.match(text(n.importPreview),/2024-01-15.*Север.*Gone.*1.*0.*Less.*3.*1/);
+ assert.match(text(n.importPreview),/15\.01\.2024.*Север.*Gone.*1.*0.*Less.*3.*1/);
  assert.match(text(n.importPreview),/Источник А/);
  assert.equal(n.saveImport.disabled,false);
  result.workReductions={'2024-01-15':{}};
@@ -1654,7 +1657,7 @@ test('joint consent covers unsampled days, distinguishes matches and rejects inc
  await n.excelFile.click();n.importFormat.value='legacy';await n.importFormat.fire('change');await flush();
  n.importType.value='day';await n.importType.fire('change');n.importWeek.value='2024-01-01';
  await choosePart(n.f32ImportSource,'a');await n.inspectFile.click();
- assert.match(text(n.importPreview),/Север.*Юг.*совпадает файл или вклад за день.*2024-01-14.*вручную.*2024-01-15/);
+ assert.match(text(n.importPreview),/Север.*Юг.*совпадает файл или вклад за день.*14\.01\.2024.*вручную.*15\.01\.2024/);
  assert.equal(n.saveImport.disabled,false);
  n.f32ImportOtherSource.checked=true;
  delete result.jointDays['2024-01-15'];await n.inspectFile.click();
@@ -1688,7 +1691,7 @@ test('daily F-32 uses the reviewed source and ordinary weeks keep their existing
  assert.match(ui.nodes.unifiedImportStatus.textContent,/без источника/);assert.equal(ui.nodes.saveImport.disabled,true);
  conflict=false;await ui.nodes.inspectFile.click();
  assert.match(text(ui.nodes.importPreview),/100.*130.*190/);
- assert.match(text(ui.nodes.importPreview),/Собственные работы.*Замена.*столбцы выбраны вручную.*2024-01-01/);
+ assert.match(text(ui.nodes.importPreview),/Собственные работы.*Замена.*столбцы выбраны вручную.*01\.01\.2024/);
  assert.doesNotMatch(text(ui.nodes.importPreview),/Тот же Excel|совпадает файл/);
  assert.equal(ui.nodes.f32ImportOtherSource.checked,false);
  ui.nodes.f32ImportOtherSource.checked=true;
@@ -2017,4 +2020,51 @@ test('K-039 head changes during preview, or the command is unavailable before di
  const y=await directExcel();delete y.ui.UI.api.nativePartsImportApply;
  await y.save();assert.equal(y.calls.apply,0);assert.match(y.status(),/команда.*недоступна/i);
  assert.doesNotMatch(y.status(),/неизвестен/i);
+});
+
+test('review has two actions, labelled destination and local confirmation guidance, cancellation returns to review',async()=>{
+ const {n,calls}=await directExcel({confirm:()=>false});
+ assert.ok(!n.uploadToConfirmation);
+ await n.saveImport.click();
+ assert.ok(n.f32ImportOtherSource.focused);
+ assert.match(n.importConsentError.textContent,/совместный/);
+ n.f32ImportOtherSource.checked=true;await n.saveImport.click();
+ assert.ok(n.replaceExisting.focused);
+ assert.match(n.importConsentError.textContent,/замен/);
+ n.replaceExisting.checked=true;await n.saveImport.click();
+ assert.ok(n.importReviewHeading.focused);
+ assert.equal(calls.apply,0);
+});
+
+test('preview localizes amounts and dates without altering reviewed numbers, zero or absence',async()=>{
+ const x=await directExcel({preview:review=>({...review,sampleDays:[{day:'2024-01-14',replaces:true,previousAmount:0,sourceAmount:105292.8,combinedAmount:null,combinedIncompleteAmount:{knownAmount:105292.801}}]})});
+ const view=text(x.n.importPreview).replace(/[\u00a0\u202f]/g,' ');
+ assert.match(view,/14\.01\.2024.*0,00.*105 292,80.*— .*известная сумма: 105 292,801, данные неполные/);
+});
+
+test('direct quality entry reads every period with bounded pages, global sorting, category and reset',async()=>{
+ const reads=[],pages=[],exports=[];
+ const ui=mount({
+  managementReportWindow:async()=>{throw Error('The quality view must not read report windows');},
+  unifiedQualityPage:async(r,f,off,limit)=>{
+   reads.push({f,off,limit});if(f.periods_after!==undefined)pages.push([f.periods_after,limit]);
+   if(f.periods_after)return {periods:{'day:2025-12':1<<30},next_period:null};
+   return {total:51,issues:[{kind:'invalid',reason:'x'}],counts:{invalid:50,warning:1},periods:{'day:2024-01':1},next_period:'day:2024-01'};
+  },
+  chooseCsvPath:async()=>'fixture.csv',unifiedQualityCsv:async(_r,f)=>exports.push(f)
+ });
+ await ui.window.unifiedReports.openView('quality');await flush();
+ const n=ui.nodes;
+ assert.deepEqual(pages,[['',50],['day:2024-01',50]]);
+ assert.deepEqual(n.qualityPeriod.children.map(o=>o.value),['all','day:2024-01-01','day:2025-12-31']);
+ n.qualitySort.value='organization-desc';await n.qualitySort.fire('change');await flush();
+ await n.qualityCategories.children.find(b=>b.dataset.category==='invalid').click();await flush();
+ assert.equal(reads.at(-1).f.kind,'invalid');assert.equal(reads.at(-1).f.sort,'organization-desc');
+ await n.qualityExportCsv.click();assert.deepEqual(exports.at(-1),reads.at(-1).f);
+ n.qualityReportSource.value='a.xlsx';n.qualitySearch.value='нет';
+ await n.qualityReset.click();await flush();
+ assert.equal(n.qualitySearch.value,'');assert.equal(n.qualityReportSource.value,'');
+ assert.equal(reads.at(-1).f.kind,null);assert.equal(reads.at(-1).off,0);
+ assert.equal(pages.length,2);
+ ui.snapshot();await flush();assert.equal(pages.length,4);
 });

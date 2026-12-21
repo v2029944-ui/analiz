@@ -276,12 +276,14 @@ function init(showConfirmation){
   const trigger=exchange.querySelector('summary'),menu=el('div',null,'group-exchange-menu');
   trigger.textContent='Ещё действия';
   const commands=exchange.querySelector('.actions'),importLabel=$('importGroups').parentNode;
-  importLabel.firstChild.textContent='Импортировать группы…';$('exportGroups').textContent='Экспортировать группы…';
+  importLabel.firstChild.textContent='Заменить группы из файла…';$('exportGroups').textContent='Экспортировать группы…';
   const jump=button('Удалить группы…',()=>{exchange.open=false;clearGroups.focus();});
   const catalogImport=$('catalogFile').parentNode;
   const catalogSection=$('groupCatalog');
   catalogSection.querySelector('summary').append($('catalogStatus'));
   catalogSection.querySelector(':scope > p').textContent='Импорт справочника не меняет суммы и количество в отчётах.';
+  auditSearchHome.className+=' audit-search-block';
+  auditSearchHome.parentNode.insertBefore($('groupAuditCoverage'),auditSearchHome);
   auditPanel.querySelector(':scope > p').textContent='Названия из отчётов, справочника и групп. Параметры ниже относятся только к проверке выполнений.';
   commands.append(importLabel,$('exportGroups'),catalogImport,jump);
   catalogSection.querySelector('.catalog-toolbar').remove();
@@ -339,7 +341,7 @@ function init(showConfirmation){
   const label=el('label','Поиск по группам'),search=el('input'),status=el('p','','muted small');
   const choices=el('div',null,'group-picker-choices'),more=el('button','Показать ещё','button secondary');
   const cancel=el('button','Отмена','button secondary');
-  const confirmName=assigning==='filtered'?'Назначить группу':!movingGroup&&!assigning?'Перенести':null;
+  const confirmName=assigning?'Назначить группу':!movingGroup&&!assigning?'Перенести':null;
   const confirmMove=confirmName?el('button',confirmName,'button primary'):null;
   const actions=el('div',null,'actions');actions.append(cancel);
   if(confirmMove){confirmMove.type='button';confirmMove.disabled=true;actions.append(confirmMove);}
@@ -360,11 +362,13 @@ function init(showConfirmation){
      if(!current()){dialog.close();return;}
      selectedOption?.setAttribute('aria-pressed','false');selectedOption=option;
      option.setAttribute('aria-pressed','true');pendingTarget=handle;confirmMove.disabled=false;
+    if(assigning)work.textContent=displayWork(row.name)+' · Группа назначения: «'+name+'». Изменения затронут только указанный выбор.';
     });
     return option;
    }
    function resetChoices(){
     pendingTarget=undefined;selectedOption=null;if(confirmMove)confirmMove.disabled=true;
+   if(assigning)work.textContent=displayWork(row.name);
     choices.replaceChildren();if(!assigning)choices.append(choice(null,movingGroup?'Верхний уровень':'Без группы'));
     more.hidden=true;
    }
@@ -895,7 +899,11 @@ function init(showConfirmation){
  });
  audit.actions=el('div',null,'actions');$('groupAuditPanel').append(audit.actions);
  const auditNames=new Set(),activityNames={any:'Все состояния',active:'Есть выполнения',inactive:'Нет выполнений',unknown:'Недостаточно данных'};
- const auditSelected={all:false,clear(){this.all=false;auditNames.clear();}};
+ const auditSelected={all:false,key:null,clear(){this.key=null;this.all=false;auditNames.clear();}};
+ function auditKey(){
+  return JSON.stringify([revision,U.generation,window.sharedWorkspace?.state?.workspace_token,
+   workSearch.value,$('groupAuditFrom').value,$('groupAuditTo').value,auditMode()]);
+ }
  let mode='all',activity='any',showUnused=false;
  function auditMode(){return showUnused?'unused':activity==='any'?mode:mode+':'+activity;}
  function drawAuditToolbar(result,expected,checks){
@@ -930,29 +938,56 @@ function init(showConfirmation){
   chooseState('Группы без выполнений',showUnused,undefined,()=>{
    showUnused=!showUnused;auditSelected.clear();return load(audit);
   });
+  states.append(button('Сбросить фильтры',()=>{
+   mode='all';showUnused=false;activity='any';workSearch.value='';auditSelected.clear();
+   const scope=U.scope;
+   if(scope){
+    U.setPeriodInput('groupAuditFrom',scope.displayType,scope.from);
+    U.setPeriodInput('groupAuditTo',scope.displayType,scope.to);
+    for(const id of ['groupAuditFrom','groupAuditTo'])window.referenceCalendar?.syncField?.($(id));
+   }
+   return load(audit);
+  }));
+  states.setAttribute('role','group');states.setAttribute('aria-label','Фильтры названий');
   tools.append(states);audit.root.append(tools);
   if(showUnused)return;
   const selection=el('div',null,'actions'),status=el('span',null,'muted small');
   status.setAttribute('role','status');
+  const ticket=audit.ticket;
+  const matches=()=>ticket===audit.ticket&&result.key===auditKey()&&workMode==='audit'&&valid(expected);
   const selectedCount=()=>auditSelected.all?result.total-auditNames.size:auditNames.size;
   const selectWholeResult=()=>{auditNames.clear();auditSelected.all=true;};
-  const selectAll=button('Выбрать все',()=>{selectWholeResult();updateSelection();});
+  const selectPage=button('Выбрать страницу',()=>{
+   if(!matches())return;
+   const names=[...checks.keys()];
+   if(!auditSelected.all&&new Set([...auditNames,...names]).size>maxGroupWorks){
+    fail(Error('На странице больше работ, чем можно добавить. Ограничение: '+groupWorksLimit+'.'));return;
+   }
+   for(const name of names){if(auditSelected.all)auditNames.delete(name);else auditNames.add(name);}
+   updateSelection();
+  });
+  const selectAll=button('Выбрать все найденные ('+result.total+')',()=>{
+   if(!matches())return;
+   selectWholeResult();updateSelection();
+  });
   const selectUngrouped=button('Выбрать все без группы',async()=>{
-   selectWholeResult();
-   mode='ungrouped';
+   if(!matches())return;
+   auditSelected.clear();mode='ungrouped';
    const loading=load(audit),ticket=audit.ticket;
    await loading;
-   if(valid(expected)&&ticket===audit.ticket)
-    [...audit.root.querySelectorAll('button')].find(control=>control.dataset.auditClear)?.focus();
+   if(valid(expected)&&ticket===audit.ticket){
+    const options=[...audit.root.querySelectorAll('button')];
+    audit.selectAll?.();
+    options.find(control=>control.dataset.auditClear)?.focus();
+   }
   });
   const clear=button('Снять выбор',()=>{auditSelected.clear();updateSelection();});
-  clear.dataset.auditClear='true';
+  clear.dataset.auditClear='true';audit.selectAll=()=>{if(matches()&&result.total){selectWholeResult();updateSelection();}};
   const assign=button('Назначить группу…',guard(async()=>{
    const count=selectedCount();
-   if(!count||count>maxGroupWorks||!valid(expected))return;
-   const generation=U.generation,token=window.sharedWorkspace?.state?.workspace_token,ticket=audit.ticket;
-   const current=()=>valid(expected)&&generation===U.generation&&token===window.sharedWorkspace?.state?.workspace_token&&ticket===audit.ticket;
-   const all=auditSelected.all,works=[...auditNames],description={name:'Выбрано работ: '+count};
+   if(!count||count>maxGroupWorks||!matches())return;
+   const current=()=>matches()&&auditSelected.all===all&&works.length===auditNames.size&&works.every(name=>auditNames.has(name));
+   const all=auditSelected.all,works=[...auditNames],description={name:'Выбрано '+count+' из '+result.total+(all?' · Исключено: '+works.length:' · Ручной выбор')};
    const target=await requestGroupSelection(assign,description,expected,current,false,all?'filtered':true);
    if(target===undefined)return;
    if(!current())throw Error('База или выборка изменилась. Повторите назначение.');
@@ -965,19 +1000,30 @@ function init(showConfirmation){
    const count=selectedCount();
    const disableAssignment=!count||count>maxGroupWorks;
    assign.dataset.needsSelection=String(disableAssignment);
+   selectPage.dataset.needsSelection=String(!checks.size||[...checks.keys()].every(name=>auditSelected.all!==auditNames.has(name)));
    selectAll.dataset.needsSelection=String(!result.total||count===result.total);
    selectUngrouped.dataset.needsSelection=String(counts?.ungrouped===0);
    clear.dataset.needsSelection=String(!count);
    lock();
    for(const [name,check] of checks)check.checked=auditSelected.all!==auditNames.has(name);
-   status.textContent='Выбрано: '+count+(count>maxGroupWorks?' · Для назначения одной группы отберите не более '+groupWorksLimit+' работ.':'');
+   status.id='auditSelectionCount';
+   status.textContent='Выбрано '+count+' из '+result.total+
+    (auditSelected.all?' · Все найденные. Исключено '+auditNames.size+' из 500 допустимых.':'')+
+    (!count?' · Выберите работы в таблице или всю выборку.':count>maxGroupWorks?' · Для назначения одной группы отберите не более '+groupWorksLimit+' работ.':'');
+   assign.setAttribute('aria-describedby',status.id);
   }
-  selection.append(selectAll);
+  selection.className+=' audit-selection';
+  selection.setAttribute('role','group');selection.setAttribute('aria-label','Выбор и назначение группы');
+  selection.append(selectPage,selectAll);
   if(mode!=='ungrouped')selection.append(selectUngrouped);
   selection.append(clear,assign,status);tools.append(selection);
   return updateSelection;
  }
+ let auditRendered=null;
  audit.render=(result,expected)=>{
+  auditRendered=result;
+  if(result.key!==auditKey()){auditSelected.clear();throw Error('Выборка изменилась. Повторите проверку.');}
+  if(auditSelected.key!==result.key){auditSelected.clear();auditSelected.key=result.key;}
   const unused=showUnused,checks=new Map();
   const updateSelection=drawAuditToolbar(result,expected,checks);
   const table=el('table',null,'audit-table'),head=el('thead'),titles=el('tr'),body=el('tbody');
@@ -1004,6 +1050,7 @@ function init(showConfirmation){
    }else{
     const label=el('label'),check=el('input');check.type='checkbox';controls.add(check);checks.set(row.name,check);
     check.addEventListener('change',()=>{
+     if(busy||result.key!==auditKey()||!checks.has(row.name)||auditRendered!==result)return;
      const add=check.checked!==auditSelected.all;
      const limit=auditSelected.all?500:maxGroupWorks;
      if(add&&auditNames.size>=limit&&!auditNames.has(row.name)){
@@ -1023,7 +1070,8 @@ function init(showConfirmation){
     if(!valid(expected)||ticket!==audit.ticket)return;
     const destination=await api.chooseCsvPath('analiz-group-audit.csv');
     if(!destination||!valid(expected)||ticket!==audit.ticket)return;
-    await api.unifiedGroupAuditCsv(result.request,result.mode,result.search,destination);
+    const finish=window.exportHint?.(save);
+    try{await api.unifiedGroupAuditCsv(result.request,result.mode,result.search,destination);}finally{finish?.();}
     U.notice('Результаты проверки групп сохранены в CSV.');
    })();
    if(save.isConnected&&valid(expected)&&ticket===audit.ticket)save.focus();
@@ -1033,8 +1081,8 @@ function init(showConfirmation){
  summary.replaceChildren(el('span','Найдено: '+result.total));
  if(coverage){
   const label=el('span',coverage.complete?'Полные данные':'Неполные данные','audit-coverage-label');
-  if(!coverage.complete)label.title='Пропуски не считаются нулём.';
-  summary.append(label,el('span','Периодов: '+coverage.periods),el('span','Пропусков подразделение–период: '+coverage.missing));
+     if(!coverage.complete)label.title='Без отчёта нельзя сделать вывод, выполнялась ли работа.';
+  summary.append(label,el('span','Периодов: '+coverage.periods),el('span','Нет отчёта за период у подразделения: '+coverage.missing+' раз. '+(coverage.complete?'':'Это недостаток данных, а не отсутствие выполнений.')));
  }
  };
  function auditRequest(){
@@ -1044,9 +1092,9 @@ function init(showConfirmation){
   return U.request({...scope,...range,selectedNames:[],selectedKeys:[],allNames:true});
  }
  audit.fetch=async(_expected,offset)=>{
-  const request=auditRequest(),mode=auditMode(),search=workSearch.value;
+  const request=auditRequest(),mode=auditMode(),search=workSearch.value,key=auditKey();
   const page=await api.unifiedGroupAuditPage(request,mode,search,offset,LIMIT);
-  return {...page,request,mode,search};
+  return {...page,request,mode,search,key};
  };
  function showWorkMode(mode){
   if(mode===workMode)return false;

@@ -419,7 +419,7 @@
   margin:0 0 var(--field-gap);padding:0;font-size:var(--figma-label-size);line-height:var(--label-leading);
 }
 #refRoot #toolsPage #refNative :is(.analysis-choice-bar,#usualMetrics,#comparisonMetrics,#chartMetrics) {
-  display:flex;gap:var(--figma-rule);flex-wrap:nowrap;min-height:var(--tool-control-height);
+  display:flex;gap:var(--figma-rule);flex-wrap:wrap;align-items:stretch;min-height:var(--tool-control-height);
   margin:0;padding:var(--figma-rule);background:var(--field-bg);border:1px solid var(--border);
   border-radius:calc(var(--tool-button-radius) + var(--figma-rule));
 }
@@ -431,10 +431,10 @@
 }
 #refRoot #toolsPage #refNative :is(#usualMetrics,#comparisonMetrics,#chartMetrics) {flex-wrap:wrap}
 #refRoot #toolsPage #refNative :is(#usualMetrics,#comparisonMetrics,#chartMetrics) .multi-choice {
-  flex:1 0 auto;white-space:nowrap;overflow-wrap:normal;
+  flex:1 1 auto;white-space:normal;overflow-wrap:anywhere;
 }
 #refRoot #toolsPage #refNative :is(.analysis-choice-bar > button[aria-pressed=true],:is(#usualMetrics,#comparisonMetrics,#chartMetrics) .multi-choice:has(:checked)) {
-  background:var(--selected);color:var(--accent);
+  background:var(--selected);color:var(--text);font-weight:600;
 }
 #refRoot #toolsPage #refNative :is(.analysis-choice-bar > button:not([aria-pressed=true]):enabled,:is(#usualMetrics,#comparisonMetrics,#chartMetrics) .multi-choice:not(:has(:checked))):hover {
   background:var(--hover);color:var(--text);
@@ -572,4 +572,11 @@
     overflow-wrap:normal;
     font-variant-numeric:tabular-nums;
   }
+}
+
+#refRoot #comparison .detail-settings:not(:has(details[open])) >
+:is(.period-dynamics-switch,.detail-comparison-options) {align-self:end;margin-block:0}
+#refRoot #comparison .detail-settings .multi-choice > span {display:block;margin:0;line-height:inherit}
+#refRoot #comparison .detail-settings:not(:has(details[open])) > #refComparisonDates {
+  align-self:end;min-height:42px;align-content:center;
 }

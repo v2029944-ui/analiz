@@ -1795,12 +1795,15 @@ fn staged_quality_page_and_csv_keep_all_filtered_rows_without_importing_the_work
     let filter = UnifiedQualityFilter {
         kind: Some("invalid".into()),
         source: Some("review".into()),
+        periods_after: Some(String::new()),
+        sort: Some("date-asc".into()),
         ..Default::default()
     };
     let next = store
         .prepared_quality_page(rev, &stage, &filter, 50)
         .unwrap();
     assert_eq!(next.total, 64);
+    assert_eq!(next.periods["day:2024-01"], 1);
     assert_eq!(next.issues.len(), 14);
     let target = root.path().join("pending.csv");
     store

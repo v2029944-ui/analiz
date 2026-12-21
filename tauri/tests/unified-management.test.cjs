@@ -710,7 +710,9 @@ test('audit combines status and group filters before paging, then assigns both s
  assert.deepEqual(reads.at(-1),['ungrouped:unknown','',50,50]);
  const assigning=actionByText(list,'Назначить группу…').fire();await tick();
  const picker=m.body.querySelectorAll('dialog').find(n=>n.id==='groupPickerDialog');
- await actionByText(picker,'Группа').fire();await assigning;
+ await actionByText(picker,'Группа').fire();assert.equal(assignments.length,0);
+ assert.match(picker.querySelectorAll('p')[0].textContent,/Выбрано .*Группа назначения: «Группа»/);
+ await actionByText(picker,'Назначить группу').fire();await assigning;
  assert.deepEqual(JSON.parse(JSON.stringify(assignments)),[[7,['Работа 0','Работа 50'],'g1']]);
 });
 test('audit can select every matching page and assign 15 000 works after excluding an excess row',async()=>{
@@ -725,7 +727,7 @@ test('audit can select every matching page and assign 15 000 works after excludi
  m.nodes.workSearch.value='Работа';await m.nodes.workSearch.fire('input');
  assert.equal(actionByText(list,'Переместить').parentNode.tagName,'td');
  assert.ok(list.querySelectorAll('th').some(node=>node.textContent==='Выполнения'));
- await actionByText(list,'Выбрать все').fire();
+ await actionByText(list,'Выбрать все найденные (15001)').fire();
  assert.equal(check().checked,true);
  assert.equal(actionByText(list,'Назначить группу…').disabled,true);
  assert.deepEqual(reads.at(-1),['all','Работа',0,50]);
@@ -790,7 +792,9 @@ test('audit can manually add more than 500 works and assign them together',async
  }
  const assigning=actionByText(list,'Назначить группу…').fire();await tick();
  const picker=m.body.querySelectorAll('dialog').find(n=>n.id==='groupPickerDialog');
- await actionByText(picker,'Группа').fire();await assigning;
+ await actionByText(picker,'Группа').fire();assert.equal(assignments.length,0);
+ assert.match(picker.querySelectorAll('p')[0].textContent,/Выбрано .*Группа назначения: «Группа»/);
+ await actionByText(picker,'Назначить группу').fire();await assigning;
  assert.equal(assignments.length,1);
  const [revision,works,target]=assignments[0];
  assert.equal(revision,7);assert.equal(target,'g1');
@@ -841,4 +845,50 @@ test('personal A/B clear confirms all parts while keeping metrics and Excel outs
  await actionByText(dialog,'Удалить отчёты').fire();
  await pending;
  assert.deepEqual(m.writes,[['clear',7]]);
+});
+
+test('audit distinguishes page, all, cancelled assignment and changed filters across all states',async()=>{
+ const m=mount(),calls=[],writes=[],list=m.nodes.worksList;
+ let delay;
+ m.api.unifiedGroupAuditPage=async(request,mode,search,offset,limit)=>{
+  calls.push([mode,search,offset,limit]);
+  const result={total:10002,rows:[{name:'One '+search+offset},{name:'Two '+search+offset}],
+   counts:{all:10002,ungrouped:9000,active:100,inactive:100,unknown:9802}};
+  if(delay){const gate=delay;delay=null;await gate.promise;}
+  return result;
+ };
+ m.api.unifiedWorksAssign=m.api.unifiedGroupAuditAssign=async(...args)=>writes.push(args);
+ m.snapshot(7);m.views.groups();m.nodes.groupAuditPanel.open=true;await m.nodes.groupAuditPanel.fire('toggle');
+ const press=name=>actionByText(list,name).fire(),checks=()=>list.querySelectorAll('input');
+ for(const search of ['','узел']){
+  m.nodes.workSearch.value=search;await m.nodes.workSearch.fire('input');
+  for(const group of ['all','ungrouped']){
+   if(group==='ungrouped')await press('Без группы (9000)');
+   for(const state of ['any','active','inactive','unknown']){
+    const select=list.querySelectorAll('select').find(n=>n.id==='groupAuditActivity');
+    select.value=state;await select.fire('change');
+    assert.deepEqual(calls.at(-1),[group+(state==='any'?'':':'+state),search,0,50]);
+    assert.ok(checks().every(c=>!c.checked));
+    await press('Выбрать страницу');assert.ok(checks().every(c=>c.checked));
+    await list.scrollWindow.go(1);assert.ok(checks().every(c=>!c.checked));
+    await press('Выбрать все найденные (10002)');assert.ok(checks().every(c=>c.checked));
+    const check=checks()[0];check.checked=false;await check.fire('change');
+    await list.scrollWindow.go(0);assert.ok(checks().every(c=>c.checked));
+    await list.scrollWindow.go(1);assert.deepEqual(checks().map(c=>c.checked),[false,true]);
+    await press('Снять выбор');assert.ok(checks().every(c=>!c.checked));
+   }
+  }
+  await press('Выбрать страницу');
+  const pending=press('Назначить группу…');await tick();
+  const picker=m.body.querySelectorAll('dialog').find(n=>n.id==='groupPickerDialog');
+  await actionByText(picker,'Группа').fire();
+  assert.match(picker.querySelectorAll('p')[0].textContent,/Выбрано 2 из 10002/);
+  await picker.fire('cancel');await pending;
+  await press('Сбросить фильтры');
+  assert.deepEqual(calls.at(-1),['all','',0,50]);assert.ok(checks().every(c=>!c.checked));
+ }
+ const stale=delay=deferred(),late=press('Выбрать все без группы');
+ await tick();m.snapshot(8);await tick();stale.resolve();await late;
+ assert.ok(checks().every(c=>!c.checked));
+ assert.equal(writes.length,0);
 });

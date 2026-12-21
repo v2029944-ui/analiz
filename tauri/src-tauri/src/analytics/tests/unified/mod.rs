@@ -1289,3 +1289,51 @@ fn group_audit_assigns_all_matching_pages_atomically_and_keeps_excluded_works() 
     assert!(target_works.contains(&json!("Другая работа")));
     assert!(!target_works.contains(&json!("Задача 001")));
 }
+
+#[test]
+fn audit_global_assignment_checks_boundaries_and_the_exact_saved_set() {
+    use std::collections::BTreeSet;
+    let (_root, store, _, _) = fixture_with_works(1);
+    let mut data = store.load().unwrap();
+    let names: Vec<_> = (0..15_001).map(|n| format!("Задание {n:05}")).collect();
+    data["settings"]["catalog"] = json!(names.iter().map(|work| json!({"work": work, "organization": "A"})).collect::<Vec<_>>());
+    data["settings"]["groups"] = json!([
+        {"id": "other", "name": "Другая", "works": [names[0]]},
+        {"id": "new", "name": "Назначение", "works": []}
+    ]);
+    store.save(data).unwrap();
+    let rev = store.revision().unwrap();
+    for id in ["d0", "d1"] {
+        store.analysis_index_report(id, rev).unwrap();
+    }
+    store.analysis_index_settings(rev).unwrap();
+    store.management_index_settings(rev, &ManagementJob::new()).unwrap();
+    let orgs = vec!["A".to_owned()];
+    let range = RangeQuery { from: "2024-01-01".into(), to: "2024-01-03".into() };
+    let read = |filter: &str, excluded: &[String], count| {
+        store.with_temporary_analysis_scope(rev, "day", &orgs, &[], |analysis, scope| {
+            analysis.unified_group_audit_assignment(
+                rev, scope, &range, GroupAuditFilter{mode: filter, search: "Задание "}, excluded, count
+            )
+        })
+    };
+    assert!(read("all", &[], 15_001).is_err());
+    assert!(read("all", &names[..501], 14_500).is_err());
+    assert!(read("all", &["Отсутствует".into()], 15_000).is_err());
+    assert!(read("ungrouped:inactive", &[], 15_000).is_err());
+    assert!(read("ungrouped:active", &[], 15_000).is_err());
+    let boundary = read("ungrouped:unknown", &[], 15_000).unwrap();
+    assert_eq!(boundary, names[1..]);
+    let batch = read("all:unknown", &names[..500], 14_501).unwrap();
+    assert_eq!(batch, names[500..]);
+    let target = store.management_group_page(rev, "Назначение", None, 50).unwrap()[0].handle;
+    assert_eq!(store.revision().unwrap(), rev);
+    store.unified_assign_works(rev, &batch, Some(target)).unwrap();
+    assert!(store.unified_assign_works(rev, &boundary, Some(target)).is_err());
+    let saved = store.load().unwrap();
+    assert_eq!(saved["settings"]["groups"][0]["works"], json!([names[0]]));
+    let actual = saved["settings"]["groups"][1]["works"].as_array().unwrap();
+    assert_eq!(actual.len(), 14_501);
+    let found: BTreeSet<_> = actual.iter().map(|v|v.as_str().unwrap()).collect();
+    assert_eq!(found, names[500..].iter().map(String::as_str).collect());
+}

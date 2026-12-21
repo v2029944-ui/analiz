@@ -120,7 +120,7 @@ def _check_file_picker_preview(page, book, rule, confirmations, output):
     )
     expect(page.locator("#saveImport")).to_have_text("Сохранить в личную базу")
     picker_counts = page.locator("#importPreview .kpi strong").all_text_contents()[:2]
-    expect(page.locator("#importPreview")).to_contain_text("2031-01-08 — 2031-02-18")
+    expect(page.locator("#importPreview")).to_contain_text("08.01.2031 — 18.02.2031")
     expect(page.locator("#sheetSelect")).to_be_enabled()
     page.locator("#importType").select_option("day")
     expect(page.locator("#importPreview")).to_be_empty()
@@ -197,7 +197,7 @@ def _compare_weekly_previews(page, auto, picker_counts):
         "from": "2031-01-08",
         "to": "2031-02-18",
     }
-    expect(page.locator("#importPreview")).to_contain_text("2031-01-08 — 2031-02-18")
+    expect(page.locator("#importPreview")).to_contain_text("08.01.2031 — 18.02.2031")
     assert picker_counts == [str(auto["reportCount"]), str(auto["rowCount"])], (
         picker_counts
     )
@@ -241,14 +241,14 @@ def _check_sheet_and_date_changes(page, rule):
     )
     page.locator("#inspectFile").click()
     expect(page.locator("#importPreview")).to_contain_text(
-        "2031-01-01 — 2031-03-04", timeout=90_000
+        "01.01.2031 — 04.03.2031", timeout=90_000
     )
     page.locator("#sheetSelect").select_option("xl/worksheets/sheet2.xml")
     choose_date("#importWeek + .ref-calendar-field", rule["start"])
     expect(page.locator("#saveImport")).to_be_disabled()
     page.locator("#inspectFile").click()
     expect(page.locator("#importPreview")).to_contain_text(
-        "2031-01-08 — 2031-02-18", timeout=90_000
+        "08.01.2031 — 18.02.2031", timeout=90_000
     )
     expect(page.locator("#unifiedAcceptOverlap, #unifiedAcceptQuality")).to_have_count(
         0
@@ -260,7 +260,7 @@ def _save_weekly_import(page, confirmations):
 
     confirmations.cancel_then_accept(
         page.locator("#saveImport"),
-        "Повторно проверить Excel и атомарно сохранить 6 отчётов",
+        "Повторно проверить Excel и сохранить 6 отчётов",
     )
     wait_for_text(page, "#unifiedImportStatus", "Сохранено отчётов: 6", 90_000)
     expect(
@@ -363,7 +363,7 @@ def _check_auto_daily_preview(page, book, output, snapshot):
     auto_daily = _folder_preview(page, book)
     assert auto_daily["reportCount"] == 366
     expect(page.locator("#importPreview")).to_contain_text(
-        auto_daily["periodRange"]["from"] + " — " + auto_daily["periodRange"]["to"]
+        " — ".join(".".join(reversed(auto_daily["periodRange"][key].split("-"))) for key in ("from", "to"))
     )
     assert api(page, "nativeRevision") == snapshot["revision"]
     page.screenshot(path=str(output / "import-flow-auto-daily-preview.png"))

@@ -455,6 +455,19 @@ class PeriodDynamics(unittest.TestCase):
         expect(period).to_be_focused()
         self.assertTrue(period.evaluate("node=>node.matches(':focus-visible')"))
 
+        page.locator(".quality-extra-filters summary").click()
+        for width in (720, 1001, 1320, 1920):
+            page.set_viewport_size({"width": width, "height": 900})
+            self.assertTrue(page.locator("#qualityHeading ~ .extended-filters").evaluate("""node=>{
+              const rects=[...node.querySelectorAll('input,select,button')].filter(n=>n.offsetWidth>5)
+                .map(n=>n.getBoundingClientRect());
+              return rects.length>=10&&rects.every(r=>r.left>=0&&r.right<=innerWidth);
+            }"""), width)
+        self.assertTrue(page.evaluate("""()=>{
+          const fields=[qualitySearch,qualityReportSource,qualityFromCalendar,qualityToCalendar];
+          return fields.every(n=>Math.abs(n.offsetHeight-fields[0].offsetHeight)<=1&&
+            Math.abs(n.getBoundingClientRect().top-fields[0].getBoundingClientRect().top)<=1);
+        }"""))
         page.locator("#refSettings").click()
         page.locator('.tool-tabs [data-section="groups"]').click()
         page.locator("#groupAuditPanel > summary").click()
@@ -468,6 +481,11 @@ class PeriodDynamics(unittest.TestCase):
             - coverage.bounding_box()["height"],
             8,
         )
+        self.assertTrue(page.evaluate("""()=>{
+          const fields=[groupAuditFromCalendar,groupAuditToCalendar,workSearch];
+          return fields.every(n=>Math.abs(n.offsetHeight-fields[0].offsetHeight)<=1&&
+            Math.abs(n.getBoundingClientRect().top-fields[0].getBoundingClientRect().top)<=1);
+        }"""))
         flt = toolbar.locator(".audit-filters")
         boxes = [
             node.bounding_box()

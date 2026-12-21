@@ -88,16 +88,29 @@ impl Storage {
     ) -> Result<UnifiedQualityPage, String> {
         let conn = self.connect()?;
         read_model::check_revision(&conn, revision)?;
-        let mut result = UnifiedQualityPage {
-            revision,
-            total: 0,
-            counts: BTreeMap::new(),
-            next_offset: None,
-            issues: Vec::new(),
+        let mut result = if filter.periods_after.as_deref().is_some_and(|s| !s.is_empty()) {
+            checked_filter(filter)?;
+            UnifiedQualityPage { revision, ..Default::default() }
+        } else {
+            quality_window(revision, filter, offset, 50, |conditions, send| {
+                visit(prepared, conditions, send)
+            })?
         };
-        visit(prepared, filter, |issue| result.collect(issue, offset, 50))?;
+        if let Some(cursor) = &filter.periods_after {
+            let mut after = if cursor.is_empty() { 0 } else { cursor.parse().map_err(err)? };
+            while let Some(report) = prepared.next_report(after).map_err(err)? {
+                let key = format!("{}:{}", report.kind, report.start.get(..7).ok_or("Invalid report month")?);
+                if result.periods.len() == 50 && !result.periods.contains_key(&key) {
+                    result.next_period = Some(after.to_string());
+                    break;
+                }
+                let day = report.start.get(8..).and_then(|s|s.parse::<u32>().ok())
+                    .filter(|d|(1..=31).contains(d)).ok_or("Invalid report date")?;
+                *result.periods.entry(key).or_default() |= 1u32 << (day-1);
+                after = report.ordinal;
+            }
+        }
         read_model::check_revision(&conn, revision)?;
-        result.finish(offset, 50)?;
         Ok(result)
     }
     pub fn prepared_quality_csv(
@@ -110,7 +123,11 @@ impl Storage {
         let conn = self.connect()?;
         read_model::check_revision(&conn, revision)?;
         write_quality_export(destination, |writer| {
-            visit(prepared, filter, |issue| write_quality_row(writer, &issue))?;
+            ordered(
+                filter.sort.as_deref(),
+                |send| visit(prepared, filter, send),
+                |issue| write_quality_row(writer, &issue),
+            )?;
             read_model::check_revision(&conn, revision)
         })
     }

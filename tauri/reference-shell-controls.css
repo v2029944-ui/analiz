@@ -28,8 +28,8 @@
 #refRoot[data-theme="light"] :is(#s1,#s2,#reportShell) :is(.lbl,.mut,.metric-name,.leader-name,.metric-delta.neutral,.quality-notice span,.insight-card p,.excluded-orgs,.match-note,.table-empty,.table-empty strong) {color:var(--muted)!important}
 #refRoot[data-theme="light"] :is(#s1,#s2) :is(.up,.numeric-rise) {color:#075d87}
 #refRoot[data-theme="light"] :is(#s1,#s2) :is(.down,.numeric-fall) {color:#9c421e}
-#refRoot[data-theme="light"] :is(#sheet,.period-calendar) :is(button,input,select) {color:var(--text);background:var(--field-bg);border-color:var(--field-border)}
-#refRoot[data-theme="light"] :is(#sheet,.period-calendar) :is(.cal-confirm,.filter-apply,[aria-pressed=true]) {background:var(--accent-fill);color:var(--on-accent)}
+#refRoot[data-theme="light"] :where(#sheet,.period-calendar) :is(button,input,select) {color:var(--text);background:var(--field-bg);border-color:var(--field-border)}
+#refRoot[data-theme="light"] :where(#sheet,.period-calendar) :is(.cal-confirm,.filter-apply,[aria-pressed=true]) {background:var(--accent-fill);color:var(--on-accent)}
 @media screen {
  #refRoot:is([data-palette="neon"],[data-palette="glass"],[data-palette="paper"],[data-palette="industrial"]) {
   & .brand-mark {color:var(--on-accent)}

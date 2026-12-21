@@ -919,7 +919,7 @@ def import_year(page, workbook, confirmations):
     )
     confirmations.cancel_then_accept(
         page.locator("#saveImport"),
-        "Повторно проверить Excel и атомарно сохранить 366 отчётов",
+        "Повторно проверить Excel и сохранить 366 отчётов",
     )
     wait_for_text(page, "#unifiedImportStatus", "Сохранено отчётов: 366", 120_000)
     wait_for_text(page, "#unifiedIndexStatus", "Отчётов: 366", 90_000)
@@ -1112,7 +1112,8 @@ def check_cancelled_management_confirmations(page, confirmations):
     start, end = card.get_attribute("data-start"), card.get_attribute("data-end")
     confirmations.cancel_only(
         report_delete_action(page, card),
-        "Удалить отчёт " + start + " — " + end + " из личной базы?",
+        "Удалить отчёт " + ".".join(reversed(start.split("-"))) + " — "
+        + ".".join(reversed(end.split("-"))) + " из личной базы?",
     )
     assert confirmations.revision() == revision
     after = api(page, "nativeSettingsBootstrap")
@@ -2998,7 +2999,7 @@ class _ReportDeletion:
         expect(card.locator("strong")).to_contain_text("6 января 2030", timeout=90_000)
         confirmations.cancel_then_accept(
             report_delete_action(page, card),
-            "Удалить отчёт 2030-01-06 — 2030-01-06 из личной базы?",
+            "Удалить отчёт 06.01.2030 — 06.01.2030 из личной базы?",
         )
         wait_for_app_state(
             page,

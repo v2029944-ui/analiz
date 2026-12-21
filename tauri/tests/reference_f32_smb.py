@@ -197,12 +197,12 @@ def import_book(
         expect(preview).to_contain_text("Источник: " + source)
         if expected_warning:
             expect(preview).to_contain_text("Есть замечания к качеству Excel.")
-        row = preview.get_by_role("row").filter(has=page.get_by_text(start, exact=True))
+        row = preview.get_by_role("row").filter(has=page.get_by_text(".".join(reversed(start.split("-"))), exact=True))
         assert _number(row.get_by_role("cell").last.inner_text()) == combined
         if replace:
             page.locator("#replaceExisting").check()
     save = page.locator("#saveImport")
-    prompt = "Повторно проверить Excel и атомарно сохранить"
+    prompt = "Повторно проверить Excel и сохранить"
     if cancel:
         confirm(client, save, prompt, accept=False)
         wait_for_text(page, "#unifiedImportStatus", "Сохранение отменено")
@@ -938,7 +938,8 @@ def check_installed_reviewed_changes(
             f'#reports .report-record[data-start="{SECOND_DAY}"][data-end="{SECOND_DAY}"]'
         )
         expect(row).to_be_visible()
-        prompt = f"Удалить отчёт {SECOND_DAY} — {SECOND_DAY}"
+        display_day = ".".join(reversed(SECOND_DAY.split("-")))
+        prompt = f"Удалить отчёт {display_day} — {display_day}"
         action = report_delete_action(page, row)
         confirm(writer, action, prompt, accept=False)
         assert (

@@ -687,7 +687,7 @@ test('top filters start folded and their caption identifies detail work and metr
 });
 
 
-test('period and metric edits update the report only after Apply and are discarded on close', async () => {
+test('period and metric drafts survive collapse and require explicit cancellation or apply', async () => {
   const {controls,one,seen,selectPeriod} = await fixture();
   const initial=controls.scope, publications=seen.length;
   controls.openFilters();
@@ -702,6 +702,15 @@ test('period and metric edits update the report only after Apply and are discard
   assert.equal(metric.value,'amount');
   assert.equal(one('[data-period-selection]').value,'week:range');
 
+  controls.openFilters();
+  await new Promise(r=>setImmediate(r));
+  assert.equal(metric.value,'count');
+  assert.equal(one('[data-period-selection]').value,'month:single');
+  assert.equal(controls.scope,initial);
+  one('[data-cancel-filters]').onclick();
+  assert.equal(metric.value,'amount');
+  assert.equal(one('[data-period-selection]').value,'week:range');
+  assert.equal(seen.length,publications);
   controls.openFilters();
   await selectPeriod('month:single');
   metric.value='count';metric.onchange();
@@ -955,4 +964,28 @@ test('same personal source survives rename, while switching to scoped shared cle
   await f.ui.configure({revision:2,org_names:['A']});
   assert.equal(f.controls.scope.data.source_id,null);
   assert.equal(f.controls.scope.dataLabel,'Общий итог');
+});
+
+test('all four date anchors explain a replaced snapshot during opening and allow a clean retry',async()=>{
+ for(const single of [false,true]){
+  for(const date of ['base','baseEnd','start','end']){
+   if(single&&['baseEnd','end'].includes(date))continue;
+   const {one,controls,ui,activate,source,selectPeriod,panel,draft}=await fixture();
+   await activate();await source('Второй');await selectPeriod(single?'day:single':'day:range');
+   const anchor=date.startsWith('base')?one(date==='base'?'[data-base-start]':'[data-base-end]'):panel.querySelectorAll('[data-date]')[date==='end'?1:0];
+   if(!date.startsWith('base'))anchor.dataset.date=date;
+   let finish;ui.hold=new Promise(r=>finish=r);
+   const click=anchor.onclick();await anchor.onclick();
+   assert.equal(anchor.attrs['aria-busy'],'true');
+   ui.hold=null;await ui.configure({revision:1,org_names:['A']});
+   const before=controls.scope;finish();await click;
+   assert.notEqual(anchor.attrs['aria-busy'],'true');
+   assert.match(one('[data-date-feedback]').textContent,/повторно/);
+   assert.equal(controls.scope,before);
+   ui.fail=true;await anchor.onclick();
+   assert.match(one('[data-date-feedback]').textContent,/Не удалось/);
+   ui.fail=false;await anchor.onclick();assert.ok(draft());
+   assert.equal(one('[data-date-feedback]').hidden,true);
+  }
+ }
 });

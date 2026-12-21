@@ -188,3 +188,30 @@
  #refNative #groupWorkspace .group-details > summary::after {margin-inline-start:auto}
  #refNative #groupWorkspace .group-details > summary small {order:1;flex-basis:100%}
 }
+
+#refRoot #groupWorkspace #groupAuditPanel .audit-search-block {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));
+  gap:12px 18px;align-items:start;margin-block:12px;
+}
+#refRoot #groupAuditPanel :is(.audit-search-block,.audit-tools) :is(label,fieldset,input,select,button) {
+  min-width:0;max-width:100%;
+}
+#refRoot #groupAuditPanel .audit-tools {gap:16px;margin-bottom:16px}
+#refRoot #groupAuditPanel .audit-selection {
+  padding-block:16px;border-block:1px solid var(--border);display:flex;flex-wrap:wrap;
+}
+#refRoot #groupAuditPanel #auditSelectionCount {
+  flex:1 0 100%;min-width:0;color:var(--text);overflow-wrap:anywhere;
+}
+#refRoot #groupAuditPanel .audit-table td {vertical-align:middle;overflow-wrap:anywhere}
+#refRoot #groupAuditPanel .audit-table label {margin:0;min-height:36px}
+#refRoot #groupAuditPanel .audit-search-block .group-audit-dates {grid-column:auto}
+#refRoot #groupAuditPanel .audit-search-block .period-pair {padding:0;gap:12px}
+#refRoot #groupAuditPanel .audit-search-block .period-pair label {padding:0;border:0}
+#refRoot #toolsPage #refNative #groupAuditPanel .audit-search-block label {
+  display:grid;align-content:start;gap:6px;font-size:var(--figma-label-size);font-weight:600;
+  line-height:20px;color:var(--text);margin:0;padding:0;
+}
+#refRoot #toolsPage #refNative #groupAuditPanel .audit-search-block label > :is(.ref-calendar-field,#workSearch) {
+  margin:0;min-height:44px;height:auto;width:100%;
+}

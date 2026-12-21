@@ -7,7 +7,8 @@
 
 #refRoot {
   --desktop-shell-styles: ready;
-  --desktop-content-limit: calc(1720px / var(--desktop-ui-scale, 1));
+  --desktop-frame-limit: calc(1720px / var(--desktop-ui-scale, 1));
+  --desktop-content-limit: var(--desktop-frame-limit);
   --max: var(--desktop-content-limit);
   --figma-line: 1.45;
   --figma-title-line: 1.2;
@@ -46,7 +47,7 @@
 /* Use the available width on office displays while retaining the free
    margin for independent side filters on wider windows. */
 @media screen and (max-width: 2000px) and (max-aspect-ratio: 2/1) {
-  #refRoot { --desktop-content-limit: calc(2000px / var(--desktop-ui-scale, 1)); }
+  #refRoot { --desktop-frame-limit: calc(2000px / var(--desktop-ui-scale, 1)); }
 }
 @media screen and (min-width: 901px) and (max-aspect-ratio: 2/1) {
   #refRoot:not([data-filter-placement="side"]) {
@@ -556,5 +557,20 @@
       overflow-wrap: anywhere;
     }
     #refRoot #s1:not([data-full-summary]) .data-card tbody td { height: var(--figma-side-table-row-height) }
+  }
+}
+
+/* Leave the sticky header and the left edge of the work area fixed. */
+@media screen {
+  #refRoot > :is(#s1,#s2,.tools-layout),
+  #refRoot:not([data-filter-sidebar]) > #reportShell {
+    --work-inset:clamp(0px,calc(10vw - 88px),22px);
+    --max:calc(var(--desktop-frame-limit) - var(--work-inset));
+    box-sizing:border-box;padding-inline-end:var(--work-inset);
+  }
+}
+@media screen and (min-width:901px) and (max-aspect-ratio:2/1) {
+  #refRoot:not([data-filter-placement="side"]) > :is(#s1,#s2,.tools-layout,#reportShell) {
+    --max:calc((100% + 2 * min(100%,var(--desktop-frame-limit) - var(--work-inset))) / 3);
   }
 }

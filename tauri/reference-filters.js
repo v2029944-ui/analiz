@@ -30,7 +30,22 @@ let boundsPending=false,boundsFailed=false,nameMetadata=null,boundsOptions=null,
 const scopedData=id=>Object.freeze({source_id:id});
 const scopedWorkspace=()=>window.sharedWorkspace?.state?.daily_source_filters===true;
 const dataName=id=>sources.find(source=>source.id===id)?.name||'Общий итог';
-let dateTicket=0;
+let dateTicket=0,dateOpener=null;
+function dateFeedback(text,anchor){
+ const feedback=one('[data-date-feedback]');
+ feedback.hidden=!text;feedback.textContent=text;
+ if(anchor){
+  anchor.setAttribute('aria-describedby','referencePeriodStatus dateFeedback');
+  anchor.closest?.('.report-date-card')?.append?.(feedback);
+ }
+}
+function finishDateRead(message=''){
+ if(dateOpener){
+  dateOpener.removeAttribute('aria-busy');
+  dateFeedback(message,dateOpener);
+  dateOpener=null;
+ }
+}
 const detailPanels=['chartPanel','structurePanel','comparison','usualPanel','regularityPanel','overviewPanel','changes'];
 function filterPeriod(value,unit=kind){return C.period(value,unit);}
 function reportBounds(options){
@@ -85,7 +100,12 @@ function shift(direction){
  });
 }
 async function chooseDate(target,anchor){
- if(!snapshot||boundsPending||boundsFailed)return;
+ if(!snapshot||boundsPending||boundsFailed){
+  dateFeedback(boundsFailed?'Не удалось загрузить периоды. Повторите загрузку.':'Загрузка периодов. После завершения откройте календарь повторно.',anchor);
+  return;
+ }
+ if(dateOpener===anchor)return;
+ finishDateRead();dateFeedback('',anchor);
  const mine=++dateTicket,opened=snapshot,openedDraft=draftStart,openedKind=kind,openedMode=mode,openedSource=sourceId;
  const openedOrgs=orgs,workspaceToken=window.sharedWorkspace?.state?.workspace_token;
  const currentFilters=()=>mine===dateTicket&&snapshot===opened&&draftStart===openedDraft&&kind===openedKind&&mode===openedMode&&
@@ -95,15 +115,18 @@ async function chooseDate(target,anchor){
  let options=boundsOptions;
  try{
   if(scopedWorkspace()&&orgs.size){
+   dateOpener=anchor;anchor.setAttribute('aria-busy','true');
+   dateFeedback('Проверяем доступные даты…',anchor);
    const context=await dailyContext(opened,openedSource,{from:selected,to:selected});
    if(context.revision!==opened.revision||context.data?.source_id!==openedSource)
     throw Error('Периоды получены для другого выбора данных.');
    options={min:context.first_day,max:context.last_day};
   }
  }catch(error){
-  if(currentFilters())UI.notice('Не удалось прочитать периоды. '+(window.analizUserError?.(error)||error.message),true);
+  if(mine===dateTicket)finishDateRead(currentFilters()?'Не удалось прочитать периоды. '+(window.analizUserError?.(error)||error.message)+' Откройте календарь повторно.':'Периоды изменились. Откройте календарь повторно.');
   return;
  }
+ if(mine===dateTicket)finishDateRead(currentFilters()?'':'Периоды изменились. Откройте календарь повторно.');
  if(!currentFilters())return;
  const bounds=reportBounds(options);
  const current=bounds?(selected<bounds.lo?bounds.lo:selected>bounds.hi?bounds.hi:selected):selected;
@@ -194,14 +217,40 @@ function stage(){
  one('[data-apply-filters]').disabled=true;
  return withPeriods(paintDraft);
 }
+let heldDraft=null;
+function dirtyDraft(){
+ return Boolean(draftStart)&&(draftReset||Object.entries(filterState()).some(([key,value])=>{
+  const previous=draftStart[key];
+  return value instanceof Map||value instanceof Set?!sameKeys(value,previous):value!==previous;
+ }));
+}
+function pauseDraft(){
+ if(!draftStart)return;
+ if(dirtyDraft())heldDraft={values:filterState(),reset:draftReset,scope};
+ discardDraft();paint(...baseRange());
+ if(heldDraft){
+  const status=one('[data-filter-draft-status]');
+  status.hidden=false;status.textContent='Есть неприменённые изменения. Откройте фильтры, чтобы применить или отменить их.';
+ }
+}
+function resumeDraft(){
+ draftStart??=filterState();
+ if(!heldDraft)return;
+ const saved=heldDraft;heldDraft=null;
+ if(saved.scope!==scope){
+  UI.notice('Выборка изменилась. Проверьте фильтры заново.',true);
+  one('[data-filter-draft-status]').hidden=true;return;
+ }
+ ({kind,sourceId,mode,rule,custom,customEnd,from,to,userDates,metric,orgs,allOrgs,allNames,nameRows,excludedGroups,chartGroupDetails}=saved.values);
+ draftReset=saved.reset;
+ paintDraft();void stage();
+}
 function paintDraft(){
  if(!draftStart)return;
  const apply=one('[data-apply-filters]');
  paint(...baseRange());
- const unchanged=Object.entries(filterState()).every(([key,value])=>{
-  const previous=draftStart[key];
-  return value instanceof Map||value instanceof Set?sameKeys(value,previous):value===previous;
- });
+ const unchanged=!dirtyDraft();
+ one('[data-cancel-filters]').hidden=unchanged;
  apply.disabled=boundsPending||!snapshot||boundsFailed&&sourceId===draftStart.sourceId||
   !draftReset&&unchanged;
  const status=one('[data-filter-draft-status]');
@@ -212,7 +261,7 @@ function discardDraft(){
  if(!draftStart)return;
  ++periodTicket;plan=appliedPlan;
  ({kind,sourceId,mode,rule,custom,customEnd,from,to,userDates,metric,orgs,allOrgs,allNames,nameRows,excludedGroups,chartGroupDetails}=draftStart);
- draftStart=null;draftReset=false;
+ draftStart=null;draftReset=false;one('[data-cancel-filters]').hidden=true;
  one('[data-apply-filters]').disabled=true;
  one('[data-filter-draft-status]').hidden=true;
 }
@@ -221,7 +270,7 @@ function applyDraft(){
  const reload=sourceId!==draftStart.sourceId||!sameKeys(orgs,draftStart.orgs)&&scopedWorkspace();
  if(draftReset)window.referenceResults.resetSelection?.();
  const worksChanged=!sameWorkSelection(draftStart);
- draftStart=null;draftReset=false;
+ draftStart=null;draftReset=false;one('[data-cancel-filters]').hidden=true;
  one('[data-filter-draft-status]').hidden=true;
  if(!reload&&worksChanged)refreshWorkCount();
  one('[data-apply-filters]').disabled=true;
@@ -675,6 +724,7 @@ function setBoundsPending(busy){
  dataButton.textContent=dataName(sourceId);
  dataButton.setAttribute('aria-label','Данные: '+dataName(sourceId));
  one('.filter-reset').disabled=busy||!snapshot;
+ for(const anchor of [...many('[data-date]'),one('[data-base-start]'),one('[data-base-end]')])anchor.setAttribute('aria-describedby','referencePeriodStatus dateFeedback');
  const reason=one('[data-period-status]');
  reason.textContent=boundsFailed?'Не удалось загрузить периоды.':busy||!snapshot?'Загрузка периодов…':!latestDay?(sourceId?'Нет дневных отчётов от выбранного источника.':'Нет дневных отчётов.'):'';
  reason.hidden=!reason.textContent;
@@ -686,7 +736,9 @@ function setBoundsPending(busy){
  refreshOpenWorkPicker?.();
 }
 function configure(snap){
- discardDraft();
+ finishDateRead('Данные изменились. После загрузки откройте календарь повторно.');
+ if(heldDraft||dirtyDraft())UI.notice('Данные изменились. Проверьте фильтры перед применением.',true);
+ heldDraft=null;discardDraft();
  ++dateTicket;
  ++periodTicket;
  boundsAbort?.abort();boundsOptions=null;
@@ -766,11 +818,11 @@ function openFilters(){
  const fold=one('.filter-fold');
  keepFilterSpace();
  fold.open=true;
- draftStart??=filterState();
+ resumeDraft();
  fold.querySelector('summary').focus({preventScroll:true});
 }
 function closeFilters(restoreFocus=false){
- if(draftStart){discardDraft();paint(...baseRange());}
+ pauseDraft();
  const fold=one('.filter-fold');
  if(fold.open)keepFilterSpace();
  fold.open=false;
@@ -829,11 +881,11 @@ function initPlacement(){
  summary.addEventListener('click',event=>{
   if(fold.open){event.preventDefault();closeFilters(true);return;}
   keepFilterSpace();
-  draftStart??=filterState();
+  resumeDraft();
  });
  fold.addEventListener('toggle',()=>{
-  if(fold.open){draftStart??=filterState();return;}
-  if(draftStart){discardDraft();paint(...baseRange());}
+  if(fold.open){resumeDraft();return;}
+  pauseDraft();
  });
  root.addEventListener('focusin',event=>{
   const control=event.target;
@@ -871,6 +923,11 @@ function init(){
  initialized=true;dates(today());
  one('#referenceData').onclick=event=>chooseData(event.currentTarget);
  one('[data-apply-filters]').onclick=applyDraft;
+ one('[data-cancel-filters]').onclick=()=>{
+  heldDraft=null;discardDraft();paint(...baseRange());
+  if(atSide()){resumeDraft();one('[data-period-selection]').focus();}
+  else closeFilters(true);
+ };
  const compare=one('[data-compare]');compare.replaceChildren();
  for(const [value,text] of baselines){const option=make('option',text);option.value=value;compare.append(option);}
  compare.onchange=()=>{if(compare.value==='custom'){compare.value=rule;chooseDate('base',compare);}else{rule=compare.value;customEnd=null;return stage();}};

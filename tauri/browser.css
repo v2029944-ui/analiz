@@ -902,7 +902,7 @@ h1,h2,h3,.brand strong,#structurePanel>summary{font-family:var(--font-heading)}
   select:open::picker-icon{transform:translateY(-50%) rotate(225deg)}
   option{padding:10px;min-height:40px;border-radius:var(--radius-control);white-space:normal;overflow-wrap:anywhere}
   option:not(:disabled):hover,option:focus-visible{background:var(--hover);outline:2px solid var(--focus);outline-offset:-2px}
-  option::checkmark{color:var(--accent)}
+  option::checkmark{color:currentColor}
 }
 .update-notice{display:flex;align-items:center;justify-content:space-between;gap:16px;border-color:var(--accent)}
 .update-notice h2{margin:0;font-size:18px}.update-notice[hidden],.update-badge[hidden]{display:none}
