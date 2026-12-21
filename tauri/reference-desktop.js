@@ -447,7 +447,10 @@
 
     const notices=document.createElement('div');
     notices.className='desktop-notices';
-    notices.append(byId('flash'),byId('appActivity'));
+    // The sticky header is measured by reference-filters. Activity gets its
+    // own row so the filter bar and management tabs remain reachable.
+    header.append(byId('appActivity'));
+    notices.append(byId('flash'));
     header.after(notices);
     const currentStatus = byId('unifiedIndexStatus'), status = header.querySelector('.source-state');
     status.addEventListener('click', () => openPanel('databases', status));

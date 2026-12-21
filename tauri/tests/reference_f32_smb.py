@@ -186,7 +186,7 @@ def import_book(
     page.locator('#importLayoutChoices [data-layout="legacy"]').click()
     set_calendar_field(page, "importWeek", start)
     if source:
-        page.locator("#f32ImportSource").select_option(label=source)
+        page.locator("#f32ImportSource").get_by_role("radio", name=source, exact=True).check()
     before = client.state()
     generation = invoke(page, "shared_workspace_status")["generation"]
     page.locator("#inspectFile").click()

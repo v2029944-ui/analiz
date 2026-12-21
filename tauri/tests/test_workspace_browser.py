@@ -89,12 +89,12 @@ class Workspace(unittest.TestCase):
         self.page.goto("https://desktop.local.test/")
         self.assertTrue(self.page.evaluate("window.appReady"))
 
-    def before_start(self, script):
+    def before_start(self, script, target="tauri-unified-app.js"):
         def inject(route):
-            entry = (self.output / "tauri-unified-app.js").read_text(encoding="utf-8")
+            entry = (self.output / target).read_text(encoding="utf-8")
             route.fulfill(content_type="text/javascript", body=script + "\n" + entry)
 
-        self.page.route("**/tauri-unified-app.js", inject)
+        self.page.route("**/" + target, inject)
 
     def test_diagnostics_are_local_bounded_and_do_not_include_report_data(self):
         self.open()
@@ -619,6 +619,130 @@ class Workspace(unittest.TestCase):
                 self.assertTrue(
                     page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 )
+
+    def test_activity_at_startup_and_overlapping_commands(self):
+        page = self.page
+        page.emulate_media(reduced_motion="reduce")
+        self.before_start("""{
+            const invoke = window.__TAURI__.core.invoke;
+            window.delayed = {};
+            window.__TAURI__.core.invoke = async (name, args) => {
+                if (name === 'shared_workspace_status' && !delayed.start) {
+                    await new Promise(resolve => delayed.start = resolve);
+                }
+                return invoke(name, args);
+            };
+        }""", target="tauri-shared-workspace.js")
+        page.goto("https://desktop.local.test/")
+        activity = page.locator("#appActivity")
+        expect(activity).to_have_count(1)
+        expect(activity).to_contain_text("Открываем базу")
+        expect(activity).to_be_in_viewport()
+        page.evaluate("delayed.start()")
+        self.assertTrue(page.evaluate("window.appReady"))
+        expect(activity).to_be_hidden()
+        page.locator("#refSettings").click()
+        page.set_viewport_size({"width": 720, "height": 530})
+        back = page.locator("#backBtn")
+        back.focus()
+        page.evaluate("""() => {
+            const original = __TAURI__.core.invoke;
+            __TAURI__.core.invoke = (cmd,args) => {
+                if (!['native_daily_structure','reference_summary_csv'].includes(cmd)) {
+                    return original(cmd,args);
+                }
+                return new Promise((resolve,reject) => delayed[cmd]={resolve,reject});
+            };
+            window.reading = desktopAPI.nativeDailyStructure({});
+            window.writing = desktopAPI.referenceSummaryCsv({},'fixture.csv')
+                .catch(e=>e.message);
+        }""")
+        expect(activity).to_contain_text("Экспортируем CSV")
+        expect(activity).to_be_in_viewport(ratio=1)
+        expect(back).to_be_focused()
+        self.assertTrue(activity.evaluate("""el => {
+            const r = el.getBoundingClientRect();
+            const header = document.querySelector('#sharedHeader .app-header');
+            const tabs = document.querySelectorAll('#managementTabs button,#backBtn');
+            return r.height >= 30 && r.width >= 250 &&
+                r.top >= header.getBoundingClientRect().bottom &&
+                Array.from(tabs).filter(t=>t.offsetHeight).every(t=>t.getBoundingClientRect().top>=r.bottom) &&
+                getComputedStyle(el.querySelector('.app-activity-spinner')).animationName==='none';
+        }"""))
+        page.evaluate("delayed.reference_summary_csv.reject(Error('synthetic failure'))")
+        self.assertEqual(page.evaluate("writing"), "synthetic failure")
+        expect(activity).to_contain_text("Рассчитываем состав работ")
+        expect(activity).to_be_in_viewport()
+        page.evaluate("delayed.native_daily_structure.resolve([]);reading")
+        expect(activity).to_be_hidden()
+        expect(back).to_be_focused()
+
+    def test_activity_tracks_refresh_and_waits_for_cancelled_graph(self):
+        self.open()
+        page = self.page
+        activity = page.locator("#appActivity")
+        page.evaluate("""() => {
+            const original = __TAURI__.core.invoke;
+            window.holds = {};
+            __TAURI__.core.invoke = async (name, args) => {
+                if (name === 'shared_workspace_sync') {
+                    await new Promise(resolve=>holds.finishSync=resolve);
+                }
+                if (name === 'native_daily_analysis_trends') {
+                    args.control.onmessage('cancel-test-chart');
+                    await new Promise(resolve=>holds.finishChart=resolve);
+                    throw Error('cancelled');
+                }
+                return original(name,args);
+            };
+            document.querySelector('#sharedWorkspaceRetry').click();
+        }""")
+        expect(activity).to_contain_text("Обновляем данные общей базы")
+        expect(activity).to_be_in_viewport()
+        page.evaluate("holds.finishSync()")
+        expect(activity).to_be_hidden()
+        page.evaluate("""() => {
+            holds.controller=new AbortController();
+            holds.chart=desktopAPI.nativeDailyAnalysisTrends({},holds.controller.signal)
+                .catch(e=>e.message);
+        }""")
+        expect(activity).to_contain_text("график")
+        expect(activity).to_be_in_viewport()
+        page.evaluate("holds.controller.abort()")
+        page.wait_for_function("fixture.cancellations.includes('cancel-test-chart')")
+        expect(activity).to_be_visible()
+        page.evaluate("holds.finishChart()")
+        self.assertEqual(page.evaluate("holds.chart"), "cancelled")
+        expect(activity).to_be_hidden()
+
+    def test_analytics_explanations_follow_filters(self):
+        self.open()
+        page = self.page
+        for panel, text in [
+            ("structurePanel", "Доля каждой услуги"),
+            ("usualPanel", "Сравнение выбранных работ"),
+            ("regularityPanel", "Частота показывает"),
+        ]:
+            page.evaluate("key=>referenceDesktop.openPanel(key)", panel)
+            settings = page.locator("#" + panel + " .detail-settings")
+            fields = settings.locator(".extended-filters")
+            note = settings.locator("p.muted", has_text=text)
+            expect(note).to_be_visible()
+            expect(fields).to_have_attribute("aria-describedby", panel + "Explanation")
+            for width in (720, 1320):
+                page.set_viewport_size({"width": width, "height": 900})
+                above, below = fields.bounding_box(), note.bounding_box()
+                self.assertGreaterEqual(below["y"] - above["y"] - above["height"], 6)
+            if panel == "structurePanel":
+                fields.get_by_role("button", name="Топ-20").click()
+                expect(page.locator("#structureLimit")).to_have_value("20")
+            elif panel == "usualPanel":
+                fields.locator("#usualWindow8").click()
+                expect(page.locator("#usualWindow")).to_have_value("8")
+            else:
+                fields.locator("#regularityGap").fill("6")
+                fields.locator("#regularityGap").press("Tab")
+                expect(fields.locator("#regularityGap")).to_have_value("6")
 
     def test_dismissible_error_does_not_cover_back_in_management(self):
         self.open()

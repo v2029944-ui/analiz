@@ -552,7 +552,10 @@
         field.addEventListener('change',refresh);modes.addEventListener('click',refresh);
         wrap.prepend(node('span','Периодов для расчёта среднего')); guide.append(custom); refresh();
       }
-      settings.append(lead,fields);
+      lead.id=key+'Explanation';
+      fields.setAttribute('role','group');
+      fields.setAttribute('aria-describedby',lead.id);
+      settings.append(fields,lead);
       if(key==='regularityPanel')guide.querySelector('summary').textContent='Как определяется выполнение работы';
       if(guide)panel.append(guide);
       else panel.append(node('p','Группы и входящие в них работы не удваивают итог. Отсутствующий отчёт не считается нулём.','detail-footnote'));

@@ -1,7 +1,30 @@
 /* The active workspace is selected by Rust. Every data request captures its identity. */
 (function () {
   'use strict';
-  const raw = (name, args = {}) => window.__TAURI__.core.invoke(name, args);
+  // These requests bypass bridge.tracked. Report only their names, without
+  // changing IPC, locking or forwarding paths and workspace tokens to the UI.
+  const workspaceRequests = new Set();
+  function announceWorkspaceRequests() {
+    try {
+      window.dispatchEvent?.(new CustomEvent('workspace-activity-change', {
+        detail: [...workspaceRequests].map(item => item.name)
+      }));
+    } catch { /* An activity observer must not affect a database request. */ }
+  }
+  function raw(name, args = {}) {
+    if (!name.startsWith('shared_workspace_')) return window.__TAURI__.core.invoke(name, args);
+    return workspaceRequest(name, args);
+  }
+  async function workspaceRequest(name, args) {
+    const item = {name};
+    workspaceRequests.add(item);
+    announceWorkspaceRequests();
+    try { return await window.__TAURI__.core.invoke(name, args); }
+    finally {
+      workspaceRequests.delete(item);
+      announceWorkspaceRequests();
+    }
+  }
   let state = null, bootstrap = null, ready = false, timer = null, busy = false;
   let automaticCheck = null, statusRefresh = null, activationBackup = null;
   let transfer = null, renderedTransferPage = null;

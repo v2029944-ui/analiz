@@ -136,8 +136,38 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
        const field=document.getElementById(id);field.value=value;field.dispatchEvent(new Event('change'));
     }}""")
     picker = page.locator("#f32ImportSource")
-    expect(picker.locator("option[value=a]")).to_have_text("База A")
-    picker.select_option("a")
+    inspect = page.locator("#inspectFile")
+    expect(inspect).to_be_disabled()
+    expect(page.locator("#f32SourceHint")).to_have_text("Выберите источник отчёта")
+    expect(inspect).to_have_accessible_description("Проверка доступна после выбора источника отчёта.")
+    expect(picker).to_have_accessible_name("Источник отчёта")
+    expect(picker.get_by_role("radio")).to_have_count(2)
+    expect(picker.locator(":checked")).to_have_count(0)
+    first_source = picker.get_by_role("radio", name="База A")
+    expect(first_source).to_have_value("a")
+    first_source.focus()
+    first_source.press("Enter")
+    inspect.dispatch_event("click")
+    expect(page.locator(".upload-outcome:visible")).to_have_count(0)
+    assert not page.evaluate(
+        "partsFixture.calls.some(([name])=>name==='native_parts_import_preview')"
+    )
+    first_source.press("Space")
+    expect(first_source).to_be_checked()
+    first_source.press("ArrowRight")
+    expect(picker.locator("input[value=b]")).to_be_checked()
+    expect(picker.locator(":checked")).to_have_count(1)
+    picker.locator("input[value=b]").press("ArrowLeft")
+    expect(first_source).to_be_checked()
+    expect(inspect).to_be_enabled()
+    expect(page.locator("#uploadSelectedBook")).to_contain_text("a.xlsx")
+    assert picker.bounding_box()["y"] < page.locator("#importType").bounding_box()["y"]
+    assert inspect.evaluate("""button => {
+        const previous = [...button.parentElement.children].filter(
+            e => e !== button && e.offsetHeight
+        ).at(-1);
+        return button.getBoundingClientRect().top - previous.getBoundingClientRect().bottom >= 10;
+    }""")
     page.evaluate("partsFixture.conflict=true")
     page.locator("#inspectFile").click()
     expect(page.locator("#unifiedImportStatus")).to_contain_text("без источника")
@@ -166,7 +196,7 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
         "field=>{field.value='2024-01-06';field.dispatchEvent(new Event('change'));}"
     )
     for source in ("a", "b"):
-        picker.select_option(source)
+        picker.locator(f'input[value="{source}"]').check()
         page.locator("#inspectFile").click()
         expect(page.locator("#unifiedImportStatus")).to_contain_text("без источника")
         expect(page.locator("#saveImport")).to_be_disabled()
@@ -177,7 +207,7 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     select_copy.click()
     expect(page.get_by_text("rest.xlsx", exact=True).first).to_be_visible()
     expect(page.locator("#saveImport")).to_be_disabled()
-    picker.select_option("a")
+    picker.locator("input[value=a]").check()
     page.locator("#importWeek").evaluate(
         "field=>{field.value='2024-01-07';field.dispatchEvent(new Event('change'));}"
     )
@@ -188,9 +218,9 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     expect(page.locator("#importPreview")).to_contain_text("Снятая работа")
     expect(page.locator("#importPreview")).to_contain_text("Вклады других источников сохранятся.")
     expect_import_heading(page, "Excel проверен")
-    picker.select_option("b")
+    picker.locator("input[value=b]").check()
     expect(page.locator("#saveImport")).to_be_disabled()
-    picker.select_option("a")
+    picker.locator("input[value=a]").check()
     page.locator("#inspectFile").click()
     page.locator("#replaceExisting").check()
     page.locator("#f32ImportOtherSource").check()
@@ -222,7 +252,7 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     page.evaluate("unifiedReports.openSource('/fixture/wide-invalid.xlsx')")
     expect(page.get_by_text("wide-invalid.xlsx", exact=True).first).to_be_visible()
     page.locator('#importLayoutChoices [data-layout="daily-wide"]').click()
-    picker.select_option("b")
+    picker.locator("input[value=b]").check()
     page.locator("#inspectFile").click()
     expect_import_heading(page, "Файл требует исправления")
     expect(page.locator("#unifiedWideManual")).to_have_attribute("open", "")
@@ -258,7 +288,7 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
 
     page.evaluate("unifiedReports.openSource('/fixture/wide-conflict.xlsx')")
     expect(page.get_by_text("wide-conflict.xlsx", exact=True).first).to_be_visible()
-    picker.select_option("a")
+    picker.locator("input[value=a]").check()
     page.locator("#inspectFile").click()
     page.get_by_role("button", name="Проверить замену за этот день").click()
     expect(page.locator("#importPreview")).to_contain_text(
@@ -321,6 +351,93 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
         "Prepared Chromium: legacy and wide day conflicts, replacement totals, optional copy, cancellation and confirmation passed"
     )
 
+    # A separate checkout can offer the same IDs. Exercise delayed and failed
+    # source reads before dispatching the first preview on this synthetic page.
+    retry_page = browser.new_page(viewport={"width": 720, "height": 530})
+    retry_page.route("https://desktop.local.test/**", serve)
+    retry_page.add_init_script(fixture + "\n" + extra)
+    retry_page.goto("https://desktop.local.test/")
+    retry_page.wait_for_function("window.appReady")
+    retry_page.evaluate("referenceDesktop.openPanel('upload')")
+    retry_page.evaluate("""() => {
+        const invoke = __TAURI__.core.invoke;
+        window.loads = 0;
+        window.hold = {};
+        __TAURI__.core.invoke = async (name, args) => {
+            if (name === 'native_parts_import_sources') {
+                loads++;
+                if (loads === 1) return new Promise(resolve => hold.release = resolve);
+                if (loads === 2) throw Error('offline');
+                if (loads === 3) return [
+                    {id:'a',name:'Подрядчик'}, {id:'b',name:'Собственные работы'},
+                    {id:'another-id',name:'Длинное название подразделения для проверки переноса текста'}
+                ];
+            }
+            if (name === 'native_parts_import_apply' || name === 'native_parts_import_preview') {
+                hold[name] = (hold[name] || 0) + 1;
+                if (hold[name] === 1) await new Promise(resolve => hold[name+'Done'] = resolve);
+            }
+            return invoke(name, args);
+        };
+    }""")
+    retry_page.evaluate("unifiedReports.openSource('/fixture/day.xlsx')")
+    retry_page.locator("#importType").select_option("day")
+    retry_page.locator('#importLayoutChoices [data-layout="legacy"]').click()
+    retry_page.evaluate("""() => {
+        const date = document.getElementById('importWeek');
+        date.value='2024-01-07';date.dispatchEvent(new Event('change'));
+    }""")
+    check = retry_page.locator("#inspectFile")
+    hint = retry_page.locator("#f32SourceHint")
+    choices = retry_page.locator("#f32ImportSource")
+    retry = retry_page.get_by_role("button", name="Повторить загрузку источников")
+    expect(hint).to_contain_text("Загружаем")
+    expect(check).to_be_disabled()
+    retry_page.evaluate("hold.release([])")
+    expect(hint).to_contain_text("нет доступных")
+    expect(check).to_be_disabled()
+    retry.click()
+    expect(hint).to_contain_text("Не удалось загрузить")
+    expect(hint).to_contain_text("offline")
+    expect(check).to_be_disabled()
+    expect(retry_page.locator(".upload-outcome:visible")).to_have_count(0)
+    retry.click()
+    expect(choices.get_by_role("radio")).to_have_count(3)
+    expect(choices.locator("input:checked")).to_have_count(0)
+    expect(check).to_be_disabled()
+    choices.get_by_role("radio", name="Длинное название", exact=False).check()
+    expect(choices.locator("input:checked")).to_have_value("another-id")
+    choices.locator("input[value=b]").check()
+    expect(check).to_be_enabled()
+    assert retry_page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert retry_page.locator("#importLayoutChoices button").evaluate_all("""buttons =>
+        buttons.every(b => b.querySelector(".upload-layout-diagram").getBoundingClientRect().top
+            >= b.firstElementChild.getBoundingClientRect().bottom)
+    """)
+    check.click()
+    check.dispatch_event("click")
+    activity = retry_page.locator("#appActivity")
+    expect(activity).to_contain_text("Проверяем Excel")
+    expect(activity).to_be_in_viewport()
+    assert retry_page.evaluate("hold.native_parts_import_preview") == 1
+    retry_page.evaluate("hold.native_parts_import_previewDone()")
+    expect_import_heading(retry_page, "Excel проверен")
+    retry_page.locator("#replaceExisting").check()
+    retry_page.locator("#f32ImportOtherSource").check()
+    write = retry_page.locator("#saveImport")
+    write.click()
+    write.dispatch_event("click")
+    expect(activity).to_contain_text("Импортируем отчёты Excel")
+    expect(activity).to_be_in_viewport()
+    assert retry_page.evaluate("hold.native_parts_import_apply") == 1
+    retry_page.evaluate("hold.native_parts_import_applyDone()")
+    expect(retry_page.get_by_role("heading", name="Отчёты сохранены")).to_be_visible()
+    expect(activity).to_be_hidden()
+    assert retry_page.evaluate("""partsFixture.calls
+        .filter(([cmd])=>cmd==='native_parts_import_apply')
+        .map(([,args])=>[args.sourceId, args.source])""") == [["b", "/fixture/day.xlsx"]]
+    retry_page.close()
+
     local = browser.new_page(viewport={"width": 1360, "height": 900})
     local.route("https://desktop.local.test/**", serve)
     local.add_init_script(
@@ -341,7 +458,7 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     local.evaluate("""() => { for (const [id,value] of [['importFormat','legacy'],['importType','day'],['importWeek','2024-01-06']]) {
        const field=document.getElementById(id);field.value=value;field.dispatchEvent(new Event('change'));
     }}""")
-    local.locator("#f32ImportSource").select_option("a")
+    local.locator("#f32ImportSource input[value=a]").check()
     local.locator("#inspectFile").click()
     local.get_by_role("button", name="Проверить замену за этот день").click()
     expect(
