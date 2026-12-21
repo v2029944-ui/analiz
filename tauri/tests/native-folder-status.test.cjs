@@ -29,7 +29,7 @@ function mount(options={}){
       calls.push('choose');
       return options.choice===undefined?{folder:'C:/Excel'}:options.choice;
     },
-    onFilesChanged:(callback)=>{onChanged=callback;return ()=>{unsubscribed=true;};}
+    onFilesChanged:(callback,settings)=>{options.subscription?.(settings);onChanged=callback;return ()=>{unsubscribed=true;};}
   };
   const window={
     unifiedReports:{openSource:source=>calls.push({kind:'inspect',source})},
@@ -319,12 +319,18 @@ test('a page choice takes effect while the same Excel folder is being scanned',a
 
 test('A/B subscribes only after explicit enable and stops on pause',async()=>{
  let enabled=false;
- const panel=mount({workspace:{state:{parts_only:true}},autoImport:{isEnabled:()=>enabled,updateSnapshot:()=>{}}});
+ const subscriptions=[];
+ const panel=mount({workspace:{state:{parts_only:true}},subscription:s=>subscriptions.push(s.reconcileInitial),
+  autoImport:{isEnabled:()=>enabled,updateSnapshot:()=>{}}});
  await panel.window.nativeFolderReady;
  panel.onChanged();assert.deepEqual(panel.calls,['list']);
+ assert.deepEqual(subscriptions,[]);
  enabled=true;panel.window.onFolderImportStatus();panel.onChanged();
+ assert.deepEqual(subscriptions,[true]);
  await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(panel.calls,['list','list']);
  enabled=false;panel.window.onFolderImportStatus();assert.equal(panel.isUnsubscribed(),true);
  panel.onChanged();assert.equal(panel.calls.length,2);
+ enabled=true;panel.window.onFolderImportStatus();panel.window.onFolderImportStatus();
+ assert.deepEqual(subscriptions,[true,true]);
 });

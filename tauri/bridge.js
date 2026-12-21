@@ -557,8 +557,9 @@
     nativeSetRuleChecked:(name,rule,revision,folder,signature)=>tracked(
       'native_set_rule_checked',{name,rule,revision,folder,signature},'saves'),
     openDataFolder:()=>invoke('open_data_folder'),
-    // The webview checks the folder while the program is open. It rescans at startup.
-    onFilesChanged:handler=>{
+    // After a Preview opt-in the native enable scan predates this baseline.
+    // Notify once for that gap, then only on changes or recovery.
+    onFilesChanged:(handler,{reconcileInitial=false}={})=>{
       let previous=null,hadError=false,active=true,busy=false;
       const poll=async()=>{
         if(!active||busy)return;
@@ -572,7 +573,7 @@
             result.folder,
             result.files.map(file=>[file.name,file.signature,file.nativeSignature])
           ]);
-          const changed=previous!==null && fingerprint!==previous;
+          const changed=previous===null?reconcileInitial:fingerprint!==previous;
           const recovered=hadError;
           previous=fingerprint;
           hadError=false;

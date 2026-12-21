@@ -38,16 +38,38 @@ def install(package, dest, expected):
     subprocess.run([package, "/S", f"/D={dest}"], check=True, timeout=180)
 
 
-def open_preview(pw, exe, database, version):
+def browser_environment(root):
+    # The ordinary install / Preview 5 checks on this runner already used
+    # the default WebView2 browser. Keep one fresh persistent profile for the
+    # complete 6 -> 7 path, including both restarts, and never attach to it
+    # from the preceding tests. SQLite still lives in the real Preview folder.
+    profile = root / "upgrade-webview"
+    profile.mkdir()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    # Only the test process gets a loopback debugging port. No test build,
-    # overridden channel, injected update response or substituted verifier.
-    env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=(
-        f"--remote-debugging-address=127.0.0.1 --remote-debugging-port={port}"))
+    return port, dict(
+        os.environ,
+        WEBVIEW2_USER_DATA_FOLDER=str(profile),
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=(
+            f"--remote-debugging-address=127.0.0.1 --remote-debugging-port={port}"
+        ),
+    )
+
+
+def open_preview(pw, exe, database, version, browser_env):
+    port, env = browser_env
     process = subprocess.Popen([exe], cwd=exe.parent, env=env)
-    browser = connection(pw, port, process)
+    try:
+        browser = connection(pw, port, process)
+    except TimeoutError:
+        # Facts about this synthetic test only, no environment or command lines.
+        print("No page for", version, "profile initialized:",
+              any(Path(env["WEBVIEW2_USER_DATA_FOLDER"]).iterdir()),
+              "listening:", powershell(
+                  f"[bool](Get-NetTCPConnection -State Listen -LocalPort {port} "
+                  "-ErrorAction SilentlyContinue)"), flush=True)
+        raise
     page = wait_for_webview_page(browser)
     wait_for_app_state(page, "window.appReady && window.sharedWorkspace?.state", "Preview startup")
     page.evaluate("window.appReady")
@@ -128,8 +150,9 @@ def main():
                     "--output", previous, f"https://github.com/{REPO}/releases/download/tauri-preview-v{PREVIOUS}/{FILE}"],
                    check=True)
     install(previous, dest, PIN)
+    browser_env = browser_environment(root)
     with sync_playwright() as pw:
-        process, page = open_preview(pw, exe, db, PREVIOUS)
+        process, page = open_preview(pw, exe, db, PREVIOUS, browser_env)
         before = seed(page, root)
         original_hash = digest(exe)
         if channel:
@@ -157,7 +180,7 @@ def main():
         assert installed != original_hash
         if channel:
             assert installed == os.environ["EXPECTED_APP_HASH"].lower()
-        process, page = open_preview(pw, exe, db, version)
+        process, page = open_preview(pw, exe, db, version, browser_env)
         verify(page, before)
         if channel:
             page.locator("#checkAppUpdate").click()

@@ -282,7 +282,7 @@ function syncWatching(){
     if(!closed&&(!partsOnly()||autoEnabled())){
       report('Состав папки изменился. Проверьте файлы перед импортом.');void load();
     }
-  });
+  },{reconcileInitial:partsOnly()});
   stopWatching=typeof stop==='function'?stop:()=>{};
 }
 window.addEventListener?.('native-folder-import-status',()=>{refreshImportStatus();syncWatching();});
