@@ -676,6 +676,21 @@ class PeriodDynamics(unittest.TestCase):
                     gap = content.bounding_box()["y"] - box["y"] - box["height"]
                     self.assertAlmostEqual(gap, 12, delta=1)
 
+    def test_dynamics_group_captions_share_a_baseline(self):
+        self.view.click()
+        self.panel.get_by_role("group", name="Линии", exact=True).get_by_role(
+            "button", name="Подразделения"
+        ).click()
+        expect(self.panel.get_by_label("Состав показателя")).to_be_visible()
+        captions = self.panel.locator(
+            ".period-dynamics-settings :is(.analysis-choice-caption,legend):visible"
+        ).evaluate_all("""nodes=>nodes.map(n=>{
+          const r=n.getBoundingClientRect();return [r.top,r.bottom];
+        })""")
+        self.assertEqual(len(captions), 4)
+        for edge in zip(*captions):
+            self.assertLessEqual(max(edge) - min(edge), 1, captions)
+
     def test_comparison_paths_legends_csv_print_widths_and_return_to_totals(self):
         expect(self.totals).to_have_attribute("aria-pressed", "true")
         expect(self.panel.locator("#comparisonTable table").first).to_be_visible()

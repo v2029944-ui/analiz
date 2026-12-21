@@ -239,7 +239,7 @@ test('empty explicit sheet selection cannot silently become automatic import',as
  await ui.nodes.inspectFile.click();assert.equal(reads,0);assert.match(ui.nodes.unifiedImportStatus.textContent,/лист/);
 });
 test('twelve canonical calendar months, leap days, close day/month restores focus',async()=>{
- const ui=mount();await ui.refresh();assert.equal(ui.nodes.reportCalendar.children.length,12);const feb=ui.nodes.reportCalendar.children[1];await feb.click();const buttons=ui.nodes.calendarDetails.querySelectorAll('button');assert.equal(buttons.length,30);const day=buttons.at(-1);await day.click();await flush();let all=ui.nodes.calendarDetails.querySelectorAll('button');const closeDay=all.find(b=>b.textContent==='Закрыть подробности дня');assert.equal(day.attrs['aria-expanded'],'true');assert.equal(day.attrs['aria-controls'],'calendarDayDetails');assert.equal(closeDay.parentElement.children[0].focused,true);await closeDay.click();assert.equal(day.attrs['aria-expanded'],'false');assert.equal(day.focused,true);await buttons[0].click();assert.equal(feb.focused,true);assert.equal(ui.nodes.calendarDetails.children.length,0);
+ const ui=mount();await ui.refresh();assert.equal(ui.nodes.reportCalendar.children.length,12);const feb=ui.nodes.reportCalendar.children[1];await feb.click();const buttons=ui.nodes.calendarDetails.querySelectorAll('button');assert.equal(buttons.length,30);const day=buttons.at(-1);await day.click();await flush();let all=ui.nodes.calendarDetails.querySelectorAll('button');const closeDay=all.find(b=>b.textContent==='Закрыть подробности дня');assert.equal(day.attrs['aria-expanded'],'true');assert.equal(day.attrs['aria-controls'],'calendarDayDetails');assert.equal(closeDay.parentElement.children[0].focused,true);assert.match(closeDay.parentElement.children[0].textContent,/^29\.02\.\d{4}$/);assert.ok(day.attrs['aria-label'].startsWith(closeDay.parentElement.children[0].textContent+':'));await closeDay.click();assert.equal(day.attrs['aria-expanded'],'false');assert.equal(day.focused,true);await buttons[0].click();assert.equal(feb.focused,true);assert.equal(ui.nodes.calendarDetails.children.length,0);
 });
 test('day details distinguish known amounts from the complete source total',async()=>{
  const ui=mount({
@@ -252,7 +252,7 @@ test('day details distinguish known amounts from the complete source total',asyn
  });
  await ui.window.unifiedReports.openView('calendar');
  await ui.nodes.reportCalendar.children[0].click();
- const day=ui.nodes.calendarDetails.querySelectorAll('button').find(n=>n.attrs['aria-label']?.includes('-01-05:'));
+ const day=ui.nodes.calendarDetails.querySelectorAll('button').find(n=>n.attrs['aria-label']?.startsWith('05.01.'));
  assert.match(text(day),/Изв. сум.: 355.5/);
  await day.click();
  assert.match(text(ui.nodes.calendarDetails),/Количество: 4 · Известная сумма: 355.5/);
@@ -312,7 +312,7 @@ test('calendar shows source discrepancies as warnings and opens the day with its
  await jan.click();
  const calendar=ui.nodes.calendarDetails;
  assert.equal(orgReads.length,0);
- const day=calendar.querySelectorAll('button').find(item=>item.attrs['aria-label']?.includes('-01-05:'));
+ const day=calendar.querySelectorAll('button').find(item=>item.attrs['aria-label']?.startsWith('05.01.'));
  assert.match(day.className,/calendar-warn/);
  await day.click();await flush();
  const detail=calendar.querySelectorAll('*').find(item=>item.className==='calendar-day-details');
@@ -322,7 +322,7 @@ test('calendar shows source discrepancies as warnings and opens the day with its
  assert.ok(detail.querySelectorAll('*').every(item=>!item.scrollWindow));
  assert.deepEqual(orgReads,[[1,'jan',0,50]]);
  await feb.click();
- const invalid=calendar.querySelectorAll('button').find(item=>item.attrs['aria-label']?.includes('-02-05:'));
+ const invalid=calendar.querySelectorAll('button').find(item=>item.attrs['aria-label']?.startsWith('05.02.'));
  assert.match(invalid.className,/calendar-error/);
 });
 test('F-32 calendar distinguishes combined, source, and unavailable quality',async()=>{
@@ -367,12 +367,12 @@ test('F-32 calendar distinguishes combined, source, and unavailable quality',asy
  assert.doesNotMatch(text(may),/Замечания|Ошибки/);
  assert.match(text(nodes.calendarRange.parentElement),/Дневные итоги: 5.*Качество — по всем подразделениям базы/);
  await feb.click();
- const bad=nodes.calendarDetails.querySelectorAll('button').find(b=>b.attrs['aria-label']?.includes('-02-05:'));
+ const bad=nodes.calendarDetails.querySelectorAll('button').find(b=>b.attrs['aria-label']?.startsWith('05.02.'));
  assert.match(bad.attrs['aria-label'],/Ошибка в дневных данных по базе/);
  await bad.click();
  assert.match(text(nodes.calendarDetails),/Дневной отчёт сохранён по базе.*Пригодных данных по выбранным подразделениям нет/);
  await apr.click();
- const outside=nodes.calendarDetails.querySelectorAll('button').find(b=>b.attrs['aria-label']?.includes('-04-05:'));
+ const outside=nodes.calendarDetails.querySelectorAll('button').find(b=>b.attrs['aria-label']?.startsWith('05.04.'));
  assert.match(outside.attrs['aria-label'],/Нет данных по выбранным подразделениям/);
  assert.doesNotMatch(outside.className,/calendar-error/);
  select('a');await flush();
@@ -381,14 +381,14 @@ test('F-32 calendar distinguishes combined, source, and unavailable quality',asy
  assert.match(af.className,/calendar-missing/);
  assert.match(text(nodes.calendarRange.parentElement),/Дневные итоги: 0.*Качество — по выбранному источнику/);
  await am.click();
- const zero=nodes.calendarDetails.querySelectorAll('button').find(b=>b.attrs['aria-label']?.includes('-03-11:'));
+ const zero=nodes.calendarDetails.querySelectorAll('button').find(b=>b.attrs['aria-label']?.startsWith('11.03.'));
  assert.match(zero.attrs['aria-label'],/Нулевые итоги/);
  const june=nodes.reportCalendar.children[5],july=nodes.reportCalendar.children[6];
  assert.match(text(june),/Качество не подтверждено/);
  assert.match(text(july),/Есть замечания по источнику/);
  assert.doesNotMatch(text(july),/по базе/);
  await july.click();
- const warned=nodes.calendarDetails.querySelectorAll('button').find(b=>b.attrs['aria-label']?.includes('-07-05:'));
+ const warned=nodes.calendarDetails.querySelectorAll('button').find(b=>b.attrs['aria-label']?.startsWith('05.07.'));
  assert.match(warned.attrs['aria-label'],/Есть замечания по источнику/);
  select('b');await flush();
  assert.ok(nodes.reportCalendar.children.every(m=>m.className.includes('calendar-missing')));

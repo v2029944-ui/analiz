@@ -1241,7 +1241,7 @@ def _check_calendar_detail_focus(page, month, leap, detail):
     detail.get_by_role("button", name="Закрыть подробности дня", exact=True).focus()
     page.keyboard.press("Escape")
     expect(leap).to_be_focused()
-    expect(detail.get_by_role("heading", name="2024-02-29", exact=True)).to_have_count(
+    expect(detail.get_by_role("heading", name="29.02.2024", exact=True)).to_have_count(
         0
     )
     page.keyboard.press("Escape")
@@ -1253,16 +1253,16 @@ def _check_calendar_detail_focus(page, month, leap, detail):
 def _check_leap_day_details(page, snapshot):
     month = page.locator('#reportCalendar [data-month="2024-02"]')
     month.click()
-    leap = page.locator('#calendarDetails .calendar-day[aria-label^="2024-02-29:"]')
+    leap = page.locator('#calendarDetails .calendar-day[aria-label^="29.02.2024:"]')
     assert page.locator("#calendarDetails .calendar-day").count() == 29
     assert leap.count() == 1
     assert "Дней: 29 · Пропусков: 0" in page.locator("#calendarDetails").inner_text()
     leap.click()
     detail = page.locator("#calendarDetails .calendar-day-details")
-    assert detail.get_by_role("heading", name="2024-02-29", exact=True).is_visible()
+    assert detail.get_by_role("heading", name="29.02.2024", exact=True).is_visible()
     detail.locator(".calendar-source").wait_for()
     assert detail.locator(".calendar-source").count() == 1
-    assert "2024-02-29" in detail.locator(".calendar-source strong").inner_text()
+    assert "29.02.2024" in detail.locator(".calendar-source strong").inner_text()
     expect(
         detail.get_by_role("heading", name="Подразделения", exact=True)
     ).to_be_visible()

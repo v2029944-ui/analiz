@@ -772,7 +772,7 @@ function init(showConfirmation){
     selectedDay?.setAttribute('aria-expanded','false');
     selectedDay=b;
     b.setAttribute('aria-expanded','true');
-    const heading=el('div',undefined,'calendar-day-heading'),title=el('h4',date);
+    const heading=el('div',undefined,'calendar-day-heading'),title=el('h4',displayDate(date));
     title.tabIndex=-1;
     heading.append(title,button('Закрыть подробности дня',()=>{
      detail.replaceChildren();b.setAttribute('aria-expanded','false');selectedDay=null;b.focus();
@@ -793,7 +793,7 @@ function init(showConfirmation){
    b.append(el('strong',d),el('small',kind==='error'?(combined?'Ошибка по базе':'Ошибка'):zero?'Ноль':
     {missing:'Нет отчёта',warn:scoped&&warned?(combined?'Замечания по базе':'Замечания по источнику'):
      unknownQuality?'Качество не подтверждено':outsideSelection?'Нет данных':complete?'Замечания':'Неполнота',complete:'Есть данные'}[kind]));
-   b.setAttribute('aria-label',date+': '+(zero?'Нулевые итоги. ':'')+label);
+   b.setAttribute('aria-label',displayDate(date)+': '+(zero?'Нулевые итоги. ':'')+label);
    if(exists)b.append(el('small',(partialCount?'Изв. кол.: ':'Кол.: ')+UI.fmt(totals?.count,'count')),el('small',(partialAmount?'Изв. сум.: ':'Сум.: ')+UI.fmt(totals?.amount,'amount')));grid.append(b);
   }
   root.append(grid,detail);

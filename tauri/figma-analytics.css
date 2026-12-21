@@ -415,6 +415,7 @@
 #refNative #comparison .detail-comparison-options,
 #refNative #usualPanel .extended-filters > fieldset:has(#usualMetrics) {padding:0;border:0}
 #refNative #usualPanel .extended-filters > fieldset:has(#usualMetrics) > legend,
+#refNative #comparison .period-dynamics-choice > legend,
 #refNative #comparison .detail-comparison-options > legend {
   margin:0 0 var(--field-gap);padding:0;font-size:var(--figma-label-size);line-height:var(--label-leading);
 }
@@ -516,6 +517,7 @@
 #refNative #comparison .period-dynamics-choice {
  border:0;padding:0;margin:0;min-width:0;max-width:100%;flex:0 1 auto
 }
+#refNative #comparison .period-dynamics-choice > legend {font-weight:600}
 #refNative #comparison .period-dynamics-choice .sel {width:100%;max-width:100%}
 #refNative #comparison .period-dynamics {
  display:grid;grid-template-columns:minmax(0,1fr);gap:var(--figma-gap-sm);min-width:0;max-width:100%
