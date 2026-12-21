@@ -37,7 +37,7 @@ test('Windows verification keeps native tests and packaging mandatory on cold ru
     assert.doesNotMatch(block, /needs: quick-checks/);
     assert.match(block, /fail-fast: false/);
     assert.match(block, /cache-on-failure: false/);
-    assert.match(block, /prefix-key: .*pull_request.number.*matrix.lane.*Cargo.lock/);
+    assert.match(block, /prefix-key: .*runner\.os.*runner\.arch.*matrix\.lane.*Cargo\.lock/);
     assert.match(block, /timeout-minutes: 65\b/);
   }
   for (const crate of ['src-tauri', 'import-core', 'storage-core']) {
@@ -68,7 +68,69 @@ test('Windows verification keeps native tests and packaging mandatory on cold ru
   assert.match(gate, /"\$REVIEW" == passed \|\| "\$REVIEW" == initial .*exit 1/);
 });
 
-const {gate, receipt, required, outcomes, preview, checkTests} = require('./windows-ci.cjs');
+const {gate, receipt, required, outcomes, preview, checkTests, checkAppReports} = require('./windows-ci.cjs');
+
+test('a larger Rust report cannot replace or contaminate the other crate log', () => {
+  const log = (marker, n) => [marker, ...Array.from({length: n - 1}, (_, i) => 'fixture::' + i)]
+    .map(id => 'test ' + id + ' ... ok').join('\n');
+  const app = log('storage::activation::personal_switch::tests::rejects_wrong_version_even_with_matching_digest_and_no_fallback_on_missing_live', 645);
+  const xlsx = log('catalog_detects_four_layouts_skips_reports_and_deduplicates', 68);
+  const verify = (a, b) => checkAppReports(crate => ({'src-tauri': a, 'import-core': b})[crate]);
+  verify(app, xlsx);
+  assert.throws(() => verify(app, app), /Missing suite marker/);
+  assert.throws(() => verify(app, app + '\n' + xlsx.split('\n')[0]), /Mixed Rust reports/);
+  assert.throws(() => verify(app, xlsx + '\ntest unexpected ... FAILED'), /FAILED/);
+  for (const broken of ['', xlsx.slice(0, xlsx.lastIndexOf('\n'))]) assert.throws(() => verify(app, broken));
+  assert.throws(() => verify(app.slice(0, app.lastIndexOf('\n')), xlsx));
+});
+
+test('only main pushes populate dependency caches, never a PR, signed or manual run', () => {
+  const caches = steps.filter(s => s.includes('uses: Swatinem/rust-cache@'));
+  assert.equal(caches.length, 2);
+  const push = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+  const pr = "github.event_name == 'pull_request' && github.base_ref == 'main'";
+  for (const step of caches) {
+    const field = key => {
+      const matches = step.split(/\r?\n/).map(s => s.trim()).filter(s => s.startsWith(key + ':'));
+      assert.equal(matches.length, 1, key);
+      return matches[0].slice(key.length + 1).trim();
+    };
+    assert.equal(field('if'), '(' + push + ') || (' + pr + ')');
+    assert.equal(field('save-if'), '${{ ' + push + ' }}');
+    for (const flag of ['cache-on-failure', 'cache-bin', 'cache-all-crates', 'cache-workspace-crates']) {
+      assert.equal(field(flag), 'false', flag);
+    }
+    const key = field('prefix-key');
+    assert.doesNotMatch(key, /github\.|run_id|pull_request/);
+    assert.match(key, /runner\.os.*runner\.arch.*matrix\.lane.*hashFiles\(/);
+    for (const file of ['tauri/*/Cargo.lock', 'tauri/*/Cargo.toml', '**/.cargo/config*',
+      '**/rust-toolchain*', 'tauri/package*.json', 'tauri/src-tauri/tauri*.json',
+      '.github/workflows/tauri-windows.yml']) assert.ok(key.includes("'" + file + "'"), file);
+    assert.doesNotMatch(step, /cache-directories:|shared-key:|continue-on-error:/);
+  }
+  assert.doesNotMatch(workflow, /cache-hit|cache_hit/);
+});
+
+test('app and import reuse only the target directory and require independent successful reports', () => {
+  const app = steps.find(s => s.includes('id: app_tests'));
+  const imp = steps.find(s => s.includes('id: import_tests'));
+  assert.ok(app && imp && steps.indexOf(app) < steps.indexOf(imp));
+  assert.match(app, /--manifest-path tauri\/src-tauri\/Cargo.toml \| Tee-Object[^\n]+src-tauri\.log/);
+  assert.match(imp, /--manifest-path tauri\/import-core\/Cargo.toml --target-dir tauri\/src-tauri\/target \| Tee-Object[^\n]+import-core\.log/);
+  for (const step of [app, imp]) {
+    assert.match(step, /if: matrix.lane == 'app'\r?\n/);
+    assert.match(step, /cargo test --locked /);
+    assert.match(step, /if \(\$LASTEXITCODE\) \{ throw/);
+  }
+  const success = {outcome: 'success', conclusion: 'success'};
+  const ids = required('app', {});
+  const done = {prepare: success, app_tests: success, import_tests: success};
+  outcomes(ids, done);
+  for (const id of ['app_tests', 'import_tests']) {
+    assert.throws(() => outcomes(ids, {...done, [id]: undefined}));
+    assert.throws(() => outcomes(ids, {...done, [id]: {outcome: 'failure', conclusion: 'success'}}));
+  }
+});
 const env = {
   GITHUB_SHA: 'a'.repeat(40), GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2',
   GITHUB_EVENT_NAME: 'pull_request', GITHUB_REPOSITORY: 'synthetic/example', MODE: 'compare',
@@ -144,11 +206,18 @@ test('failed, empty and duplicated test sets cannot be masked by a total', () =>
     'Windows verification keeps native tests and packaging mandatory on cold runners',
     'remote workflow actions resolve to immutable commits',
     'all eight receipts have real producers and the reusable workflows forward them',
+    'a larger Rust report cannot replace or contaminate the other crate log',
+    'only main pushes populate dependency caches, never a PR, signed or manual run',
+    'app and import reuse only the target directory and require independent successful reports',
   ];
-  const spec = () => names.map(id => '✔ ' + id + ' (1ms)').join('\n') + '\nℹ tests 4\nℹ pass 4';
-  checkTests(spec(), 4, 'node');
+  const spec = () => names.map(id => '✔ ' + id + ' (1ms)').join('\n') + '\nℹ tests 7\nℹ pass 7';
+  checkTests(spec(), 7, 'node');
+  const saved = names[4];
+  names[4] = 'unrelated test';
+  assert.throws(() => checkTests(spec(), 7, 'node'));
+  names[4] = saved;
   names[2] = names[0];
-  assert.throws(() => checkTests(spec(), 4, 'node'));
+  assert.throws(() => checkTests(spec(), 7, 'node'));
   assert.throws(() => checkTests('ℹ tests 0\nℹ pass 0', 1, 'node'));
   assert.throws(() => checkTests('ℹ tests 2\nℹ pass 1', 2, 'node'));
   assert.throws(() => checkTests('test_x (suite.x) ... ok\ntest_x (suite.x) ... ok', 2, 'python'));

@@ -135,6 +135,8 @@ function renderer(env) {
   }
 }
 
+const rustMinimum = {'src-tauri': 645, 'import-core': 68, 'storage-core': 628};
+
 function checkTests(log, minimum, kind) {
   // Compare distinct test IDs within one crate, not across overlapping suites.
   const clean = log.replace(/\x1b\[[0-9;]*m/g, '');
@@ -149,6 +151,9 @@ function checkTests(log, minimum, kind) {
       'Windows verification keeps native tests and packaging mandatory on cold runners',
       'remote workflow actions resolve to immutable commits',
       'all eight receipts have real producers and the reusable workflows forward them',
+      'a larger Rust report cannot replace or contaminate the other crate log',
+      'only main pushes populate dependency caches, never a PR, signed or manual run',
+      'app and import reuse only the target directory and require independent successful reports',
     ];
     if (kind === 'renderer') mandatory.push('allows code and synthetic test fixtures',
       'rejects sensitive and distributable files', 'validates exact SHA strings');
@@ -163,6 +168,7 @@ function checkTests(log, minimum, kind) {
   assert.ok(ids.length >= minimum, 'Missing ' + kind + ' tests');
   if (kind === 'python') assert.doesNotMatch(clean, /\.\.\. skipped|OK \(skipped=/);
   if (kind === 'rust') {
+    assert.doesNotMatch(clean, /^test (?:\S+ \.\.\. FAILED|result: FAILED)\b/m);
     const ignored = [...clean.matchAll(/^test (\S+) \.\.\. ignored/gm)].map(match => match[1]);
     const allowed = [
       'storage::analytics::workspace::benchmark::seven_day_workspace_scaling',
@@ -172,6 +178,19 @@ function checkTests(log, minimum, kind) {
     for (const id of ignored) assert.ok(allowed.includes(id), 'Unexpected ignored test: ' + id);
   }
   assert.equal(new Set(ids).size, ids.length, 'Duplicate ' + kind + ' test');
+  return ids;
+}
+
+// Both suites can use one Cargo target. A large app log must not stand in
+// for import-core, even if the same report is captured with different timing.
+function checkAppReports(read) {
+  const app = 'storage::activation::personal_switch::tests::rejects_wrong_version_even_with_matching_digest_and_no_fallback_on_missing_live';
+  const xlsx = 'catalog_detects_four_layouts_skips_reports_and_deduplicates';
+  for (const [crate, marker, foreign] of [['src-tauri', app, xlsx], ['import-core', xlsx, app]]) {
+    const ids = checkTests(read(crate), rustMinimum[crate], 'rust');
+    assert.ok(ids.includes(marker), 'Missing suite marker for ' + crate);
+    assert.ok(!ids.includes(foreign), 'Mixed Rust reports for ' + crate);
+  }
 }
 
 function installers(env) {
@@ -191,11 +210,11 @@ function verify(lane, env, steps) {
   outcomes(required(lane, env), steps);
   if (lane === 'renderer') return renderer(env);
   if (lane === 'installed') return installedPreview(env);
+  if (lane === 'app') return checkAppReports(crate => text(env.RUNNER_TEMP + '/' + crate + '.log'));
   const crates = lane.endsWith('storage') ? ['storage-core'] : ['import-core', 'src-tauri'];
-  if (lane.startsWith('coverage_') || lane === 'app' || lane === 'storage') {
+  if (lane.startsWith('coverage_') || lane === 'storage') {
     for (const crate of crates) {
-      const floor = {'src-tauri': 645, 'import-core': 68, 'storage-core': 628}[crate];
-      checkTests(text(env.RUNNER_TEMP + '/' + crate + '.log'), floor, 'rust');
+      checkTests(text(env.RUNNER_TEMP + '/' + crate + '.log'), rustMinimum[crate], 'rust');
       if (!lane.startsWith('coverage_')) continue;
       const report = json('coverage-results/' + crate + '/coverage.json');
       assert.equal(report.crate, crate);
@@ -252,4 +271,4 @@ function main(env, lane) {
 }
 
 if (require.main === module) main(process.env, process.argv[2]);
-module.exports = {gate, receipt, required, outcomes, preview, checkTests};
+module.exports = {gate, receipt, required, outcomes, preview, checkTests, checkAppReports};
