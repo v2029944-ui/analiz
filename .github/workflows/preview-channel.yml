@@ -12,7 +12,7 @@ jobs:
   published-upgrade:
     if: github.ref == 'refs/heads/main' && github.repository == 'v2029944-ui/analiz'
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 25
     env:
       PYTHONUTF8: '1'
       TEST_CHANNEL: '1'
@@ -21,6 +21,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: "1.100.0"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'

@@ -1541,3 +1541,122 @@ fn personal_source_rename_preserves_parts_and_rejects_old_context() {
         })
         .unwrap();
 }
+
+#[test]
+fn preview_upgrade_two_books_and_settings() {
+    // Never open an installed database in a test. The Windows smoke test
+    // passes only a synthetic SQLite backup through its temporary directory.
+    let root = tempfile::tempdir().unwrap();
+    let profile = root.path().join("preview");
+    let exchange = std::env::temp_dir().join("analiz-upgrade-fixture");
+    let mode = std::env::var("ANALIZ_UPGRADE_FIXTURE").unwrap_or_default();
+    assert!(matches!(mode.as_str(), "" | "seed" | "check"));
+    if mode == "check" {
+        fs::create_dir(&profile).unwrap();
+        fs::copy(exchange.join("check.sqlite3"), profile.join("reports.sqlite3")).unwrap();
+    }
+    let open = || {
+        let lease = AppRestoreLock::acquire_parts_only(&profile).unwrap();
+        let runtime =
+            Runtime::with_parts_only(profile.clone(), root.path().join("private"), &lease).unwrap();
+        let token = runtime.status().unwrap().workspace_token;
+        (lease, runtime, token)
+    };
+    let names = [ORG, "Юг", "Запад", "Восток"].map(str::to_owned);
+    if mode != "check" {
+        let (lease, runtime, token) = open();
+        runtime
+            .rename_organizations(
+                &lease,
+                Some(&token),
+                revision(&runtime, &token),
+                &names,
+                &root.path().join("before-rename.sqlite3"),
+                &crate::storage::ManagementJob::new(),
+            )
+            .unwrap();
+        let sources = runtime.personal_excel_sources(&lease, &token).unwrap();
+        for (source, first, last) in [(&sources[0], "30", "130"), (&sources[1], "20", "60")] {
+            let path = profile.join(format!("{}.xlsx", source.id));
+            let rows = |n: &'static str| [[ORG, "1", n], ["Монтаж", "1", n]];
+            workbook(&path, &[&rows(first), &rows(last)]);
+            let review = invoke(&runtime, &lease, &token, &path, &[DAY, NEXT], &source.id, None).unwrap();
+            let saved = invoke(
+                &runtime,
+                &lease,
+                &token,
+                &path,
+                &[DAY, NEXT],
+                &source.id,
+                Some((&review.review_token, &CONFIRM_BOTH)),
+            ).unwrap();
+            assert_eq!(saved.changed_count, 2);
+        }
+        runtime.edit_personal_ab_settings(
+            &lease, &token, revision(&runtime, &token),
+            crate::storage::shared_runtime::ReportIndependentEdit::CreateGroupWithMembers {
+                id: "upgrade".into(), name: "Монтажные работы".into(), works: vec!["Монтаж".into()],
+            },
+            |store| {
+                let state = store.prepare_management_bootstrap()?;
+                assert_eq!((state.reports, state.groups), (2, 0));
+                Ok(())
+            },
+        ).unwrap();
+    }
+    let (lease, runtime, token) = open();
+    let sources = runtime.personal_excel_sources(&lease, &token).unwrap();
+    assert_eq!(sources.len(), 2);
+    let rev = revision(&runtime, &token);
+    runtime.execute(Some(&token), Access::CachedIndex, |store| {
+        store.analysis_index_settings(rev)?;
+        let state = store.prepare_management_bootstrap()?;
+        assert_eq!(state.org_names, names);
+        assert_eq!((state.reports, state.groups, state.memberships), (2, 1, 1));
+        let groups = store.management_group_page(rev, "Монтажные работы", None, 10)?;
+        assert_eq!(groups[0].id, "upgrade");
+        Ok(())
+    }).unwrap();
+    runtime.execute_cached_read(Some(&token), None, |store| {
+        for (data, past, now, count) in [
+            (json!({"source_id":sources[0].id}), 30., 130., 1.),
+            (json!({"source_id":sources[1].id}), 20., 60., 1.),
+            (json!({}), 50., 190., 2.),
+        ] {
+            let query: DailySummaryRequest = serde_json::from_value(json!({
+                "revision":rev, "data":data, "organizations":[ORG],
+                "base":{"from":DAY,"to":DAY}, "current":{"from":NEXT,"to":NEXT}
+            })).unwrap();
+            let result = store.analysis_daily_summary(&query, &[], &[], None)?;
+            for (span, amount) in [(result.base, past), (result.current, now)] {
+                assert_eq!(span.available_total.amount, Some(amount));
+                assert_eq!(span.available_total.count, Some(count));
+            }
+            let trend = serde_json::from_value(json!({
+                "revision":rev,"data":data,"organizations":[ORG],
+                "range":{"from":DAY,"to":NEXT},"grouping":"day",
+                "target":{"kind":"works","keys":["group:upgrade"]}
+            })).unwrap();
+            let result = store.analysis_daily_trends(&trend, (&[], &[]), None)?;
+            let lines = serde_json::to_value(result).unwrap()["timelines"].clone();
+            assert_eq!(lines.as_array().unwrap().len(), 1);
+            let points = lines[0]["points"].as_array().unwrap();
+            assert_eq!(points.len(), 2);
+            for (point, amount) in points.iter().zip([past, now]) {
+                assert_eq!(point["available_total"]["amount"].as_f64(), Some(amount));
+                assert_eq!(point["available_total"]["count"].as_f64(), Some(count));
+            }
+        }
+        Ok(())
+    }).unwrap();
+    if mode == "seed" {
+        runtime.execute(Some(&token), Access::Read, |store| {
+            let backup = exchange.join("seed.sqlite3");
+            assert!(!backup.exists());
+            store.backup_sqlite(&backup)?;
+            assert_eq!(store.parts_backup_preview(&backup)?.report_count, 2);
+            Ok(())
+        }).unwrap();
+    }
+    println!("Preview upgrade verified A=130 B=60 total=190 revision={rev}");
+}
