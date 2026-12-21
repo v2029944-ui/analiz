@@ -120,15 +120,19 @@ CHECKBOX_CONTRAST = """async box => {
   async function settleRow(){
     // Inherited colors and the surface can start separate transitions. Wait
     // for the live row, including its ancestors, without finishing unrelated UI.
-    for(let pass=0;pass<6;pass++){
+    // Changing an inherited color can cancel and restart a descendant's
+    // transition every frame. Count elapsed time, not cancelled transitions.
+    const deadline=performance.now()+5000;
+    let idle=0,pending=[];
+    do{
       await new Promise(done=>requestAnimationFrame(done));
       const animations=label.getAnimations({subtree:true});
       for(let n=label.parentElement;n;n=n.parentElement)animations.push(...n.getAnimations());
-      const pending=animations.filter(a=>a instanceof CSSTransition&&a.playState!=='finished');
-      if(!pending.length)return;
-      await Promise.allSettled(pending.map(a=>a.finished));
-    }
-    throw Error('Theme did not settle on the checkbox row');
+      pending=animations.filter(a=>a instanceof CSSTransition&&a.playState!=='finished');
+      idle=pending.length?0:idle+1;
+      if(idle===2)return;
+    }while(performance.now()<deadline);
+    throw Error('Checkbox transitions did not settle: '+pending.map(a=>a.transitionProperty));
   }
   const out=[],saved=[html.dataset.theme,html.dataset.palette,html.dataset.design];
   const initial=[box.checked,box.indeterminate,box.disabled];
