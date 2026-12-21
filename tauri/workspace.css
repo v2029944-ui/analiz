@@ -30,7 +30,8 @@
   }
   #refRoot #sharedHeader .app-header { border-color: var(--workspace-rule) }
   /* Reserve space between the header and management tabs for active notices. */
-  #refRoot[data-management-open] .desktop-notices {
+  #refRoot[data-management-open] .desktop-notices,
+  #refRoot #sharedHeader:has(#appActivity:not([hidden])) + .desktop-notices {
     position: relative;
     inset: auto;
     margin-inline: auto;

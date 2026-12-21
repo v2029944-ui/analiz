@@ -15,7 +15,7 @@
   pointer-events:none;
 }
 .desktop-notices > #flash,
-.desktop-notices > #appActivity {
+#sharedHeader > #appActivity {
   box-sizing:border-box;
   min-width:0;
   max-width:100%;
@@ -23,20 +23,14 @@
   padding:.5rem .75rem;
   border-radius:var(--radius-control);
 }
-.desktop-notices > #appActivity {border:1px solid var(--selected-border)}
-.desktop-notices > #appActivity.app-activity-read:not(:focus-within) {
-  position:absolute;
-  width:1px;
-  max-width:none;
-  height:1px;
-  padding:0;
-  border:0;
-  overflow:hidden;
-  clip-path:inset(50%);
-  white-space:nowrap;
+#sharedHeader > #appActivity.app-activity {
+  position:static;
+  padding:.25rem var(--page-inset, 16px);
+  border-bottom:1px solid var(--selected-border);
+  font-weight:600;
+  background:var(--selected);
 }
-.desktop-notices > #appActivity.app-activity-read:not(:focus-within)
-  :is(.status-dismiss,.app-activity-spinner) {display:none}
+#appActivityText {min-width:0;overflow-wrap:anywhere}
 .desktop-notices .status-dismiss {pointer-events:auto}
 #flash:not([hidden]) {
   display:flex;

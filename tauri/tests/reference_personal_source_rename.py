@@ -98,7 +98,7 @@ def check_personal_source_rename(page, profile, database, confirmations, sources
     page.locator('#importLayoutChoices [data-layout="legacy"]').click()
     set_calendar_field(page, "importWeek", DAY)
     picker = page.locator("#f32ImportSource")
-    picker.select_option(a)
+    picker.locator(f'input[value="{a}"]').check()
     page.locator("#inspectFile").click()
     expect(page.locator("#importPreview")).to_contain_text(old_name, timeout=90_000)
 
@@ -144,8 +144,8 @@ def check_personal_source_rename(page, profile, database, confirmations, sources
 
     navigate(page, "upload")
     expect(picker).to_be_visible()
-    expect(picker).to_have_value(a)
-    expect(picker.locator(f'option[value="{a}"]')).to_have_text(NAME)
+    expect(picker.locator("input:checked")).to_have_value(a)
+    expect(picker.get_by_role("radio", name=NAME, exact=True)).to_be_checked()
     expect(page.locator("#importPreview")).to_be_empty()
     expect(page.locator("#saveImport")).to_be_disabled()
 

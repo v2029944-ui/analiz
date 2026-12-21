@@ -1051,15 +1051,26 @@ function init(showConfirmation){
  for(const id of ['qualitySource','qualityPeriod','qualityOrg','qualityType','qualityReportSource','qualitySearch'])$(id).addEventListener(id==='qualitySearch'||id==='qualityReportSource'?'input':'change',()=>{if(['qualitySource','qualityReportSource','qualityPeriod'].includes(id))qualityReportId=null;qualityOffset=0;if(id==='qualitySource')syncQualityPeriods();if(id==='qualityPeriod')setQualityDates();void loadQuality();});
  // The canonical file input is intercepted before the browser opens a File:
  // Rust needs the real path and owns parsing, review tokens and atomic writes.
- const partsField=el('label','Источник отчёта'),partsSelect=el('select');
- partsSelect.id='f32ImportSource';partsField.append(partsSelect);partsField.hidden=true;
+ const partsField=el('div',undefined,'report-source-choice'),partsGroup=el('div');
+ const partsLabel=el('strong','Источник отчёта'),partsHint=el('p',undefined,'muted small');
+ partsLabel.id='f32SourceTitle';partsHint.id='f32SourceHint';partsHint.setAttribute('role','status');
+ partsGroup.id='f32ImportSource';partsGroup.setAttribute('role','radiogroup');
+ partsGroup.setAttribute('aria-labelledby',partsLabel.id);partsGroup.setAttribute('aria-required','true');
+ partsGroup.setAttribute('aria-describedby',partsHint.id);
+ const retrySources=button('Повторить загрузку источников',()=>{
+  if(importBusy||retrySources.hidden)return;
+  partsListKey=null;showPartSources();
+ });
+ partsField.append(partsLabel,partsGroup,partsHint,retrySources);partsField.hidden=true;
  const partsOtherField=el('label',undefined,'checkline'),partsOther=el('input');
  partsOther.type='checkbox';partsOther.id='f32ImportOtherSource';partsOtherField.append(partsOther,el('span','Подтверждаю совместный учёт вкладов обоих источников за указанные даты'));partsOtherField.hidden=true;
  const periodOverlapField=el('label',undefined,'checkline'),periodOverlap=el('input');
  periodOverlap.type='checkbox';periodOverlap.id='personalPeriodKeepBoth';
  periodOverlapField.append(periodOverlap,el('span','Оставить отчёты обоих типов. Дневные данные и их источники сохранятся.'));
  periodOverlapField.hidden=true;
- let partsListKey=null,partsListRequest=null,partsWorkspace=null,personalPartId='';
+ let partsListKey=null,partsWorkspace=null,preferredSource='',sourceInputs=[];
+ let sourceState='loading',sourceRequest=0,sourceFailure='';
+ const missingSource='Выберите источник отчёта';
  const personalParts=()=>workspaceState()?.mode==='personal'&&
   (workspaceState().personal_excel===true||workspaceState().diagnostic_personal_excel===true);
  const partsMode=()=>(workspaceState()?.report_parts===true||personalParts())&&$('importType').value==='day';
@@ -1073,42 +1084,87 @@ function init(showConfirmation){
    return 'Не удалось подтвердить план сохранения периодов.';
   return '';
  }
- function listPartSources(){
-  const state=workspaceState(),personal=personalParts(),revision=UI.revision;
-  const key=state?.workspace_token+':'+(personal?revision:state?.generation);
-  const ready=workspaceReady()&&(!personal||Number.isSafeInteger(revision));
-  partsField.hidden=!partsMode();partsSelect.disabled=importBusy||!ready;
-  if(partsWorkspace!==state?.workspace_token){
-   partsWorkspace=state?.workspace_token;partsListKey=null;personalPartId='';
-   partsSelect.replaceChildren();partsSelect.value='';
-  }
-  if(!partsMode()||!ready){
-   if(personal&&!ready)partsListKey=null;
-   return Promise.resolve([]);
-  }
-  if(partsListKey===key)return partsListRequest;
-  const sharedSelection=partsSelect.value;
-  partsListKey=key;
-  const placeholder=el('option','Выберите источник');placeholder.value='';partsSelect.replaceChildren(placeholder);partsSelect.value='';
-  const current=()=>partsListKey===key&&workspaceState()?.workspace_token===state.workspace_token&&
-   (!personal||(UI.revision===revision&&partsListRequest===request));
-  const request=api.nativePartsImportSources(state.workspace_token).then(sources=>{
-   if(!current())return [];
-   for(const source of sources){const option=el('option',source.name);option.value=source.id;partsSelect.append(option);}
-   const selection=personal?personalPartId:sharedSelection;
-   if(sources.some(item=>item.id===selection)){
-    if(!partsSelect.value)partsSelect.value=selection;
-   }else if(personal)personalPartId='';
-   return sources;
-  },error=>{if(!current())return [];partsListKey=null;throw error;});
-  partsListRequest=request;
-  return request;
+ const workspaceKey=()=>JSON.stringify([workspaceState()?.mode,activeWorkspace(),workspaceState()?.workspace_token]);
+ const sourceListKey=()=>JSON.stringify([workspaceKey(),personalParts()?UI.revision:workspaceState()?.generation]);
+ const sourceListReady=()=>workspaceReady()&&(!personalParts()||Number.isSafeInteger(UI.revision));
+ function selectedSource(){
+  if(!sourceListReady()||partsListKey!==sourceListKey()||sourceState!=='ready')return '';
+  return sourceInputs.find(input=>input.checked)?.value||'';
  }
- const showPartSources=()=>{void listPartSources().catch(error=>status('unifiedImportStatus','Не удалось загрузить источники: '+String(error.message||error)));};
- partsSelect.addEventListener('change',()=>{
-  if(personalParts())personalPartId=partsSelect.value;
-  changed();
- });
+ function sourceHint(){
+  if(!partsMode())return '';
+  if(!sourceListReady())return 'База назначения пока недоступна.';
+  if(partsListKey!==sourceListKey()||sourceState==='loading')return 'Загружаем источники отчёта…';
+  if(sourceState==='error')return 'Не удалось загрузить источники отчёта. Повторите запрос.';
+  if(sourceState==='empty')return 'В этой базе нет доступных источников отчёта.';
+  return selectedSource()?'':missingSource;
+ }
+ function updateSourceControls(){
+  partsField.hidden=!partsMode();
+  for(const input of sourceInputs)input.disabled=importBusy||!sourceListReady();
+  const hint=sourceHint();
+  const detail=sourceState==='error'&&sourceFailure&&hint?hint+' '+sourceFailure:hint;
+  if(partsHint.textContent!==detail)partsHint.textContent=detail;
+  partsHint.hidden=!hint;
+  retrySources.hidden=!sourceListReady()||!['error','empty'].includes(sourceState);
+  retrySources.disabled=importBusy;
+  const inspect=$('inspectFile'),layout=$('importFormat').value;
+  inspect.disabled=importBusy||!sourcePath||!layout||Boolean(hint);
+  inspectHint.textContent=!sourcePath?'Сначала выберите файл.':!layout?'Сначала выберите структуру Excel.':
+   hint===missingSource?'Проверка доступна после выбора источника отчёта.':hint;
+  inspectHint.hidden=!inspectHint.textContent;
+ }
+ function renderSources(sources){
+  const labels=sources.map(({id,name})=>{
+   const label=el('label'),input=el('input');
+   input.type='radio';input.name='report-part-source';input.value=id;
+   input.checked=id===preferredSource;
+   input.addEventListener('change',()=>{
+    if(!input.checked||input.disabled||!sourceInputs.includes(input)||selectedSource()!==id)return;
+    preferredSource=id;
+    changed();
+   });
+   label.append(input,el('span',name));
+   sourceInputs.push(input);
+   return label;
+  });
+  partsGroup.replaceChildren(...labels);
+  if(!sourceInputs.some(input=>input.checked))preferredSource='';
+ }
+ // Keep a choice only while refreshing the same workspace. The request identity
+ // also protects a round trip to a database with the same token and revision.
+ function showPartSources(){
+  const workspace=workspaceKey(),key=sourceListKey();
+  if(partsWorkspace!==workspace){
+   partsWorkspace=workspace;partsListKey=null;preferredSource='';
+  }
+  if(!sourceListReady()||partsListKey!==key){
+   partsListKey=null;sourceInputs=[];partsGroup.replaceChildren();sourceState='loading';
+  }
+  if(!partsMode()||!sourceListReady()||partsListKey===key){updateSourceControls();return;}
+  partsListKey=key;
+  sourceState='loading';sourceFailure='';
+  updateSourceControls();
+  const request=++sourceRequest;
+  const current=()=>request===sourceRequest&&partsListKey===key&&sourceListKey()===key&&sourceListReady();
+  async function load(){
+   try{
+    const sources=await api.nativePartsImportSources(workspaceState().workspace_token);
+    if(!current())return;
+    if(!Array.isArray(sources)||sources.some(row=>typeof row?.id!=='string'||!row.id.trim()||
+       typeof row.name!=='string'||!row.name.trim())||new Set(sources.map(row=>row.id)).size!==sources.length)
+     throw Error('Некорректный список источников.');
+    renderSources(sources);
+    sourceState=sources.length?'ready':'empty';
+   }catch(error){
+    if(!current())return;
+    sourceState='error';
+    sourceFailure=String(error?.message||error);
+   }
+   if(current())updateSourceControls();
+  }
+  void load();
+ }
  function syncReplacement(result){
   const replace=$('replaceExisting');
   replace.checked=false;replace.parentElement.hidden=!((result?.source?result.replacementCount:result?.conflicts?.replacements)>0);
@@ -1212,7 +1268,7 @@ function init(showConfirmation){
   const parameters=$('uploadParameterCard'),examples=$('uploadStructureExamples');
   if(parameters)parameters.hidden=!sourcePath;
   if(examples)examples.hidden=Boolean(sourcePath||$('uploadFilePicker').hidden);
-  inspectHint.textContent=!sourcePath?'Сначала выберите файл.':!layout?'Сначала выберите структуру Excel.':'';
+  updateSourceControls();
   const confirmation=$('uploadConfirmation');
   if(confirmation)confirmation.hidden=!review;
   $('inspectFile').className='button '+(sourcePath&&layout&&!review?'primary':'secondary');
@@ -1231,7 +1287,7 @@ function init(showConfirmation){
    card.setAttribute('aria-pressed',String(card.dataset.layout===layout));
   }
  }
- function importLock(){partsOther.disabled=periodOverlap.disabled=importBusy;showPartSources();for(const id of ['excelFile','importType','importWeek','importMonth','sheetSelect','dailyYear','importMappingMode','replaceExisting'])$(id).disabled=importBusy||(id==='sheetSelect'&&!sourcePath);$('inspectFile').disabled=importBusy||!sourcePath||!$('importFormat').value;$('addImportMapping').disabled=importBusy;$('saveDailyFolderRule').disabled=importBusy||!review||personalPeriodReview();for(const root of [$('importColumnMappings'),$('importPeriodDates'),$('dailySheetChoices')])for(const control of root.querySelectorAll('input,select,textarea,button'))control.disabled=importBusy;updateImportStep();}
+ function importLock(){partsOther.disabled=periodOverlap.disabled=importBusy;showPartSources();for(const id of ['excelFile','importType','importWeek','importMonth','sheetSelect','dailyYear','importMappingMode','replaceExisting'])$(id).disabled=importBusy||(id==='sheetSelect'&&!sourcePath);$('addImportMapping').disabled=importBusy;$('saveDailyFolderRule').disabled=importBusy||!review||personalPeriodReview();for(const root of [$('importColumnMappings'),$('importPeriodDates'),$('dailySheetChoices')])for(const control of root.querySelectorAll('input,select,textarea,button'))control.disabled=importBusy;updateImportStep();}
  function resetReview(message){outcome.hidden=true;review=null;reviewContext=null;options=null;$('importPreview').replaceChildren();if(uploadMode==='quality'&&$('qualitySource').value==='pending'){qualityOffset=0;syncQualityPeriods();void loadQuality();}$('saveDailyFolderRule').hidden=true;$('saveImport').disabled=true;syncReplacement();updateImportStep();if(message!==undefined)status('unifiedImportStatus',message);}
  function changed(){++parameterTicket;resetReview(sourceWasChecked?'Настройки изменены. Проверьте Excel заново.':'');}
  function periodLayoutChanged(){
@@ -1252,7 +1308,6 @@ function init(showConfirmation){
    if(kind!=='day')row.period.value='dates';
    row.period.parentElement.hidden=kind!=='day';
   }
-  $('inspectFile').disabled=importBusy||!sourcePath||!layout;
   if($('unifiedWideSheetMode'))updateWideSheetSummary();
   periodLayoutChanged();showPartSources();
  }
@@ -1617,22 +1672,29 @@ function init(showConfirmation){
  }
  $('inspectFile').addEventListener('click',()=>inspectWorkbook(false));
  async function inspectWorkbook(replaceLegacy){
-  if(importBusy||!sourcePath)return;importBusy=true;resetReview();importLock();const rev=UI.revision,ticket=sourceTicket,parameters=parameterTicket,epoch=generation,workspace=workspaceState()?.workspace_token;
+  if(importBusy||!sourcePath||!$('importFormat').value)return;
+  const parts=partsMode(),sourceId=parts?selectedSource():null;
+  if(parts&&!sourceId){showPartSources();return;}
+  importBusy=true;resetReview();importLock();const rev=UI.revision,ticket=sourceTicket,parameters=parameterTicket,epoch=generation,workspace=workspaceState()?.workspace_token;
   const target=sharedTarget(),head=workspaceState()?.generation;
-  const assertCurrent=()=>{if(epoch!==generation||ticket!==sourceTicket||UI.revision!==rev||parameters!==parameterTicket||workspace!==workspaceState()?.workspace_token||target!==sharedTarget()||(target&&head!==workspaceState()?.generation))throw Error('Данные или файл изменились. Проверьте Excel заново.');};
+  const current=()=>epoch===generation&&ticket===sourceTicket&&UI.revision===rev&&parameters===parameterTicket&&
+   workspace===workspaceState()?.workspace_token&&target===sharedTarget()&&(!target||head===workspaceState()?.generation)&&
+   parts===partsMode()&&(!parts||selectedSource()===sourceId);
+  const staleMessage='Данные или файл изменились. Проверьте Excel заново.';
+  const assertCurrent=()=>{if(!current())throw Error(staleMessage);};
   try{
    const wide=$('importFormat').value==='daily-wide';
    await refreshRuleContext(sourcePath,rev);assertCurrent();
    const parsed=await api.nativeImportForm(importForm(wide));assertCurrent();
    if(parsed?.kind!==(wide?'wide':'legacy')||!parsed.options)throw Error('Некорректные параметры проверки Excel.');
    options=parsed.options;
-   const parts=partsMode();let result;
-   if(parts){await listPartSources();assertCurrent();if(!partsSelect.value)throw Error('Выберите источник отчёта.');
+   let result;
+   if(parts){
     if(personalParts())status('unifiedImportStatus','Проверка файла Excel…');
-    result=await api.nativePartsImportPreview({source:sourcePath,options:{kind:wide?'wide':'legacy',options},sourceId:partsSelect.value,workspaceToken:workspaceState().workspace_token,...(replaceLegacy?{replaceLegacy:true}:{})},startPersonalImport(parts));
+    result=await api.nativePartsImportPreview({source:sourcePath,options:{kind:wide?'wide':'legacy',options},sourceId,workspaceToken:workspaceState().workspace_token,...(replaceLegacy?{replaceLegacy:true}:{})},startPersonalImport(parts));
    }else result=await (wide?api.nativeWideImportPreview(sourcePath,options):api.nativeLegacyImportPreview(sourcePath,options));
    assertCurrent();if(!result||typeof result.reviewToken!=='string'||!(parts?/^[a-f0-9]{128}$/:/^[a-f0-9]{64}$/).test(result.reviewToken)||
-    (parts&&result.source?.id!==partsSelect.value)||replaceLegacy!==Boolean(result.legacyReplacement))throw Error('Некорректный токен проверки импорта.');
+    (parts&&result.source?.id!==selectedSource())||replaceLegacy!==Boolean(result.legacyReplacement))throw Error('Некорректный токен проверки импорта.');
    const dates=wide?[]:await api.nativeImportPeriods(options.kind,options.start,result.reportCount);
    assertCurrent();
    if(!wide&&(!Array.isArray(dates)||dates.length!==result.reportCount))throw Error('Некорректные даты наборов Excel.');
@@ -1642,6 +1704,7 @@ function init(showConfirmation){
    if(!parts&&uploadMode==='quality'&&$('qualitySource').value==='pending'){syncQualityPeriods();void loadQuality();}
   }
   catch(error){
+   if(!current()){resetReview(staleMessage);return;}
    const detail=String(error.message||error);
    resetReview();
    if(personalImportCancelled(error)){status('unifiedImportStatus','Проверка отменена. Отчёты не изменены.');return;}
@@ -1703,7 +1766,7 @@ function init(showConfirmation){
   const personalPeriod=personalPeriodReview();
   const replace=$('replaceExisting').checked;
   const parts=Boolean(review.source);
-  if(parts&&(reviewContext?.rev!==UI.revision||reviewContext.workspace!==workspaceState()?.workspace_token||review.source.id!==partsSelect.value)){
+  if(parts&&(reviewContext?.rev!==UI.revision||reviewContext.workspace!==workspaceState()?.workspace_token||review.source.id!==selectedSource())){
    resetReview('База, версия данных или источник изменились. Проверьте Excel заново.');return;
   }
   if(parts&&review.otherSourceCount>0&&!partsOther.checked){status('unifiedImportStatus','Подтвердите совместный учёт вкладов обоих источников.');return;}
@@ -1720,8 +1783,8 @@ function init(showConfirmation){
   if(legacy&&backupChoice!=='with_backup'&&backupChoice!=='without_backup'){
    status('unifiedImportStatus','Укажите, сохранять ли копию прежнего отчёта.');return;
   }
-  const checked={workspace:workspaceState()?.workspace_token,revision:UI.revision,generation,sourceTicket,parameterTicket,source:sourcePath,options,review,sourceId:parts?partsSelect.value:null,acceptOtherSource:partsOther.checked,wide:$('importFormat').value==='daily-wide'};
-  const current=()=>workspaceReady()&&sharedTarget()===target&&(!target||workspaceState()?.generation===head)&&workspaceState()?.workspace_token===checked.workspace&&Number.isSafeInteger(checked.revision)&&UI.revision===checked.revision&&generation===checked.generation&&sourceTicket===checked.sourceTicket&&parameterTicket===checked.parameterTicket&&sourcePath===checked.source&&options===checked.options&&review===checked.review&&(!parts||partsSelect.value===checked.sourceId&&review.source.id===checked.sourceId);
+  const checked={workspace:workspaceState()?.workspace_token,revision:UI.revision,generation,sourceTicket,parameterTicket,source:sourcePath,options,review,sourceId:parts?selectedSource():null,acceptOtherSource:partsOther.checked,wide:$('importFormat').value==='daily-wide'};
+  const current=()=>workspaceReady()&&sharedTarget()===target&&(!target||workspaceState()?.generation===head)&&workspaceState()?.workspace_token===checked.workspace&&Number.isSafeInteger(checked.revision)&&UI.revision===checked.revision&&generation===checked.generation&&sourceTicket===checked.sourceTicket&&parameterTicket===checked.parameterTicket&&sourcePath===checked.source&&options===checked.options&&review===checked.review&&(!parts||selectedSource()===checked.sourceId&&review.source.id===checked.sourceId);
   let cancelled=false,awaitingSharedResult=false,sharedReceipt='';
   importBusy=true;importLock();
   try{
@@ -1821,7 +1884,7 @@ function init(showConfirmation){
    if(!sourceFolderContext)throw Error('Выбранный файл должен находиться в подключённой папке Excel.');
    const {name,revision,folder,nativeSignature}=sourceFolderContext;
    if(review.source){
-    if(!workspaceState()?.parts_folder_available||$('importFormat').value!=='daily-wide'||partsSelect.value!==review.source.id)
+    if(!workspaceState()?.parts_folder_available||$('importFormat').value!=='daily-wide'||selectedSource()!==review.source.id)
      throw Error('Проверьте настройки источника заново.');
     const saved=await window.nativeFolderAutoImport.rememberPartsFile({
      source:sourcePath,options,review,context:sourceFolderContext,token:workspaceState().workspace_token
@@ -1855,7 +1918,7 @@ function init(showConfirmation){
   const folder=$('desktopSource'),hint=el('p',undefined,'muted small');
   const filePicker=el('div',undefined,'import-grid upload-file-picker');filePicker.id='uploadFilePicker';filePicker.append(fileField);
   const modes=el('div',undefined,'actions upload-sources');
-  modes.setAttribute('role','group');modes.setAttribute('aria-label','Источник Excel');
+  modes.setAttribute('role','group');modes.setAttribute('aria-label','Способ загрузки Excel');
   const one=button('Один файл',()=>showSource(false)),many=button('Из папки',()=>showSource(true));
   one.id='uploadSourceFile';many.id='uploadSourceFolder';modes.append(one,many);
   function showSource(fromFolder){
@@ -1864,7 +1927,7 @@ function init(showConfirmation){
    const metrics=$('additionalMetrics');
    if(metrics)(fromFolder&&folder?source:$('importAdvanced')).append(metrics);
    one.setAttribute('aria-pressed',String(!fromFolder));many.setAttribute('aria-pressed',String(fromFolder));
-   sourceHeading.textContent=fromFolder?'Источник отчётов Excel':'Выберите книгу Excel';
+   sourceHeading.textContent=fromFolder?'Папка с отчётами Excel':'Выберите книгу Excel';
    hint.textContent='Формат файла .xlsx.';
    examples.hidden=Boolean(sourcePath||fromFolder);
   }
@@ -1890,7 +1953,7 @@ function init(showConfirmation){
   const inspect=$('inspectFile'),save=$('saveImport'),actions=inspect.parentElement;
   inspect.setAttribute('aria-describedby','inspectFileHint');
   fileGrid.append($('dailyYear').parentElement);
-  parameters.append(layoutCards,layoutHint,fileGrid,$('importDateEvidence'),$('dailyWideOptions'),$('ordinaryImportHint'),$('importAdvanced'),partsField,inspectHint,inspect);
+  parameters.append(layoutCards,layoutHint,partsField,fileGrid,$('importDateEvidence'),$('dailyWideOptions'),$('ordinaryImportHint'),$('importAdvanced'),inspectHint,inspect);
   const confirmArea=el('div',undefined,'upload-confirmation'),note=el('p',undefined,'muted');
   confirmArea.id='uploadConfirmation';note.id='uploadConfirmationNote';
   const confirmHeading=el('h3','Сохранение отчётов');confirmHeading.id='uploadSaveHeading';confirmHeading.tabIndex=-1;

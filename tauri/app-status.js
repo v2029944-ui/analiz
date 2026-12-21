@@ -67,6 +67,8 @@
       if(restoreFocus)returnFocus(activityOpener);
     });
     activity.append(dismiss);
+    // The desktop shell is hidden until the initial workspace is available.
+    $('startupStatus')?.after(activity);
   }
   const main=$('sqlMain')||document.querySelector?.('main');
   const reportLoads={
@@ -78,12 +80,33 @@
     changes:['changesResults','Загружаем историю соседних периодов…']
   };
   const readStages=[
+    ['native_analysis_index_type','Подготавливаем отчёты для анализа…'],
     ['native_analysis_index_page','Подготавливаем отчёты для анализа…'],
     ['native_analysis_index_settings','Подготавливаем справочник работ…'],
     ['native_settings_bootstrap','Открываем SQLite…'],
     ['unified_name_options','Загружаем работы и группы…']
   ];
-  const readNoticeDelay=1000;
+  function operationLabel(commands,saves,stage,report){
+    const has=pattern=>commands.some(name=>pattern.test(name));
+    if(has(/_csv$|_groups_export$/))return 'Экспортируем CSV…';
+    if(has(/_import_apply$|_metric_xlsx_apply$/))return 'Импортируем отчёты Excel…';
+    if(commands.includes('unified_groups_import'))return 'Импортируем группы…';
+    if(has(/^shared_workspace_.*_apply$/))return 'Сохраняем изменения в общей базе…';
+    if(saves)return 'Сохранение данных…';
+    if(has(/_import_preview$|_metric_xlsx_preview$/))return 'Проверяем Excel…';
+    if(has(/_import_(sheets|folder_context)$/))return 'Открываем книгу Excel…';
+    if(commands.includes('native_parts_import_sources'))return 'Загружаем источники отчёта…';
+    if(has(/^shared_workspace_(connect|disconnect|status)$/))return 'Открываем базу данных…';
+    if(commands.includes('shared_workspace_sync'))return 'Обновляем данные общей базы…';
+    if(stage||report)return stage?.[1]||report;
+    if(has(/_analysis_summary$|_source_rollup$/))return 'Обновляем сводку…';
+    if(has(/_analysis_compare/))return 'Сравниваем периоды…';
+    if(has(/_structure$/))return 'Рассчитываем состав работ…';
+    if(has(/_trends$|_timelines?$/))return 'Строим график…';
+    if(has(/^shared_workspace_/))return 'Обновляем общую базу…';
+    return 'Загрузка данных…';
+  }
+  const noticeDelay=1000;
   const isBusy=id=>$(id)?.getAttribute?.('aria-busy')==='true';
   const activePanel=()=>$('refNative')?.dataset?.panel;
   function reportActivity(){
@@ -97,29 +120,39 @@
     if($('s2')?.hidden===false&&isBusy('s2'))return 'Рассчитываем изменения…';
     return $('s1')?.hidden===false&&isBusy('s1')?'Обновляем сводку…':'';
   }
-  let showTimer=null,readVisible=false,operations=window.tauriOperations;
+  let showTimer=null,visible=false,operations=window.tauriOperations,workspaceCommands=[];
   function renderActivity(){
     const reads=Number(operations?.reads)||0,saves=Number(operations?.saves)||0;
     const report=reportActivity();
-    const commands=operations?.activeCommands||[];
+    const commands=[...(operations?.activeCommands||[]),...workspaceCommands];
     const stage=readStages.find(([command])=>commands.includes(command));
     const preparing=stage&&stage[0]!=='unified_name_options';
-    const busy=reads>0||saves>0||Boolean(report);
+    const busy=reads>0||saves>0||Boolean(report)||workspaceCommands.length>0;
     if(busy && !wasBusy)activityOpener=document.activeElement;
-    if(!busy){activityDismissed=false;activityOpener=null;}
+    if(!busy){
+      if(showTimer!==null)clearTimeout(showTimer);
+      showTimer=null;
+      visible=false;
+      activityDismissed=false;
+      activityOpener=null;
+    }
     wasBusy=busy;
-    if(!busy){if(showTimer!==null)clearTimeout(showTimer);showTimer=null;readVisible=false;}
-    if(activity&&busy&&!saves&&!readVisible&&!activityDismissed&&showTimer===null){
-      showTimer=setTimeout(()=>{showTimer=null;readVisible=true;if(wasBusy&&!activityDismissed)activity.hidden=false;},readNoticeDelay);
+    // A single delay spans a continuous burst. Finishing one request cannot
+    // hide another, nor can a late timer reopen a dismissed status.
+    if(activity&&busy&&!visible&&!activityDismissed&&showTimer===null){
+      showTimer=setTimeout(()=>{
+        showTimer=null;
+        if(!wasBusy||activityDismissed)return;
+        visible=true;
+        renderActivity();
+      },noticeDelay);
     }
     if(activity){
       activity.classList.toggle('app-activity-read',busy&&!saves&&!preparing);
-      activity.hidden=!busy||activityDismissed||(!saves&&!readVisible);
+      activity.hidden=!busy||activityDismissed||!visible;
     }
     if(main)main.setAttribute('aria-busy',String(busy));
-    const message=saves>0
-      ?commands.includes('unified_groups_import')?'Импортируем группы…':'Сохранение данных…'
-      :stage?.[1]||report||(reads>0?'Загрузка данных…':'');
+    const message=busy?operationLabel(commands,saves,stage,report):'';
     if(activityText&&activityText.textContent!==message)activityText.textContent=message;
   }
   if(typeof MutationObserver==='function'){
@@ -130,6 +163,7 @@
     }
   }
   renderActivity();
+  window.addEventListener?.('workspace-activity-change',event=>{workspaceCommands=event.detail;renderActivity();});
   window.addEventListener?.('tauri-operation-change',event=>{operations=event.detail;renderActivity();});
   if(version){
     version.textContent='Определяем версию…';

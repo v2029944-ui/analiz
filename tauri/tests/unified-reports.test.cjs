@@ -45,6 +45,16 @@ function mount(overrides={}){
   await window.nativeFolderReady;
  },refresh:async()=>{await window.unifiedReports.openView('list');await window.unifiedReports.openView('calendar');await window.unifiedReports.openView('quality');},snapshot:(value=UI.snapshot)=>snapshotHook(value),view:(name='upload')=>{nodes.refNative.dataset.panel=name;return viewHooks.get(name)?.();}};
 }
+const sourceRadios=group=>group.children.map(label=>label.children[0]);
+const selectedPart=group=>sourceRadios(group).find(input=>input.checked)?.value||'';
+const partNames=group=>group.children.map(label=>label.children[1].textContent);
+async function choosePart(group,id){
+ const inputs=sourceRadios(group),input=inputs.find(node=>node.value===id);
+ assert.equal(input.type,'radio');
+ assert.equal(input.disabled,false);
+ for(const radio of inputs)radio.checked=radio===input;
+ await input.fire('change');
+}
 const text=e=>[e.textContent||'',...e.children.map(x=>typeof x==='object'?text(x):'')].join(' ');
 const flush=()=>new Promise(r=>setImmediate(r));
 async function answerReportDeletion(ui,label,content){
@@ -1613,7 +1623,7 @@ test('daily replacement shows source-local reductions beyond sampled days and re
  const n=ui.nodes;
  await n.excelFile.click();n.importFormat.value='legacy';await n.importFormat.fire('change');await flush();
  n.importType.value='day';await n.importType.fire('change');n.importWeek.value='2024-01-01';
- n.f32ImportSource.value='a';await n.f32ImportSource.fire('change');
+ await choosePart(n.f32ImportSource,'a');
  await n.inspectFile.click();
  assert.match(text(n.importPreview),/2024-01-15.*Север.*Gone.*1.*0.*Less.*3.*1/);
  assert.match(text(n.importPreview),/Источник А/);
@@ -1643,7 +1653,7 @@ test('joint consent covers unsampled days, distinguishes matches and rejects inc
  const n=ui.nodes;
  await n.excelFile.click();n.importFormat.value='legacy';await n.importFormat.fire('change');await flush();
  n.importType.value='day';await n.importType.fire('change');n.importWeek.value='2024-01-01';
- n.f32ImportSource.value='a';await n.f32ImportSource.fire('change');await n.inspectFile.click();
+ await choosePart(n.f32ImportSource,'a');await n.inspectFile.click();
  assert.match(text(n.importPreview),/Север.*Юг.*совпадает файл или вклад за день.*2024-01-14.*вручную.*2024-01-15/);
  assert.equal(n.saveImport.disabled,false);
  n.f32ImportOtherSource.checked=true;
@@ -1672,8 +1682,8 @@ test('daily F-32 uses the reviewed source and ordinary weeks keep their existing
  await ui.nodes.excelFile.click();ui.nodes.importFormat.value='legacy';await ui.nodes.importFormat.fire('change');await flush();
  ui.nodes.importType.value='day';await ui.nodes.importType.fire('change');ui.nodes.importWeek.value='2024-01-01';
  const source=ui.nodes.f32ImportSource;
- assert.deepEqual(source.children.map(child=>child.textContent),['Выберите источник','Подрядчик','Собственные работы']);
- source.value='a';await source.fire('change');
+ assert.deepEqual(partNames(source),['Подрядчик','Собственные работы']);
+ await choosePart(source,'a');
  conflict=true;await ui.nodes.inspectFile.click();
  assert.match(ui.nodes.unifiedImportStatus.textContent,/без источника/);assert.equal(ui.nodes.saveImport.disabled,true);
  conflict=false;await ui.nodes.inspectFile.click();
@@ -1682,8 +1692,8 @@ test('daily F-32 uses the reviewed source and ordinary weeks keep their existing
  assert.doesNotMatch(text(ui.nodes.importPreview),/Тот же Excel|совпадает файл/);
  assert.equal(ui.nodes.f32ImportOtherSource.checked,false);
  ui.nodes.f32ImportOtherSource.checked=true;
- source.value='b';await source.fire('change');assert.equal(ui.nodes.saveImport.disabled,true);
- source.value='a';await source.fire('change');await ui.nodes.inspectFile.click();
+ await choosePart(source,'b');assert.equal(ui.nodes.saveImport.disabled,true);
+ await choosePart(source,'a');await ui.nodes.inspectFile.click();
  assert.equal(ui.nodes.f32ImportOtherSource.checked,false);
  ui.nodes.f32ImportOtherSource.checked=true;await ui.nodes.saveImport.click();
  assert.equal(calls.filter(([kind])=>kind==='apply').length,0);
@@ -1717,7 +1727,7 @@ test('personal capabilities enable cancellable daily Excel and preserve the peri
   ui.nodes.importFormat.value='legacy';await ui.nodes.importFormat.fire('change');await flush();
   const source=ui.nodes.f32ImportSource;
   assert.equal(source.parentElement.hidden,false);
-  source.value='a';await source.fire('change');
+  await choosePart(source,'a');
   const preview=ui.nodes.inspectFile.click();
   await flush();
   assert.equal(ui.nodes.cancelPersonalExcel.hidden,false);
@@ -1761,8 +1771,7 @@ test('personal import refreshes names for the same ID at a new revision and drop
  ui.nodes.importWeek.value='2024-01-06';
  await flush();
  const select=ui.nodes.f32ImportSource;
- select.value='a';
- await select.fire('change');
+ await choosePart(select,'a');
  await ui.nodes.inspectFile.click();
  assert.equal(ui.nodes.saveImport.disabled,false);
 
@@ -1772,26 +1781,25 @@ test('personal import refreshes names for the same ID at a new revision and drop
  assert.deepEqual(pending.map(request=>request.revision),[2,3]);
  pending[1].resolve([{id:'a',name:'Новый'},{id:'b',name:'Второй'}]);
  await flush();
- assert.equal(select.value,'a');
- assert.deepEqual(select.children.map(node=>node.textContent),['Выберите источник','Новый','Второй']);
+ assert.equal(selectedPart(select),'a');
+ assert.deepEqual(partNames(select),['Новый','Второй']);
  pending[0].resolve([{id:'a',name:'Устаревшее имя'}]);
  await flush();
- assert.equal(select.value,'a');
- assert.deepEqual(select.children.map(node=>node.textContent),['Выберите источник','Новый','Второй']);
+ assert.equal(selectedPart(select),'a');
+ assert.deepEqual(partNames(select),['Новый','Второй']);
  assert.equal(ui.nodes.saveImport.disabled,true);
  assert.equal(text(ui.nodes.importPreview),'');
 
  await ui.window.unifiedUI.refresh();
  pending[2].resolve([{id:'b',name:'Второй'}]);
  await flush();
- assert.equal(select.value,'');
+ assert.equal(selectedPart(select),'');
  await ui.window.unifiedUI.refresh();
  pending[3].resolve([{id:'a',name:'Вернулся'},{id:'b',name:'Второй'}]);
  await flush();
- assert.equal(select.value,'');
+ assert.equal(selectedPart(select),'');
 
- select.value='a';
- await select.fire('change');
+ await choosePart(select,'a');
  await ui.window.unifiedUI.refresh();
  assert.equal(pending[4].revision,6);
  ui.window.sharedWorkspace.state={mode:'shared',folder:'/tmp/shared',workspace_token:'shared',available:true,pending:false,report_parts:true,generation:1};
@@ -1800,8 +1808,8 @@ test('personal import refreshes names for the same ID at a new revision and drop
  await flush();
  pending[4].resolve([{id:'a',name:'Поздний личный ответ'}]);
  await flush();
- assert.equal(select.value,'');
- assert.deepEqual(select.children.map(node=>node.textContent),['Выберите источник','Общая А','Общая Б']);
+ assert.equal(selectedPart(select),'');
+ assert.deepEqual(partNames(select),['Общая А','Общая Б']);
 });
 
 async function directExcel({apply,preview,confirm,personal=false,period=false,select=true,periodPlan={}}={}){
@@ -1829,7 +1837,7 @@ async function directExcel({apply,preview,confirm,personal=false,period=false,se
  ui.snapshot();const n=ui.nodes;
  await n.excelFile.click();n.importFormat.value='legacy';await n.importFormat.fire('change');await flush();
  n.importType.value=period?'week':'day';await n.importType.fire('change');n.importWeek.value='2024-02-01';
- if(select&&!period){n.f32ImportSource.value='a';await n.f32ImportSource.fire('change');}
+ if(select&&!period){await choosePart(n.f32ImportSource,'a');}
  const inspect=async()=>{await n.inspectFile.click();await flush();};
  const save=async()=>{n.replaceExisting.checked=n.f32ImportOtherSource.checked=true;await n.saveImport.click();await flush();
   if(!period&&calls.apply){
@@ -1870,6 +1878,38 @@ test('K-039 malformed or unrelated results cannot acknowledge a write',async t=>
   await x.save();assertUnknownExcel(x);
  });
 });
+test('late Excel error from a previous source context cannot mark the current workbook invalid',async()=>{
+ const pending=deferred();
+ let defer=false;
+ const x=await directExcel({preview:review=>defer?pending.promise:review});
+ defer=true;
+ const checking=x.inspect();
+ await flush();
+ x.state.workspace_token='another';
+ x.ui.snapshot();
+ pending.reject(Error('Old workbook failure'));
+ await checking;
+ assert.match(x.status(),/изменились/);
+ assert.doesNotMatch(x.status(),/Old workbook failure/);
+ assert.equal(x.n.saveImport.disabled,true);
+ assert.equal(selectedPart(x.n.f32ImportSource),'');
+ assert.equal(x.calls.apply,0);
+});
+
+test('changing the workspace after review cannot carry a matching ID or save the old book',async()=>{
+ const x=await directExcel();
+ assert.equal(x.n.saveImport.disabled,false);
+ x.state.workspace_token='second-checkout';
+ x.ui.snapshot();await flush();
+ assert.equal(selectedPart(x.n.f32ImportSource),'');
+ assert.equal(x.n.inspectFile.disabled,true);
+ assert.equal(x.n.saveImport.disabled,true);
+ await x.save();
+ assert.equal(x.calls.apply,0);
+ await choosePart(x.n.f32ImportSource,'b');
+ assert.equal(x.n.saveImport.disabled,true);
+});
+
 test('K-039 no dispatch on missing choice, stale context, invalid preview, refusal or cancellation',async t=>{
  for(const [name,opts,expected] of [
   ['selection',{select:false},/Выберите источник/],
@@ -1882,7 +1922,13 @@ test('K-039 no dispatch on missing choice, stale context, invalid preview, refus
   ['generation',{confirm:ui=>{ui.window.sharedWorkspace.state.generation++;return true;}},/изменились/]
  ])await t.test(name,async()=>{
   const x=await directExcel(opts);await x.save();
-  assert.match(x.status(),expected);assert.doesNotMatch(x.status(),/неизвестен/);assert.equal(x.calls.apply,0);
+  if(name==='selection'){
+   assert.equal(x.n.inspectFile.disabled,true);
+   assert.match(x.n.f32SourceHint.textContent,expected);
+   assert.match(x.n.inspectFileHint.textContent,/после выбора источника отчёта/);
+   assert.doesNotMatch(x.status(),/Не удалось проверить Excel/);
+  }else assert.match(x.status(),expected);
+  assert.doesNotMatch(x.status(),/неизвестен/);assert.equal(x.calls.apply,0);
  });
  const x=await directExcel();await x.n.saveImport.click();assert.match(x.status(),/совместный учёт/);
  x.n.f32ImportOtherSource.checked=true;await x.n.saveImport.click();assert.match(x.status(),/замену/);
@@ -1906,7 +1952,7 @@ test('K-039 lost reply survives reads, new reviews, pending and a workspace roun
  state.workspace_token='renewed';shared.state=state;ui.snapshot();await flush();
  await n.excelFile.click();n.importFormat.value='legacy';await n.importFormat.fire('change');await flush();
  n.importType.value='day';await n.importType.fire('change');n.importWeek.value='2024-02-01';
- n.f32ImportSource.value='a';await n.f32ImportSource.fire('change');await x.inspect();
+ await choosePart(n.f32ImportSource,'a');await x.inspect();
  assert.match(text(n.importPreview),/Первый/);
  assert.equal(notice.hidden,false);assert.equal(n.saveImport.disabled,true);
  await x.save();assert.equal(calls.apply,1);assert.equal(calls.confirm,1);

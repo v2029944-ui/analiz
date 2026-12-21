@@ -53,6 +53,8 @@ test('bridge activity remains visible until concurrent reads and writes settle, 
  const read=ui.window.desktopAPI.nativeReportPage(1,{});
  assert.equal(ui.ids.appActivity.classList.contains('app-activity-read'),true);
  const save=ui.window.desktopAPI.nativeSetRuleChecked('Отчёт.xlsx',{type:'day',start:'2025-01-01'},7,'C:/Reports','test-signature');
+ assert.equal(ui.ids.appActivity.hidden,true);
+ ui.runTimers();
  assert.equal(ui.ids.appActivity.hidden,false);
  assert.equal(ui.ids.appActivity.classList.contains('app-activity-read'),false);
  assert.equal(ui.main.attributes['aria-busy'],'true');
@@ -177,5 +179,41 @@ test('the active report describes the work and stays busy after IPC until render
  assert.equal(ui.ids.appActivityText.textContent,'Рассчитываем частоту…');
  ui.ids.regularityResults.setAttribute('aria-busy','false');
  ui.notifyDom();
+ assert.equal(ui.ids.appActivity.hidden,true);
+});
+
+test('a short write never flashes and a long transfer survives a failed overlapping preview',async()=>{
+ const ui=setup();ui.loadBridge();ui.loadStatus();
+ const quick=ui.window.desktopAPI.nativeSetRuleChecked('a.xlsx',{},1,'folder','signature');
+ assert.equal(ui.ids.appActivity.hidden,true);
+ ui.pending[0].resolve();await quick;ui.runTimers();
+ assert.equal(ui.ids.appActivity.hidden,true);
+ const csv=ui.window.desktopAPI.referenceSummaryCsv({},'synthetic.csv');
+ const check=ui.window.desktopAPI.nativePartsImportPreview({});
+ ui.runTimers();
+ assert.equal(ui.ids.appActivity.hidden,false);
+ assert.match(ui.ids.appActivityText.textContent,/CSV/);
+ const rejected=assert.rejects(check,/cancelled/);
+ ui.pending[2].reject(Error('cancelled'));await rejected;
+ assert.equal(ui.ids.appActivity.hidden,false);
+ assert.match(ui.ids.appActivityText.textContent,/CSV/);
+ ui.pending[1].resolve();await csv;
+ assert.equal(ui.ids.appActivity.hidden,true);
+ assert.equal(ui.main.attributes['aria-busy'],'false');
+});
+
+test('operation names follow active work, including two reads of the same type settled out of order',async()=>{
+ const ui=setup();ui.loadBridge();ui.loadStatus();
+ const first=ui.window.desktopAPI.nativePartsImportPreview({});
+ const second=ui.window.desktopAPI.nativePartsImportPreview({});
+ ui.runTimers();
+ assert.match(ui.ids.appActivityText.textContent,/Проверяем Excel/);
+ const save=ui.window.desktopAPI.nativePartsImportApply({});
+ assert.match(ui.ids.appActivityText.textContent,/Импортируем.*Excel/);
+ ui.pending[1].resolve();await second;
+ ui.pending[2].resolve();await save;
+ assert.equal(ui.ids.appActivity.hidden,false);
+ assert.match(ui.ids.appActivityText.textContent,/Проверяем Excel/);
+ ui.pending[0].resolve();await first;
  assert.equal(ui.ids.appActivity.hidden,true);
 });
