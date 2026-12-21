@@ -194,8 +194,8 @@ def check_personal_period_preview(
         wait_for_text(page, "#unifiedImportStatus", "Проверка завершена.", 90_000)
         preview = page.locator("#importPreview")
         expect(
-            preview.get_by_role("row").filter(has=page.get_by_text(start, exact=True))
-        ).to_contain_text(end)
+            preview.get_by_role("row").filter(has=page.get_by_text(".".join(reversed(start.split("-"))), exact=True))
+        ).to_contain_text(".".join(reversed(end.split("-"))))
         cards = preview.locator(".kpi strong")
         expect(cards.nth(0)).to_have_text(str(reports))
         expect(cards.nth(1)).to_have_text(str(rows))

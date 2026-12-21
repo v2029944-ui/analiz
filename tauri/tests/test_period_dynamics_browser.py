@@ -455,6 +455,19 @@ class PeriodDynamics(unittest.TestCase):
         expect(period).to_be_focused()
         self.assertTrue(period.evaluate("node=>node.matches(':focus-visible')"))
 
+        page.locator(".quality-extra-filters summary").click()
+        for width in (720, 1001, 1320, 1920):
+            page.set_viewport_size({"width": width, "height": 900})
+            self.assertTrue(page.locator("#qualityHeading ~ .extended-filters").evaluate("""node=>{
+              const rects=[...node.querySelectorAll('input,select,button')].filter(n=>n.offsetWidth>5)
+                .map(n=>n.getBoundingClientRect());
+              return rects.length>=10&&rects.every(r=>r.left>=0&&r.right<=innerWidth);
+            }"""), width)
+        self.assertTrue(page.evaluate("""()=>{
+          const fields=[qualitySearch,qualityReportSource,qualityFromCalendar,qualityToCalendar];
+          return fields.every(n=>Math.abs(n.offsetHeight-fields[0].offsetHeight)<=1&&
+            Math.abs(n.getBoundingClientRect().top-fields[0].getBoundingClientRect().top)<=1);
+        }"""))
         page.locator("#refSettings").click()
         page.locator('.tool-tabs [data-section="groups"]').click()
         page.locator("#groupAuditPanel > summary").click()
@@ -468,6 +481,11 @@ class PeriodDynamics(unittest.TestCase):
             - coverage.bounding_box()["height"],
             8,
         )
+        self.assertTrue(page.evaluate("""()=>{
+          const fields=[groupAuditFromCalendar,groupAuditToCalendar,workSearch];
+          return fields.every(n=>Math.abs(n.offsetHeight-fields[0].offsetHeight)<=1&&
+            Math.abs(n.getBoundingClientRect().top-fields[0].getBoundingClientRect().top)<=1);
+        }"""))
         flt = toolbar.locator(".audit-filters")
         boxes = [
             node.bounding_box()
@@ -657,6 +675,21 @@ class PeriodDynamics(unittest.TestCase):
                     box = switch.bounding_box()
                     gap = content.bounding_box()["y"] - box["y"] - box["height"]
                     self.assertAlmostEqual(gap, 12, delta=1)
+
+    def test_dynamics_group_captions_share_a_baseline(self):
+        self.view.click()
+        self.panel.get_by_role("group", name="Линии", exact=True).get_by_role(
+            "button", name="Подразделения"
+        ).click()
+        expect(self.panel.get_by_label("Состав показателя")).to_be_visible()
+        captions = self.panel.locator(
+            ".period-dynamics-settings :is(.analysis-choice-caption,legend):visible"
+        ).evaluate_all("""nodes=>nodes.map(n=>{
+          const r=n.getBoundingClientRect();return [r.top,r.bottom];
+        })""")
+        self.assertEqual(len(captions), 4)
+        for edge in zip(*captions):
+            self.assertLessEqual(max(edge) - min(edge), 1, captions)
 
     def test_comparison_paths_legends_csv_print_widths_and_return_to_totals(self):
         expect(self.totals).to_have_attribute("aria-pressed", "true")

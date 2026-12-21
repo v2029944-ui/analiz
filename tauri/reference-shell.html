@@ -74,6 +74,7 @@
     <small class="date-range-caption period-duration" id="sum-duration"></small>
   </section>
 </div>
+<small id="dateFeedback" data-date-feedback role="status" hidden></small>
 <div class="filter-shift-group"><span data-shift-caption></span>
   <div class="date-shifts" role="group" aria-label="Сдвинуть анализируемый период">
     <button type="button" class="filter-shift" data-shift="-1">← Назад</button>
@@ -81,7 +82,7 @@
   </div>
 </div>
 <small class="filter-shift-note"></small>
-<div class="filter-shortcuts"><button class="chip" data-retry-periods type="button" hidden>Повторить загрузку периодов</button><button class="filter-reset" type="button">Сбросить</button><button class="filter-confirm" type="button" data-apply-filters disabled>Применить</button></div>
+<div class="filter-shortcuts"><button class="chip" data-retry-periods type="button" hidden>Повторить загрузку периодов</button><button type="button" class="filter-reset-draft" data-cancel-filters hidden>Отменить изменения</button><button class="filter-reset" type="button">Сбросить</button><button class="filter-confirm" type="button" data-apply-filters disabled>Применить</button></div>
 <p class="period-length-note" hidden></p>
 </div>
 </details>

@@ -109,22 +109,60 @@
   const noticeDelay=1000;
   const isBusy=id=>$(id)?.getAttribute?.('aria-busy')==='true';
   const activePanel=()=>$('refNative')?.dataset?.panel;
-  function reportActivity(){
-    const panel=activePanel();
-    if(panel){
-      const entry=reportLoads[panel];
-      if(!entry||!isBusy(entry[0]))return '';
-      if(panel==='chartPanel'&&window.unifiedUI?.state?.chart==='table')return 'Обновляем таблицу значений…';
-      return entry[1];
+  function reportActivities(){
+    const active=new Map(),panel=activePanel(),entry=reportLoads[panel];
+    if(entry&&isBusy(entry[0])){
+      const table=panel==='chartPanel'&&window.unifiedUI?.state?.chart==='table';
+      active.set(entry[0],table?'Обновляем таблицу значений…':entry[1]);
     }
-    if($('s2')?.hidden===false&&isBusy('s2'))return 'Рассчитываем изменения…';
-    return $('s1')?.hidden===false&&isBusy('s1')?'Обновляем сводку…':'';
+    // Detailed analytics and the summary can be visible and pending together.
+    if(!panel||$('refRoot')?.hasAttribute?.('data-summary-analytics')){
+      if($('s2')?.hidden===false&&isBusy('s2'))active.set('s2','Рассчитываем изменения…');
+      if($('s1')?.hidden===false&&isBusy('s1'))active.set('s1','Обновляем сводку…');
+    }
+    return active;
   }
   let showTimer=null,visible=false,operations=window.tauriOperations,workspaceCommands=[];
+  // Context hints mirror the one live region above. Each anchor owns its delay
+  // and cleanup, so a finished export cannot hide a concurrent calculation.
+  function hint(anchor,label,before=false){
+    if(!anchor?.after)return ()=>{};
+    const node=document.createElement('span');
+    node.className='operation-hint';
+    node.setAttribute('aria-hidden','true');
+    node.textContent=label;
+    let finished=false;
+    const timer=setTimeout(()=>{
+      if(finished||!anchor.isConnected)return;
+      if(before)anchor.before(node);else anchor.after(node);
+    },noticeDelay);
+    return ()=>{finished=true;clearTimeout(timer);node.remove?.();};
+  }
+  window.exportHint=anchor=>hint(anchor,'Экспортируем CSV…');
+  const mirrors=new Map();
+  function updateHint(id,message,before=false){
+    const active=mirrors.get(id),anchor=$(id);
+    if(active&&active.message===message&&active.anchor===anchor)return;
+    active?.finish();mirrors.delete(id);
+    if(message&&anchor)mirrors.set(id,{message,anchor,finish:hint(anchor,message,before)});
+  }
+  function mirrorActivity(commands,reports){
+    const has=pattern=>commands.some(name=>pattern.test(name));
+    updateHint('inspectFile',has(/_import_preview$/)&&'Проверяем Excel…');
+    updateHint('saveImport',has(/_import_apply$/)&&'Проверяем и сохраняем отчёты…');
+    updateHint('metricKindChooseXlsx',has(/_metric_xlsx_preview$/)&&'Проверяем Excel…');
+    updateHint('metricKindApply',has(/_metric_(xlsx_)?apply$/)&&'Сохраняем отчёты…');
+    updateHint('metricKindCalculate',has(/_metric_(analysis|summary)$/)&&'Выполняем расчёт…');
+    updateHint('exportGroups',has(/_groups_export$/)&&'Экспортируем группы…');
+    for(const id of ['s1','s2',...Object.values(reportLoads).map(([id])=>id)]){
+      updateHint(id,reports.get(id),true);
+    }
+  }
   function renderActivity(){
     const reads=Number(operations?.reads)||0,saves=Number(operations?.saves)||0;
-    const report=reportActivity();
+    const reports=reportActivities(),report=reports.values().next().value;
     const commands=[...(operations?.activeCommands||[]),...workspaceCommands];
+    mirrorActivity(commands,reports);
     const stage=readStages.find(([command])=>commands.includes(command));
     const preparing=stage&&stage[0]!=='unified_name_options';
     const busy=reads>0||saves>0||Boolean(report)||workspaceCommands.length>0;
@@ -157,9 +195,9 @@
   }
   if(typeof MutationObserver==='function'){
     const observer=new MutationObserver(renderActivity);
-    for(const id of ['s1','s2','refNative',...Object.values(reportLoads).map(([id])=>id)]){
+    for(const id of ['s1','s2','refNative','refRoot',...Object.values(reportLoads).map(([id])=>id)]){
       const node=$(id);
-      if(node)observer.observe(node,{attributes:true,attributeFilter:['hidden','aria-busy','data-panel']});
+      if(node)observer.observe(node,{attributes:true,attributeFilter:['hidden','aria-busy','data-panel','data-summary-analytics']});
     }
   }
   renderActivity();

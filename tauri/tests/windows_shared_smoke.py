@@ -540,7 +540,7 @@ def verify_personal_transfer(writer, reader, folder, root, previous_generation):
     workbook.write_bytes(wide_xlsx(2025))
     source_hash = file_hash(workbook)
     preview_xlsx(writer, workbook, year=2025, report_count=365)
-    prompt = "Повторно проверить Excel и атомарно сохранить 365 отчётов"
+    prompt = "Повторно проверить Excel и сохранить 365 отчётов"
     writer.page.locator("#saveImport").click()
     dialog, owner = writer.confirmations.find_dialog(prompt)
     writer.confirmations.answer(dialog, owner, prompt, 1)
@@ -879,12 +879,15 @@ def _connect_two_clients(a, b, folder, note):
 def _import_year_with_cancellation(a, b, workbook, folder, baseline):
     preview_xlsx(a, workbook)
     save = a.page.locator("#saveImport")
-    prompt = "Повторно проверить Excel и атомарно сохранить 366 отчётов"
+    prompt = "Повторно проверить Excel и сохранить 366 отчётов"
     save.click()
     dialog, owner = a.confirmations.find_dialog(prompt)
     a.confirmations.answer(dialog, owner, prompt, 2)
     wait_for_text(a.page, "#unifiedImportStatus", "Сохранение отменено", 30_000)
-    expect(save).to_be_focused(timeout=30_000)
+    review = a.page.locator("#importReviewHeading")
+    expect(review).to_be_visible(timeout=30_000)
+    expect(review).to_be_focused(timeout=30_000)
+    expect(save).to_be_enabled()
     assert a.state()["reports"] == b.state()["reports"] == 0
     assert generations(folder) == baseline, "Cancelled import published shared data"
     save.click()

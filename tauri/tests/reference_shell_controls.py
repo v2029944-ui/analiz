@@ -323,16 +323,8 @@ class ReferenceShell:
             }
         )
         if has_issues:
-            overview = self.page.get_by_role(
-                "button", name="Открыть отчёт с замечаниями", exact=True
-            )
-            if overview.is_visible():
-                overview.click()
-            groups = self.page.locator("#qualityTable .quality-report-group")
-            if groups.count():
-                expect(groups.first).to_have_js_property("open", False)
-                groups.first.locator(":scope > summary").click()
-                expect(groups.first).to_have_js_property("open", True)
+            expect(self.page.locator("#qualityTable .quality-report-group")).to_have_count(0)
+            expect(self.page.locator("#qualityTable table")).to_have_count(1)
             expect(self.page.locator("#qualityTable tbody tr").first).to_be_visible()
             advice = self.page.locator("#qualityTable .quality-advice").first
             summary = advice.locator(":scope > summary")

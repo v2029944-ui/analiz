@@ -147,3 +147,12 @@ test('Preview refuses an unconfigured channel and a release outside Preview',asy
   assert.equal(wrong.counts().downloads,0);
   assert.equal(wrong.counts().closed,1);
 });
+
+test('the update blocker describes actual operation types without starting an installer',async()=>{
+ for(const [kind,op,reason] of [['reads','unified_reports',/чтения/],['reads','native_parts_import_preview',/проверки Excel/],['saves','native_parts_import_apply',/сохранения/],['reads','shared_workspace_sync',/синхронизации/]]){
+  const f=await fixture();f.approve(true);
+  Object.assign(f.ctx.window.tauriOperations,{[kind]:1,activeCommands:[op]});
+  await f.ids.installAppUpdate.listeners.click();
+  assert.match(f.ids.appUpdateStatus.textContent,reason);assert.equal(f.counts().downloads,0);
+ }
+});

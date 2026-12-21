@@ -212,8 +212,14 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
         "field=>{field.value='2024-01-07';field.dispatchEvent(new Event('change'));}"
     )
     page.locator("#inspectFile").click()
-    expect(page.locator("#importPreview")).to_contain_text("190")
-    expect(page.locator("#importPreview")).to_contain_text("2024-01-07")
+    expect(page.locator("#importPreview")).to_contain_text("190,00")
+    actions = page.locator("#uploadConfirmation .upload-review-actions button")
+    expect(actions).to_have_text(["Изменить параметры импорта", "Сохранить в общую базу"])
+    expect(page.locator("#uploadToConfirmation")).to_have_count(0)
+    note = page.locator("#uploadConfirmationNote")
+    expect(note).to_contain_text("База назначения: Общая база · /fixture/team")
+    expect(note).to_contain_text("Источник отчёта: База A")
+    expect(page.locator("#importPreview")).to_contain_text("07.01.2024")
     expect(page.locator("#importPreview")).to_contain_text("База A")
     expect(page.locator("#importPreview")).to_contain_text("Снятая работа")
     expect(page.locator("#importPreview")).to_contain_text("Вклады других источников сохранятся.")
@@ -222,14 +228,20 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     expect(page.locator("#saveImport")).to_be_disabled()
     picker.locator("input[value=a]").check()
     page.locator("#inspectFile").click()
-    page.locator("#replaceExisting").check()
+    page.locator("#saveImport").click()
+    expect(page.locator("#f32ImportOtherSource")).to_be_focused()
+    expect(page.locator("#importConsentError")).to_be_in_viewport()
     page.locator("#f32ImportOtherSource").check()
+    page.locator("#saveImport").click()
+    expect(page.locator("#replaceExisting")).to_be_focused()
+    page.locator("#replaceExisting").check()
     page.evaluate("partsFixture.confirm=false")
     page.locator("#saveImport").click()
     expect(page.locator("#unifiedImportStatus")).to_have_text("Сохранение отменено.")
     assert not page.evaluate(
         "partsFixture.calls.some(([name])=>name==='native_parts_import_apply')"
     )
+    expect(page.locator("#importReviewHeading")).to_be_focused()
     expect(page.locator("#f32ImportOtherSource")).not_to_be_checked()
     page.locator("#f32ImportOtherSource").check()
     page.evaluate("partsFixture.confirm=true")
@@ -274,7 +286,7 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     expect(page.get_by_text("wide-rest.xlsx", exact=True).first).to_be_visible()
     expect(page.locator("#saveImport")).to_be_disabled()
     page.locator("#inspectFile").click()
-    expect(page.locator("#importPreview")).to_contain_text("2024-01-07")
+    expect(page.locator("#importPreview")).to_contain_text("07.01.2024")
     assert (
         page.evaluate(
             "partsFixture.calls.filter(([name])=>name==='native_parts_import_apply').length"
@@ -292,8 +304,8 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     page.locator("#inspectFile").click()
     page.get_by_role("button", name="Проверить замену за этот день").click()
     expect(page.locator("#importPreview")).to_contain_text(
-        "Прежний итог: — (известная сумма: 160, данные неполные). "
-        "Итог после замены: — (известная сумма: 100, данные неполные)."
+        "Прежний итог: — (известная сумма: 160,00, данные неполные). "
+        "Итог после замены: — (известная сумма: 100,00, данные неполные)."
     )
     expect(page.locator("#importPreview")).to_contain_text(
         "Источник «Собственные работы» пока отсутствует."
@@ -303,6 +315,7 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     expect(page.locator("#unifiedImportStatus")).to_contain_text(
         "Укажите, сохранять ли копию"
     )
+    expect(page.get_by_role("radio", name="С проверенной копией")).to_be_focused()
     page.get_by_role("radio", name="С проверенной копией").check()
     save.click()
     expect(page.locator("#unifiedImportStatus")).to_have_text("Сохранение отменено.")
@@ -323,8 +336,8 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     confirmation = page.evaluate("partsFixture.confirmText")
     assert "Восстановление прежнего отчёта не гарантировано." in confirmation
     assert (
-        "прежний итог — (известная сумма: 160, данные неполные), "
-        "новый итог — (известная сумма: 100, данные неполные)"
+        "прежний итог — (известная сумма: 160,00, данные неполные), "
+        "новый итог — (известная сумма: 100,00, данные неполные)"
     ) in confirmation
     assert "Источник «Собственные работы» пока отсутствует." in confirmation
     assert (
@@ -419,6 +432,9 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     activity = retry_page.locator("#appActivity")
     expect(activity).to_contain_text("Проверяем Excel")
     expect(activity).to_be_in_viewport()
+    inline = retry_page.locator("#inspectFile + .operation-hint")
+    expect(inline).to_contain_text("Проверяем Excel")
+    expect(inline).to_have_attribute("aria-hidden", "true")
     assert retry_page.evaluate("hold.native_parts_import_preview") == 1
     retry_page.evaluate("hold.native_parts_import_previewDone()")
     expect_import_heading(retry_page, "Excel проверен")
@@ -429,10 +445,13 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     write.dispatch_event("click")
     expect(activity).to_contain_text("Импортируем отчёты Excel")
     expect(activity).to_be_in_viewport()
+    expect(inline).to_have_count(0)
+    expect(retry_page.locator("#saveImport + .operation-hint")).to_contain_text("сохраняем")
     assert retry_page.evaluate("hold.native_parts_import_apply") == 1
     retry_page.evaluate("hold.native_parts_import_applyDone()")
     expect(retry_page.get_by_role("heading", name="Отчёты сохранены")).to_be_visible()
     expect(activity).to_be_hidden()
+    expect(retry_page.locator(".operation-hint")).to_have_count(0)
     assert retry_page.evaluate("""partsFixture.calls
         .filter(([cmd])=>cmd==='native_parts_import_apply')
         .map(([,args])=>[args.sourceId, args.source])""") == [["b", "/fixture/day.xlsx"]]
@@ -462,7 +481,7 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     local.locator("#inspectFile").click()
     local.get_by_role("button", name="Проверить замену за этот день").click()
     expect(
-        local.get_by_role("heading", name="Замена отчёта без источника за 2024-01-06")
+        local.get_by_role("heading", name="Замена отчёта без источника за 06.01.2024")
     ).to_be_visible()
     local.get_by_role("radio", name="Без копии", exact=False).check()
     local.evaluate("partsFixture.confirm=false")

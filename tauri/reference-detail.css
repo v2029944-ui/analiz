@@ -240,7 +240,7 @@
 
 #refNative .metric-table > button {margin-block-start:8px}
 #refNative .metric-table > button + button {margin-inline-start:8px}
-#refNative #comparison .multi-filter:has(#comparisonMetrics) {margin-block-end:12px}
+#refNative #comparison .multi-filter:has(#comparisonMetrics) {margin-block-end:0}
 
 #refNative .database-backup-cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:.75rem}
 #refNative #reports {display:block;max-height:none;overflow:visible}

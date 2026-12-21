@@ -242,20 +242,16 @@
   #refRoot #sheet .filter-list-actions button {font-size:13px}
   #refRoot #sheet .filter-checkboxes {padding:4px var(--figma-gap-xs);border:0}
   #refRoot #sheet .filter-checkboxes label {padding:4px 0;gap:12px;min-height:42px;font-size:14px}
-  #refRoot[data-theme="light"] #sheet .filter-list-dialog > .filter-checkboxes:not([data-sql-scroll-host]) > label:hover {
-    background:var(--hover);
+  #refRoot #sheet .filter-checkboxes label,
+  #refRoot #sheet .filter-checkboxes label > span {color:var(--text)}
+  #refRoot #sheet .filter-checkboxes label:hover {
+    color:var(--text);background:var(--hover);
   }
+  #refRoot #sheet .work-picker-row label:is(:hover,:focus-within) :is(span,svg) {color:inherit}
   #refRoot #sheet .filter-checkboxes input {
     appearance:none;flex:none;width:20px;height:20px;margin:0;
     border:1px solid var(--field-border);border-radius:4px;background-color:var(--field-bg);
   }
-  #refRoot #sheet .filter-checkboxes input:checked {
-    border-color:var(--accent-fill);background:var(--accent-fill) url("assets/figma/filter-check.png") center / 14px 14px no-repeat;
-  }
-  #refRoot #sheet .filter-checkboxes input:indeterminate {
-    border-color:var(--accent-fill);background:var(--accent-fill) linear-gradient(var(--field-bg),var(--field-bg)) center / 10px 2px no-repeat;
-  }
-  #refRoot #sheet .filter-checkboxes input:focus-visible {outline:2px solid var(--focus);outline-offset:1px}
   #refRoot #sheet:has(.filter-list-dialog) form {
     margin:16px 0 0;padding:16px 0 0;border-top:1px solid var(--border);
     display:flex;justify-content:flex-end;gap:12px;
@@ -287,3 +283,46 @@
 }
 #refRoot #sheet :is(.work-picker-row, .work-picker-branch) :is(label, p) {overflow-wrap:anywhere}
 #refRoot #sheet .work-picker-member {padding-block:var(--figma-gap-xs)}
+
+/* Paint the mark with the palette's foreground, including on yellow fills.
+   Segmented controls and switches have their own visual state. */
+@media screen and (forced-colors:none) {
+  #refRoot :is(#sheet,#refNative,#s1,#s2,#reportShell) input[type=checkbox]:not([role=switch],.desktop-switch,.multi-choice input) {
+    appearance:none;display:inline-grid;place-content:center;box-sizing:border-box;
+    inline-size:20px;block-size:20px;min-inline-size:20px;min-block-size:20px;
+    padding:0;flex:none;border:1.5px solid var(--text);border-radius:4px;vertical-align:middle;
+    /* Keep the glyph and fill in sync when switching accent or state. */
+    transition-property:box-shadow;
+    background:var(--field-bg);color:var(--on-accent);
+  }
+  #refRoot :is(#sheet,#refNative,#s1,#s2,#reportShell) input[type=checkbox]:not([role=switch],.desktop-switch,.multi-choice input):is(:checked,:indeterminate) {
+    background:var(--accent-fill);border-color:var(--text);color:var(--on-accent);
+  }
+  #refRoot input[type=checkbox]:not([role=switch],.desktop-switch,.multi-choice input):checked::before {
+    content:"";width:12px;height:10px;background:currentColor;
+    clip-path:polygon(0 50%,14% 33%,40% 62%,86% 0,100% 16%,41% 100%);
+  }
+  #refRoot input[type=checkbox]:not([role=switch],.desktop-switch,.multi-choice input):indeterminate::before {
+    content:"";width:12px;height:3px;background:currentColor;clip-path:none;
+  }
+  #refRoot :is(#sheet,#refNative,#s1,#s2,#reportShell) input[type=checkbox]:not([role=switch],.desktop-switch,.multi-choice input):disabled {
+    opacity:1;border-style:dashed;cursor:not-allowed;
+  }
+  #refRoot :is(#sheet,#refNative,#s1,#s2,#reportShell) input[type=checkbox]:not([role=switch],.desktop-switch,.multi-choice input):focus-visible {
+    outline:2px solid var(--text);outline-offset:2px;
+  }
+  #refRoot .period-calendar .cal-grid button:not([aria-pressed=true]) {color:var(--text)}
+  #refRoot .period-calendar .cal-grid button.adjacent:not([aria-pressed=true]) {
+    color:color-mix(in srgb,var(--text) 25%,var(--muted));
+  }
+  #refRoot .period-calendar .cal-grid button[aria-pressed=true] {
+    background:var(--accent-fill);color:var(--on-accent);font-weight:700;
+  }
+  #refRoot .period-calendar .cal-grid button:enabled:hover {box-shadow:inset 0 0 0 1px currentColor}
+  #refRoot .period-calendar .cal-grid button:focus-visible {outline:2px solid currentColor;outline-offset:-3px}
+}
+@media (forced-colors:active) {
+  /* Keep the folder silhouette in system colors, including high contrast. */
+  #refRoot #sheet .work-group-option::before {forced-color-adjust:none;background:CanvasText}
+  #refRoot #refNative input[type=checkbox]:not([role=switch],.desktop-switch,.multi-choice input) {appearance:auto}
+}

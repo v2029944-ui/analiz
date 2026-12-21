@@ -177,17 +177,17 @@ def check_personal_excel(page, profile, database, confirmations, sources, orgs):
         wait_for_text(page, "#unifiedImportStatus", "Проверка завершена", 90_000)
         assert confirmations.revision() == before
         preview = page.locator("#importPreview")
-        row = preview.get_by_role("row").filter(has=page.get_by_text(DAY, exact=True))
+        row = preview.get_by_role("row").filter(has=page.get_by_text(".".join(reversed(DAY.split("-"))), exact=True))
         expect(row.get_by_role("cell").nth(2)).to_have_text(expected_source_amount)
         expect(row.get_by_role("cell").last).to_have_text(
-            f"— (известная сумма: {expected_known_total}, данные неполные)"
+            f"— (известная сумма: {expected_known_total},00, данные неполные)"
         )
         if replacement:
             page.locator("#replaceExisting").check()
         return next(name for _, source_id, name in sources if source_id == source)
 
     def save(name, changed, *, accept=True):
-        prompt = "Повторно проверить Excel и атомарно сохранить"
+        prompt = "Повторно проверить Excel и сохранить"
         page.locator("#saveImport").click()
         dialog, owner = confirmations.find_dialog(prompt)
         confirmations.answer(dialog, owner, prompt, 1 if accept else 2)
@@ -198,13 +198,13 @@ def check_personal_excel(page, profile, database, confirmations, sources, orgs):
         )
         wait_for_text(page, "#unifiedImportStatus", expected, 90_000)
 
-    first = inspect("a.xlsx", a, "— (известная сумма: 100, данные неполные)", 100)
+    first = inspect("a.xlsx", a, "— (известная сумма: 100,00, данные неполные)", 100)
     save(first, 0, accept=False)
     assert saved_parts(database, a, b) == (None, None, None, None)
     save(first, 1)
     assert saved_parts(database, a, b) == (15, 100, 100, None)
 
-    second = inspect("b.xlsx", b, "60", 160)
+    second = inspect("b.xlsx", b, "60,00", 160)
     expect(page.locator("#importPreview")).to_contain_text(
         "Есть замечания к качеству Excel."
     )
@@ -219,7 +219,7 @@ def check_personal_excel(page, profile, database, confirmations, sources, orgs):
     replaced_name = inspect(
         "a-replacement.xlsx",
         a,
-        "— (известная сумма: 130, данные неполные)",
+        "— (известная сумма: 130,00, данные неполные)",
         190,
         replacement=True,
     )
@@ -229,7 +229,7 @@ def check_personal_excel(page, profile, database, confirmations, sources, orgs):
     before_repeat = confirmations.revision()
     save(
         inspect(
-            "a-replacement.xlsx", a, "— (известная сумма: 130, данные неполные)", 190
+            "a-replacement.xlsx", a, "— (известная сумма: 130,00, данные неполные)", 190
         ),
         0,
     )

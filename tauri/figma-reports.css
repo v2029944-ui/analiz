@@ -199,12 +199,6 @@
   margin:0;padding:0;border:1px solid var(--figma-report-checkbox-border,var(--field-border));
   border-radius:4px;background:var(--field-bg);
 }
-#refNative[data-panel="upload"] .saved-reports-table .report-select input:checked {
-  border-color:var(--accent-fill);background:var(--accent-fill) url("assets/figma/filter-check.png") center/14px 14px no-repeat;
-}
-#refNative[data-panel="upload"] .saved-reports-table .report-select input:indeterminate {
-  border-color:var(--accent-fill);background:linear-gradient(var(--on-accent),var(--on-accent)) center/10px 2px no-repeat var(--accent-fill);
-}
 #refNative[data-panel="upload"] .saved-reports-table .report-period strong {font-size:var(--figma-body-size);font-weight:400}
 #refNative[data-panel="upload"] .report-delete-period {
   --figma-report-delete-height:176px;
@@ -428,8 +422,6 @@
   color:var(--warning);background:transparent;border:0;font:inherit;padding:3px 0;text-align:start;cursor:pointer;
 }
 #refNative[data-panel="upload"] .quality-issue-link:hover {text-decoration:underline}
-#refNative .quality-report-group + .quality-report-group {margin-block-start:var(--figma-gap-sm)}
-#refNative .quality-report-group > summary {padding-block:var(--figma-gap-xs);font-weight:600;cursor:pointer}
 #refNative[data-panel="upload"] .report-issue-detail {
   background:var(--surface);border:1px solid var(--desktop-panel-border);border-radius:8px;padding:24px;
 }
@@ -522,3 +514,7 @@
   margin:0;
   min-block-size:var(--figma-control-height);
 }
+
+#refNative #uploadConfirmationNote {white-space:pre-line;overflow-wrap:anywhere}
+#refNative .import-consent-error {font-weight:600;margin-block:.25rem .75rem}
+#refNative #uploadConfirmation .upload-review-actions {display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:center}

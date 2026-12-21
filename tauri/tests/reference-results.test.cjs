@@ -976,3 +976,25 @@ test('summary CSV paired averages require an explicit selection for each save',a
   assert.equal(f.exports.length,3);assert.equal(option.disabled,true);
  }
 });
+
+test('summary retry cannot double send or retry an obsolete selection',async()=>{
+ const f=fixture(),api=f.window.referenceResults,read=f.api.nativeAnalysisCompare;
+ api.init();
+ f.api.nativeAnalysisCompare=async()=>{throw Error('failed')};
+ await api.refresh(f.scope);
+ const retry=()=>f.s1.querySelectorAll('button').find(b=>b.textContent==='Повторить расчёт');
+ const obsolete=retry();assert.ok(obsolete);
+ await f.s1.querySelectorAll('button').find(n=>n.textContent==='Проверить отчёты').click();
+ const dialog=f.document.getElementById('sheet');
+ assert.doesNotMatch(dialog.textContent,/К составу сравнения/);
+ assert.match(dialog.textContent,/Состав сравнения будет доступен после расчёта сводки/);
+ assert.ok(dialog.querySelectorAll('button').some(b=>b.textContent==='Повторить расчёт'));
+ await dialog.close();
+ await api.refresh({...f.scope,from:'2024-02-01',to:'2024-02-02'});
+ let requests=0;const gate=deferred();
+ f.api.nativeAnalysisCompare=async(...args)=>{requests++;await gate.promise;return read(...args);};
+ await obsolete.click();assert.equal(requests,0);
+ const current=retry(),pending=current.click();await current.click();
+ assert.equal(requests,1);gate.resolve();await pending;
+ assert.equal(f.s1.getAttribute('aria-busy'),'false');assert.equal(retry(),undefined);
+});

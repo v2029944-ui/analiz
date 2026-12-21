@@ -7,6 +7,7 @@ import logging
 import re
 import sqlite3
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from typing import NamedTuple
 
@@ -197,12 +198,12 @@ def import_book(
         expect(preview).to_contain_text("Источник: " + source)
         if expected_warning:
             expect(preview).to_contain_text("Есть замечания к качеству Excel.")
-        row = preview.get_by_role("row").filter(has=page.get_by_text(start, exact=True))
+        row = preview.get_by_role("row").filter(has=page.get_by_text(".".join(reversed(start.split("-"))), exact=True))
         assert _number(row.get_by_role("cell").last.inner_text()) == combined
         if replace:
             page.locator("#replaceExisting").check()
     save = page.locator("#saveImport")
-    prompt = "Повторно проверить Excel и атомарно сохранить"
+    prompt = "Повторно проверить Excel и сохранить"
     if cancel:
         confirm(client, save, prompt, accept=False)
         wait_for_text(page, "#unifiedImportStatus", "Сохранение отменено")
@@ -938,7 +939,8 @@ def check_installed_reviewed_changes(
             f'#reports .report-record[data-start="{SECOND_DAY}"][data-end="{SECOND_DAY}"]'
         )
         expect(row).to_be_visible()
-        prompt = f"Удалить отчёт {SECOND_DAY} — {SECOND_DAY}"
+        display_day = ".".join(reversed(SECOND_DAY.split("-")))
+        prompt = f"Удалить отчёт {display_day} — {display_day}"
         action = report_delete_action(page, row)
         confirm(writer, action, prompt, accept=False)
         assert (
@@ -996,6 +998,13 @@ def seed_calendar_warning(client, organizations):
     ), headers
 
 
+def _calendar_day(page, stamp):
+    label = date.fromisoformat(stamp).strftime("%d.%m.%Y")
+    button = page.locator(f'#calendarDetails .calendar-day[aria-label^="{label}:"]')
+    expect(button).to_have_count(1)
+    return button
+
+
 def check_installed_calendar_quality(page, first, second, note):
     def open_calendar(scope, year, organizations):
         open_summary(page)
@@ -1021,9 +1030,7 @@ def check_installed_calendar_quality(page, first, second, note):
     expect(february).to_contain_text("Есть замечания по базе")
     expect(february).to_contain_text("Дней с отчётами: 0")
     february.click()
-    legacy = page.locator(
-        f'#calendarDetails button[aria-label^="{LEGACY_WARNING_DAY}:"]'
-    )
+    legacy = _calendar_day(page, LEGACY_WARNING_DAY)
     expect(legacy).to_have_attribute("aria-label", re.compile("Есть замечания по базе"))
     expect(legacy).not_to_contain_text("Сум.:")
     legacy_text = legacy.get_attribute("aria-label")
@@ -1041,7 +1048,7 @@ def check_installed_calendar_quality(page, first, second, note):
     for source, day_text in ((SOURCE_A, "Сум.: —"), (SOURCE_B, "Нет отчёта")):
         selected = open_calendar(source, 2024, [first, second])
         selected.locator('[data-month="2024-01"]').click()
-        first_day = page.locator(f'#calendarDetails button[aria-label^="{FIRST_DAY}:"]')
+        first_day = _calendar_day(page, FIRST_DAY)
         if source == SOURCE_B:
             expect(first_day).to_have_attribute(
                 "aria-label", re.compile("Есть замечания по источнику")
@@ -1050,9 +1057,9 @@ def check_installed_calendar_quality(page, first, second, note):
             expect(first_day).not_to_have_attribute(
                 "aria-label", re.compile("Есть замечания")
             )
-        zero = page.locator(f'#calendarDetails button[aria-label^="{SECOND_DAY}:"]')
+        zero = _calendar_day(page, SECOND_DAY)
         expect(zero).to_contain_text("Сум.: 0,00")
-        day = page.locator(f'#calendarDetails button[aria-label^="{THIRD_DAY}:"]')
+        day = _calendar_day(page, THIRD_DAY)
         expect(day).to_contain_text(day_text)
     note(
         "f32-calendar-quality-keeps-combined-warning-and-source-coverage-separate",

@@ -349,6 +349,18 @@ function showDivisionChart({scope:s,result,organizations}){
  window.analizWorkspace?.showChart({result,organizations,metric:s.metric,
   baseline:baseRange(s),period:visibleRange(s),format:overviewValue});
 }
+function summaryRetry(s,ticket){
+ const retry=button('Повторить расчёт',async()=>{
+  if(retry.disabled||s!==scope||generation!==ticket||!usable(scope)||$('#s1').getAttribute('aria-busy')==='true')return;
+  retry.disabled=true;
+  document.getElementById('sheet')?.close?.();
+  setBusy('#s1',true);
+  try{await refreshSummary(s,ticket);}
+  finally{retry.disabled=false;}
+ });
+ retry.className='button secondary';
+ return retry;
+}
 async function refreshSummary(s,ticket){
  const current=()=>ticket===generation&&scope===s;
  try{
@@ -370,7 +382,9 @@ async function refreshSummary(s,ticket){
   drawDivisions(summaryData);
   showDivisionChart(summaryData);
   void suggestWeeklyReports(s,after,current);
- }catch(error){if(current()){captions(s,['#s1']);shownSummaryRevision=null;summaryData=null;writeTable($('#s1 table'),divisionHeaders(s?.metric||'amount'),[]);summaryLeaders(null,s.metric);summaryCards(null,{summary:{}},0,0);$('#s1 .quality-notice').hidden=false;$('#s1 .quality-notice span').textContent='Не удалось рассчитать сводку: '+textError(error);}}
+ }catch(error){if(current()){captions(s,['#s1']);shownSummaryRevision=null;summaryData=null;writeTable($('#s1 table'),divisionHeaders(s?.metric||'amount'),[]);summaryLeaders(null,s.metric);summaryCards(null,{summary:{}},0,0);$('#s1 .quality-notice').hidden=false;const problem=$('#s1 .quality-notice span');
+  problem.textContent='Не удалось рассчитать сводку: '+textError(error);
+  problem.append(summaryRetry(s,ticket));}}
  finally{if(current()){
   if(!summaryData)window.analizWorkspace?.showChart(null);
   setBusy('#s1',false);
@@ -592,7 +606,9 @@ function openQuality(anchor){
  const root=resultDialog('Качество отчётов',anchor);
  if(s.dataLabel)root.append(el('p','Данные · '+s.dataLabel,'mut'));
  const nav=el('div',null,'seg'),content=el('div');
- root.append(button('← К составу сравнения',()=>openSample(anchor)),nav,content);
+ if(summaryData?.scope===s)root.append(button('← К составу сравнения',()=>openSample(anchor)));
+ else root.append(el('p','Состав сравнения будет доступен после расчёта сводки.'),summaryRetry(s,mine));
+ root.append(nav,content);
  const current=()=>scope===s&&mine===generation&&modal===modalTicket&&document.getElementById('sheet')?.open!==false;
  for(const [label,from,to]of [['Отчётный период',s.from,s.to],['База сравнения',s.baseFrom,s.baseTo]])nav.append(button(label,()=>draw(from,to)));
  function draw(from,to){
@@ -640,7 +656,8 @@ async function saveCsv(anchor,title,s,tab,resultCurrent,write){
  try{
   const destination=await api.chooseCsvPath(title+'-'+s.from+'-'+s.to+'.csv');
   if(!destination||job.control.signal.aborted||!current())return;
-  await write(destination,job.control.signal);
+  const finish=window.exportHint?.(anchor);
+  try{await write(destination,job.control.signal);}finally{finish?.();}
  }catch(error){if(current()&&!job.control.signal.aborted)notify(textError(error));}
  finally{
   if(csvJob===job){

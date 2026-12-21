@@ -246,3 +246,38 @@ test('empty calculation and import give first actions until a real result become
  assert.match(e.metricKindStatus.textContent,/повторно/);
  assert.equal(e.metricKindApply.hidden,true);
 });
+
+test('dates clear both status labels and an incompatible template never previews or imports',async()=>{
+ const {elements:e,window,calls}=mount();await window.metricKindWorkspaceReady;
+ e.metricKindFrom.value=e.metricKindTo.value='2026-11-18';
+ await e.metricKindChooseXlsx.events.click();
+ assert.match(e.metricKindStatus.textContent,/Проверено/);
+ assert.doesNotMatch(e.metricKindFile.textContent,/Проверяется/);
+ e.metricKindFrom.value='2026-11-17';e.metricKindFrom.events.change();
+ assert.doesNotMatch(e.metricKindStatus.textContent,/Проверено/);
+ assert.equal(e.metricKindFile.textContent,'');
+ e.metricKindSelect.value='plan_fact';e.metricKindSelect.events.change();
+ assert.equal(e.metricKindChooseXlsx.disabled,true);
+ await e.metricKindChooseXlsx.events.click();await e.metricKindApply.events.click();
+ assert.equal(calls.filter(x=>x[0]==='xlsx_preview').length,1);
+ assert.equal(calls.filter(x=>x[0]==='xlsx_apply').length,0);
+});
+test('a same revision snapshot or date edit during XLSX inspection cannot restore a plan',async()=>{
+ for(const during of ['database','field','wrongKind']){
+  let snapshot;
+  const {elements:e,window,calls}=mount({ui:{revision:3,onSnapshot(f){snapshot=f;}}});
+  await window.metricKindWorkspaceReady;
+  e.metricKindFrom.value=e.metricKindTo.value='2026-11-18';
+  const preview=window.desktopAPI.nativeMetricXlsxPreview;
+  window.desktopAPI.nativeMetricXlsxPreview=async(...args)=>{
+   const r=await preview(...args);
+   if(during==='database')snapshot({revision:3});
+   if(during==='field')e.metricKindTo.value='2026-11-19';
+   return during==='wrongKind'?{...r,kind:'plan_fact'}:r;
+  };
+  await e.metricKindChooseXlsx.events.click();
+  assert.equal(e.metricKindApply.disabled,true);
+  assert.doesNotMatch(e.metricKindFile.textContent+e.metricKindStatus.textContent,/Проверено|Проверяется/);
+  await e.metricKindApply.events.click();assert.ok(!calls.some(x=>x[0]==='xlsx_apply'));
+ }
+});

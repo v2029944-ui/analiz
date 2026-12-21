@@ -377,13 +377,15 @@ class NativeConfirmations:
                 "SELECT revision FROM storage_revision WHERE singleton=1"
             ).fetchone()[0]
 
-    def cancel_then_accept(self, trigger, prompt):
-        self.confirmation_cycles(trigger, prompt, accept=True)
+    def cancel_then_accept(self, trigger, prompt, *, cancel_focus=None):
+        self.confirmation_cycles(trigger, prompt, accept=True, cancel_focus=cancel_focus)
 
     def cancel_only(self, trigger, prompt, drafts=None):
         self.confirmation_cycles(trigger, prompt, drafts=drafts)
 
-    def confirmation_cycles(self, trigger, prompt, accept=False, drafts=None):
+    def confirmation_cycles(
+        self, trigger, prompt, accept=False, drafts=None, *, cancel_focus=None
+    ):
         revision = self.revision()
         before = drafts() if drafts else None
         closer = OwnedFileDialogs(self)
@@ -394,6 +396,13 @@ class NativeConfirmations:
             ("cancel", "close", "escape") + (("accept",) if accept else ())
         ):
             if index:
+                if cancel_focus is not None:
+                    # Import cancellation returns to the review. Reach Save by Tab.
+                    expect(cancel_focus).to_be_focused(timeout=30_000)
+                    for _ in range(20):
+                        trigger.page.keyboard.press("Tab")
+                        if trigger.evaluate("el => document.activeElement === el"):
+                            break
                 expect(trigger).to_be_focused(timeout=30_000)
                 trigger.press("Enter")
             else:
@@ -448,7 +457,9 @@ class NativeConfirmations:
                 )
             if action != "accept":
                 expect(trigger).to_be_enabled(timeout=30_000)
-                expect(trigger).to_be_focused(timeout=30_000)
+                target = cancel_focus if cancel_focus is not None else trigger
+                expect(target).to_be_visible(timeout=30_000)
+                expect(target).to_be_focused(timeout=30_000)
                 assert self.revision() == revision, (
                     "Cancelled native confirmation changed storage",
                     prompt,
@@ -919,7 +930,8 @@ def import_year(page, workbook, confirmations):
     )
     confirmations.cancel_then_accept(
         page.locator("#saveImport"),
-        "Повторно проверить Excel и атомарно сохранить 366 отчётов",
+        "Повторно проверить Excel и сохранить 366 отчётов",
+        cancel_focus=page.locator("#importReviewHeading"),
     )
     wait_for_text(page, "#unifiedImportStatus", "Сохранено отчётов: 366", 120_000)
     wait_for_text(page, "#unifiedIndexStatus", "Отчётов: 366", 90_000)
@@ -1112,7 +1124,8 @@ def check_cancelled_management_confirmations(page, confirmations):
     start, end = card.get_attribute("data-start"), card.get_attribute("data-end")
     confirmations.cancel_only(
         report_delete_action(page, card),
-        "Удалить отчёт " + start + " — " + end + " из личной базы?",
+        "Удалить отчёт " + ".".join(reversed(start.split("-"))) + " — "
+        + ".".join(reversed(end.split("-"))) + " из личной базы?",
     )
     assert confirmations.revision() == revision
     after = api(page, "nativeSettingsBootstrap")
@@ -1228,7 +1241,7 @@ def _check_calendar_detail_focus(page, month, leap, detail):
     detail.get_by_role("button", name="Закрыть подробности дня", exact=True).focus()
     page.keyboard.press("Escape")
     expect(leap).to_be_focused()
-    expect(detail.get_by_role("heading", name="2024-02-29", exact=True)).to_have_count(
+    expect(detail.get_by_role("heading", name="29.02.2024", exact=True)).to_have_count(
         0
     )
     page.keyboard.press("Escape")
@@ -1240,16 +1253,16 @@ def _check_calendar_detail_focus(page, month, leap, detail):
 def _check_leap_day_details(page, snapshot):
     month = page.locator('#reportCalendar [data-month="2024-02"]')
     month.click()
-    leap = page.locator('#calendarDetails .calendar-day[aria-label^="2024-02-29:"]')
+    leap = page.locator('#calendarDetails .calendar-day[aria-label^="29.02.2024:"]')
     assert page.locator("#calendarDetails .calendar-day").count() == 29
     assert leap.count() == 1
     assert "Дней: 29 · Пропусков: 0" in page.locator("#calendarDetails").inner_text()
     leap.click()
     detail = page.locator("#calendarDetails .calendar-day-details")
-    assert detail.get_by_role("heading", name="2024-02-29", exact=True).is_visible()
+    assert detail.get_by_role("heading", name="29.02.2024", exact=True).is_visible()
     detail.locator(".calendar-source").wait_for()
     assert detail.locator(".calendar-source").count() == 1
-    assert "2024-02-29" in detail.locator(".calendar-source strong").inner_text()
+    assert "29.02.2024" in detail.locator(".calendar-source strong").inner_text()
     expect(
         detail.get_by_role("heading", name="Подразделения", exact=True)
     ).to_be_visible()
@@ -2998,7 +3011,7 @@ class _ReportDeletion:
         expect(card.locator("strong")).to_contain_text("6 января 2030", timeout=90_000)
         confirmations.cancel_then_accept(
             report_delete_action(page, card),
-            "Удалить отчёт 2030-01-06 — 2030-01-06 из личной базы?",
+            "Удалить отчёт 06.01.2030 — 06.01.2030 из личной базы?",
         )
         wait_for_app_state(
             page,

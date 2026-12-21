@@ -63,3 +63,18 @@
   border-radius:var(--radius-control);
 }
 :is(#flash,#appActivity) .status-dismiss::before {content:'×';font-size:1.2rem;line-height:1}
+
+/* Stay in normal flow. Only the shared status announces the operation. */
+#refRoot .operation-hint {
+  display:inline-flex;align-items:center;gap:.55em;padding:.4em .65em;border-radius:6px;
+  max-width:100%;min-width:0;grid-column:1/-1;background:var(--subtle);color:var(--text);
+  font-weight:600;overflow-wrap:anywhere;
+}
+#refRoot .operation-hint::before {
+  content:"";inline-size:.8em;block-size:.8em;flex:none;border:2px solid currentColor;
+  border-inline-end-color:transparent;border-radius:50%;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .operation-hint::before {animation:sql-loading .8s linear infinite}
+}
+@media print {#refRoot .operation-hint {display:none}}

@@ -48,9 +48,11 @@
     catch{message('Уведомление скрыто до перезапуска. Сохранить отсрочку не удалось: локальные предпочтения недоступны.',true);}
   });
   function blocked(){
-    if(window.sharedWorkspace?.busy||window.sharedWorkspace?.state?.pending)return 'Дождитесь завершения синхронизации общей базы и повторите обновление.';
-    if(state.desktopSyncing||state.excelImports||state.folderImport||operations?.reads)return 'Завершите импорт или ручную проверку Excel и повторите обновление.';
+    const names=operations?.activeCommands||[];
+    if(window.sharedWorkspace?.busy||window.sharedWorkspace?.state?.pending||state.desktopSyncing||names.includes('shared_workspace_sync'))return 'Дождитесь завершения синхронизации общей базы и повторите обновление.';
     if(operations?.saves)return 'Дождитесь завершения сохранения данных и повторите обновление.';
+    if(state.excelImports||state.folderImport||names.some(name=>/_import_(preview|sheets|folder_context)$|_metric_xlsx_preview$/.test(name)))return 'Завершите импорт или дождитесь окончания проверки Excel и повторите обновление.';
+    if(operations?.reads)return 'Дождитесь завершения чтения данных и повторите обновление.';
     return '';
   }
   function lock(value){busy=value;check.disabled=install.disabled=bannerInstall.disabled=later.disabled=value;}

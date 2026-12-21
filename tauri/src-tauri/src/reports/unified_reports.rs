@@ -17,14 +17,18 @@ pub struct UnifiedQualityFilter {
     pub source: Option<String>,
     pub report_type: Option<String>,
     pub report_id: Option<String>,
+    pub sort: Option<String>,
+    pub periods_after: Option<String>,
 }
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct UnifiedQualityPage {
     pub revision: i64,
     pub issues: Vec<Value>,
     pub next_offset: Option<u32>,
     pub total: u64,
     pub counts: BTreeMap<String, u64>,
+    pub periods: BTreeMap<String, u32>,
+    pub next_period: Option<String>,
 }
 #[derive(Debug, Serialize)]
 pub struct UnifiedCalendar {
@@ -43,6 +47,7 @@ fn checked_filter(f: &UnifiedQualityFilter) -> Result<(), String> {
         &f.source,
         &f.report_type,
         &f.report_id,
+        &f.periods_after,
     ]
     .into_iter()
     .flatten()
@@ -67,42 +72,122 @@ fn checked_filter(f: &UnifiedQualityFilter) -> Result<(), String> {
     }
     Ok(())
 }
+fn category(issue: &Value) -> &str {
+    match issue["kind"].as_str().unwrap_or("warning") {
+        kind @ ("invalid" | "skipped" | "mismatch" | "warning" | "missing" | "duplicate"
+        | "overlap" | "empty-name" | "import" | "missing-day" | "missing-period") => kind,
+        _ => "other",
+    }
+}
+
+fn selected_kind(issue: &Value, kind: Option<&str>) -> bool {
+    kind.is_none_or(|k| {
+        category(issue) == k || issue["kind"].as_str() == Some(k)
+            || (k == "skipped" && issue["skipped"].as_bool() == Some(true))
+    })
+}
+
 fn matches_issue(v: &Value, f: &UnifiedQualityFilter) -> bool {
     f.organization
         .as_deref()
         .is_none_or(|o| v["organization"].as_str() == Some(o))
-        && f.kind.as_deref().is_none_or(|k| {
-            v["kind"].as_str() == Some(k)
-                || (k == "skipped" && v["skipped"].as_bool() == Some(true))
-        })
+        && selected_kind(v, f.kind.as_deref())
         && f.search
             .as_deref()
             .is_none_or(|s| v.to_string().to_lowercase().contains(&s.to_lowercase()))
 }
-impl UnifiedQualityPage {
-    fn collect(&mut self, issue: Value, offset: u32, limit: usize) -> Result<(), String> {
-        let kind = issue["kind"].as_str().unwrap_or("warning");
-        let known = [
-            "invalid",
-            "skipped",
-            "mismatch",
-            "warning",
-            "missing",
-            "duplicate",
-            "overlap",
-            "empty-name",
-            "import",
-        ];
-        *self
-            .counts
-            .entry(if known.contains(&kind) { kind } else { "other" }.to_owned())
-            .or_default() += 1;
-        if self.total >= u64::from(offset) && self.issues.len() < limit {
-            self.issues.push(issue);
-        }
-        self.total += 1;
-        Ok(())
+// Keep the unsorted path streaming. Only explicit sorts use an anonymous,
+// disposable SQLite file, separate from every application database. The
+// original traversal ordinal breaks ties across pages and in CSV.
+type Consumer<'a> = dyn FnMut(Value) -> Result<(), String> + 'a;
+
+fn ordered(
+    sort: Option<&str>,
+    read: impl FnOnce(&mut Consumer<'_>) -> Result<(), String>,
+    mut emit: impl FnMut(Value) -> Result<(), String>,
+) -> Result<(), String> {
+    let Some(sort) = sort else {
+        return read(&mut emit);
+    };
+    let (field, direction) = sort.split_once('-').ok_or("Invalid quality sort")?;
+    let sql = match direction {
+        "asc" => "SELECT payload FROM ranked ORDER BY key ASC, ordinal",
+        "desc" => "SELECT payload FROM ranked ORDER BY key DESC, ordinal",
+        _ => return Err("Invalid quality sort".into()),
+    };
+    if !matches!(field, "date" | "organization" | "kind") {
+        return Err("Invalid quality sort".into());
     }
+    let db = rusqlite::Connection::open("").map_err(err)?;
+    db.execute_batch(
+        "PRAGMA cache_size=-512;
+         PRAGMA temp_store=FILE;
+         CREATE TABLE ranked(key TEXT NOT NULL, ordinal INTEGER PRIMARY KEY, payload BLOB NOT NULL);
+         BEGIN;",
+    ).map_err(err)?;
+    let mut insert = db.prepare("INSERT INTO ranked(key,payload) VALUES(?1,?2)").map_err(err)?;
+    read(&mut |issue| {
+        let key = match field {
+            "date" => issue["date"].as_str()
+                .or_else(|| issue["period_start"].as_str()).unwrap_or_default(),
+            "organization" => issue["organization"].as_str().unwrap_or_default(),
+            _ => category(&issue),
+        };
+        let payload = serde_json::to_vec(&issue).map_err(err)?;
+        insert.execute(params![key.to_lowercase(), payload]).map_err(err)?;
+        Ok(())
+    })?;
+    drop(insert);
+    let mut stmt = db.prepare(sql).map_err(err)?;
+    let mut rows = stmt.query([]).map_err(err)?;
+    while let Some(row) = rows.next().map_err(err)? {
+        let data: Vec<u8> = row.get(0).map_err(err)?;
+        emit(serde_json::from_slice(&data).map_err(err)?)?;
+    }
+    Ok(())
+}
+
+fn quality_window(
+    revision: i64,
+    filter: &UnifiedQualityFilter,
+    offset: u32,
+    limit: usize,
+    read: impl FnOnce(&UnifiedQualityFilter, &mut Consumer<'_>) -> Result<(), String>,
+) -> Result<UnifiedQualityPage, String> {
+    checked_filter(filter)?;
+    let mut result = UnifiedQualityPage { revision, ..Default::default() };
+    // Category buttons show counts for the other active filters. The current
+    // category restricts the page and export, not the alternatives on the bar.
+    let mut conditions = filter.clone();
+    let selected = conditions.kind.take();
+    let mut counts = BTreeMap::new();
+    ordered(
+        filter.sort.as_deref(),
+        |push| read(&conditions, &mut |issue| {
+            let kind = category(&issue);
+            *counts.entry(kind.to_owned()).or_default() += 1;
+            if kind != "skipped" && issue["skipped"].as_bool() == Some(true) {
+                *counts.entry("skipped".to_owned()).or_default() += 1;
+            }
+            if selected_kind(&issue, selected.as_deref()) {
+                push(issue)?;
+            }
+            Ok(())
+        }),
+        |issue| {
+            if result.total >= u64::from(offset) && result.issues.len() < limit {
+                result.issues.push(issue);
+            }
+            result.total += 1;
+            Ok(())
+        },
+    )?;
+    result.counts = counts;
+    result.finish(offset, limit)?;
+    Ok(result)
+}
+
+impl UnifiedQualityPage {
     fn finish(&mut self, offset: u32, limit: usize) -> Result<(), String> {
         if self.total > u64::from(offset) + self.issues.len() as u64 {
             self.next_offset = Some(
@@ -238,18 +323,40 @@ impl Storage {
         if !(1..=50).contains(&limit) {
             return Err("Quality page must contain 1..=50 rows".into());
         }
-        let mut result = UnifiedQualityPage {
-            revision,
-            issues: Vec::new(),
-            next_offset: None,
-            total: 0,
-            counts: BTreeMap::new(),
+        let mut page = if filter.periods_after.as_deref().is_some_and(|s| !s.is_empty()) {
+            checked_filter(filter)?;
+            UnifiedQualityPage { revision, ..Default::default() }
+        } else {
+            quality_window(revision, filter, offset, limit, |conditions, visit| {
+                self.visit_saved_quality(revision, conditions, visit)
+            })?
         };
-        self.visit_saved_quality(revision, filter, |issue| {
-            result.collect(issue, offset, limit)
-        })?;
-        result.finish(offset, limit)?;
-        Ok(result)
+        // Return a bounded set of month masks independently of the visible report window.
+        if let Some(cursor) = &filter.periods_after {
+            let conn = self.connect()?;
+            read_model::check_revision(&conn, revision)?;
+            read_model::check_metadata_bounds(&conn)?;
+            let mut stmt = conn.prepare(
+                "SELECT report_type||':'||substr(period_start,1,7) AS k,
+                        SUM(DISTINCT (1 << (CAST(substr(period_start,9,2) AS INTEGER)-1)))
+                 FROM reports WHERE report_type IN ('day','week','month')
+                 AND report_type||':'||substr(period_start,1,7) > ?1
+                 AND CAST(substr(period_start,9,2) AS INTEGER) BETWEEN 1 AND 31
+                 GROUP BY k ORDER BY k LIMIT 50"
+            ).map_err(err)?;
+            for entry in stmt.query_map([cursor], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)? {
+                let (key, mask) = entry.map_err(err)?;
+                page.periods.insert(key,mask);
+            }
+            if page.periods.len() == 50 {
+                page.next_period = page.periods.keys().next_back().cloned();
+            }
+            read_model::check_revision(&conn, revision)?;
+        }
+        if filter.sort.is_some() {
+            read_model::check_revision(&self.connect()?, revision)?;
+        }
+        Ok(page)
     }
 
     pub fn unified_quality_csv(
@@ -259,7 +366,12 @@ impl Storage {
         destination: &Path,
     ) -> Result<(), String> {
         write_quality_export(destination, |writer| {
-            self.visit_saved_quality(revision, filter, |issue| write_quality_row(writer, &issue))
+            ordered(
+                filter.sort.as_deref(),
+                |visit| self.visit_saved_quality(revision, filter, visit),
+                |issue| write_quality_row(writer, &issue),
+            )?;
+            read_model::check_revision(&self.connect()?, revision)
         })
     }
 
@@ -574,6 +686,57 @@ mod tests {
         assert!(s.unified_quality_page(rev - 1, &f, 0, 50).is_err());
         assert!(s.unified_quality_page(rev, &f, 0, 51).is_err());
     }
+    #[test]
+    fn periods_include_reports_outside_the_current_page_and_search() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Storage::new(root.path().to_owned()).unwrap();
+        let c = store.connect().unwrap();
+        for i in 0..52 {
+            let day = format!("{}-01-31", 2000 + i);
+            c.execute("INSERT INTO reports VALUES(?1,'day',?2,?2,'month.xlsx','{}')", params![i.to_string(), day]).unwrap();
+        }
+        let mut f = UnifiedQualityFilter { periods_after: Some(String::new()), search: Some("no hits".into()), ..Default::default() };
+        let rev = store.revision().unwrap();
+        let first = store.unified_quality_page(rev, &f, 0, 1).unwrap();
+        assert_eq!(first.periods.len(), 50);
+        assert!(first.issues.is_empty());
+        f.periods_after = first.next_period;
+        let last = store.unified_quality_page(rev, &f, 0, 1).unwrap();
+        assert_eq!(last.periods.len(), 2);
+        assert_eq!(last.periods["day:2051-01"], 1 << 30);
+        assert!(last.next_period.is_none());
+        assert!(store.unified_quality_page(rev + 1, &f, 0, 1).is_err());
+    }
+
+    #[test]
+    fn globally_sorted_quality_pages_break_ties_before_paging_and_count_all_categories() {
+        let input = (0..103).map(|n|json!({"date": format!("2024-02-{:02}", 1 + n%27), "organization": if n%2 == 0{"Б"} else {"а"}, "kind": if n%4 == 0{"warning"} else {"invalid"}, "n": n})).collect::<Vec<_>>();
+        for key in ["date", "organization", "kind"] {
+            for dir in ["asc", "desc"] {
+                let mut expected = input.clone();
+                expected.sort_by_key(|v|v[key].as_str().unwrap().to_lowercase());
+                if dir == "desc"{expected.sort_by(|a, b|b[key].as_str().unwrap().to_lowercase().cmp(&a[key].as_str().unwrap().to_lowercase()));}
+                let filter = UnifiedQualityFilter{sort: Some(format!("{key}-{dir}")), ..Default::default()};
+                for start in [0, 50, 100] {
+                    let page = quality_window(1, &filter, start, 50, |_, send|input.iter().cloned().try_for_each(send)).unwrap();
+                    assert_eq!(page.issues, expected[start as usize..(start as usize + 50).min(103)]);
+                    assert_eq!(page.total, 103);
+                    assert_eq!(page.next_offset, if start<100{Some(start + 50)} else {None});
+                }
+            }
+        }
+        let f = UnifiedQualityFilter{kind: Some("other".into()), ..Default::default()};
+        let p = quality_window(1, &f, 0, 1, |_, send| {
+            send(json!({"kind": "invalid", "skipped": true}))?;
+            send(json!({"kind": "unknown"}))
+        }).unwrap();
+        assert_eq!(p.total, 1);assert_eq!(p.counts["skipped"], 1);assert_eq!(p.counts["invalid"], 1);
+        assert_eq!(p.counts["other"], 1);
+        for invalid in ["x", "invalid-asc", "date-abc"] {
+            assert!(ordered(Some(invalid), |_|Ok(()), |_|Ok(())).is_err());
+        }
+    }
+
     #[test]
     fn calendar_presence_does_not_claim_completeness() {
         let d = tempfile::tempdir().unwrap();
