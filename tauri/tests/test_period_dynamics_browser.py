@@ -29,10 +29,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class PreparedDesktop(unittest.TestCase):
-    launch_options = {}
-
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls, **launch_options):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         # Windows can return an 8.3 alias for TEMP. Compare canonical paths in serve().
@@ -52,7 +50,7 @@ class PreparedDesktop(unittest.TestCase):
         cls.browser = playwright.chromium.launch(
             executable_path=os.environ.get("ANALIZ_QA_BROWSER")
             or shutil.which("chromium"),
-            **cls.launch_options,
+            **launch_options,
         )
         cls.addClassCleanup(cls.browser.close)
 
@@ -112,10 +110,12 @@ class PreparedDesktop(unittest.TestCase):
 
 
 class WideChartTable(PreparedDesktop):
-    launch_options = {
-        "ignore_default_args": ["--hide-scrollbars"],
-        "args": ["--disable-features=OverlayScrollbar"],
-    }
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass(
+            ignore_default_args=["--hide-scrollbars"],
+            args=["--disable-features=OverlayScrollbar"],
+        )
 
     def test_scroll_wide_detail_table(self):
         from reference_table_scroll import check_tables
