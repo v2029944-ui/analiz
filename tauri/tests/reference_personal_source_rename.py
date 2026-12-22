@@ -38,15 +38,9 @@ def expect_summary_amount(page, amount):
 
 
 def choose_source(page, name, amount):
-    from reference_data_smoke import apply_filter_edits
-    from shared_period_controls import common_filters
+    from shared_period_controls import choose_data
 
-    button = common_filters(page).locator("#referenceData")
-    expect(button).to_be_enabled()
-    button.click()
-    page.locator("#sheet").get_by_role("button", name=name, exact=True).click()
-    apply_filter_edits(page)
-    expect(button).to_have_text(name)
+    choose_data(page, name, keyboard=False)
     expect_summary_amount(page, amount)
 
 

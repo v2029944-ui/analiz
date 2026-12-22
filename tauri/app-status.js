@@ -164,7 +164,7 @@
     if(activity.hidden===hidden&&!changed)return;
     // The sticky header gains a row for a long read. Keep scrolled history in
     // place, measuring the actual displacement after any native scroll clamp.
-    const history=window.scrollY>0&&activePanel()==='changes'&&(!hidden||!activity.hidden)
+    const history=(!hidden||!activity.hidden)&&activePanel()==='changes'&&window.scrollY>0
       ?$('changes'):null;
     const before=history?.getBoundingClientRect().top;
     if(changed)activityText.textContent=message;
