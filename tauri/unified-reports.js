@@ -863,7 +863,7 @@ function init(showConfirmation){
   }
   root.append(grid,detail);
   if(scoped){
-   root.append(button('Открыть список сохранённых отчётов',e=>openList(e.currentTarget)));
+   root.append(button('Открыть список сохранённых отчётов',e=>openDestination('list',e.currentTarget)));
    return;
   }
   for(const [type,title] of [['week','Недельные источники'],['month','Месячные источники']]){const group=el('details'),list=el('div');group.append(el('summary',title+' — отдельно от дневных итогов'),list);let loaded=false;group.addEventListener('toggle',()=>{if(group.open&&!loaded){loaded=true;const start=new Date(from+'T12:00:00Z');if(type==='week')start.setUTCDate(start.getUTCDate()-6);void sourceList(list,{from:start.toISOString().slice(0,10),to,report_type:type},rev);}});root.append(group);}

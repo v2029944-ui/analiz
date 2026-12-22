@@ -138,6 +138,21 @@ test('warm tabs and parallel opens avoid duplicate reads and retain details, exp
  snapshot();await flush();assert.equal(reads.length,6);
 });
 
+test('the scoped calendar month shortcut opens the saved list once and passes the actual opener',async()=>{
+ const calls=[],{window,nodes:n}=mount({
+  managementReportWindow:async()=>{calls.push('list');return {rows:[report],total_rows:1};}
+ });
+ window.sharedWorkspace={state:{daily_source_filters:true,available:true,workspace_token:'one'}};
+ window.referenceDesktop={openPanel:(panel,opener)=>calls.push([panel,opener])};
+ window.unifiedReports.refreshCalendarScope({revision:1,workspaceToken:'one',data:{source_id:'А'},organizations:['A']});
+ await n.unifiedUploadCalendar.click();await n.reportCalendar.children[0].click();
+ const link=n.calendarDetails.querySelectorAll('button').find(b=>b.textContent==='Открыть список сохранённых отчётов');
+ assert.ok(link);await link.fire('click',{currentTarget:link});
+ assert.deepEqual(calls,[['upload',link],'list']);
+ assert.equal(n.unifiedSavedReports.hidden,false);
+ assert.ok(n.reports.querySelectorAll('button').some(b=>b.textContent==='Открыть'));
+});
+
 test('calendar uses exact scope, coalesces identical pending reads and refreshes hidden selection only on return',async()=>{
  const reads=[],resolvers=[],time=clock();
  const {window,nodes:n,view}=mount({nativeReportYear:({year,data,organizations})=>new Promise(done=>{

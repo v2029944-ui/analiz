@@ -682,7 +682,8 @@ function chooseWorks(anchor){
    const group=row.kind==='group';
    // Older flat catalogs only support filtering by the whole group.
    if(insideGroup&&!opened.work_group_hierarchy){
-    host.append(make('p',row.name,'work-picker-member'));
+    const member=make('p',row.name);member.className='work-picker-member';
+    host.append(member);
     continue;
    }
    const line=row.has_children?make('div'):host;

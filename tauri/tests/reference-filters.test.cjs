@@ -692,6 +692,20 @@ test('work picker distinguishes names with and without a trailing comma and sele
   assert.deepEqual([...controls.scope.selectedNames],['Ремонт,']);
 });
 
+test('flat catalogs style read-only group members without making them selectable', async () => {
+  const {one,ui,choices,findInDialog}=await fixture();
+  choices[0].has_children=true;
+  ui.groupMembers=[{kind:'work',key:'work:first',name:'Монтаж'}];
+  await ui.configure({revision:1,org_names:['A'],work_group_hierarchy:false});
+  one('[data-pick=works]').onclick();
+  await new Promise(resolve=>setImmediate(resolve));
+  findInDialog('Состав группы «Ремонт»').onclick();
+  await new Promise(resolve=>setImmediate(resolve));
+  const member=findInDialog('Монтаж');
+  assert.equal(member.className,'work-picker-member');
+  assert.equal(member.options.length,0);
+});
+
 test('work picker loads group members only on expansion and inherits selection', async () => {
   const {one,ui,calls,choices,findInDialog,checkboxInDialog,controls} = await fixture();
   choices[0].has_children=true;
