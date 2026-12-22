@@ -29,3 +29,13 @@ test('the Preview CI checks versions before running the renderer suite', () => {
   assert.equal(json('package.json').scripts['check:versions'], 'node --test tests/versions.test.cjs');
   assert.match(read('../.github/workflows/preview-renderer.yml'), /^\s*run: npm --prefix tauri run check:versions\s*$/m);
 });
+
+test('the Preview upgrade check targets the preceding version and pins its installer', () => {
+  const version = json('src-tauri/tauri.preview.conf.json').version;
+  const script = read('tests/preview_upgrade.py');
+  const previous = script.match(/^PREVIOUS = "([^"]+)"/m)?.[1];
+  const [,series,number] = version.match(/^(.+-preview\.)(\d+)$/);
+  assert.equal(previous, series + (Number(number) - 1));
+  assert.match(script, /^PIN = "[a-f0-9]{64}"$/m);
+  assert.match(read('release-notes/' + version + '.md'), new RegExp('Preview ' + number + '\\b'));
+});

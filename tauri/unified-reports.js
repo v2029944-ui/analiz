@@ -1113,7 +1113,9 @@ function init(showConfirmation){
   closeIssueDetail();
   clearReportFilter.hidden=!qualityReportId;
   const ticket=++qualityTicket;
-  const current=()=>live(rev,ticket,qualityTicket)&&reportContext()===key&&(!pending||review===checked);
+  // A queued workbook scan may outlive the tab that requested it.
+  const current=()=>live(rev,ticket,qualityTicket)&&reportContext()===key&&
+   (!pending||(review===checked&&uploadMode==='quality'&&reportsVisible()));
   window.referenceDetail?.selectButtons?.('qualitySource','qualitySourceButtons');
   qualityCoverage.hidden=pending;
   qualityDataCard.hidden=true;qualityDataCard.inert=false;
@@ -1196,7 +1198,11 @@ function init(showConfirmation){
      if(!current())return;
      renderedQuality=null;
      periodHint.textContent='Не удалось загрузить все периоды. Можно задать даты вручную.';periodRetry.hidden=false;
-    }).finally(()=>clearTimeout(waiting));
+    }).finally(()=>{
+     clearTimeout(waiting);
+     // A cancelled continuation must not leave an incomplete selector cached.
+     if(pending&&ticket===qualityTicket&&!extraPreviewPeriods)renderedQuality=null;
+    });
    }
   }catch(error){if(current()){
     if(needPeriods){

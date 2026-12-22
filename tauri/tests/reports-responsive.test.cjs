@@ -220,3 +220,48 @@ for(const change of ['day','tab','page','same'])test('a confirmed calendar delet
  finish(true);await deleting;
  assert.equal(writes.length,change==='same'?1:0);
 });
+
+for(const destination of ['import','groups'])test('queued workbook scans stop when leaving quality for '+destination+' and resume from current conditions',async()=>{
+ let finish;
+ const reads=[],time=clock(),{nodes:n,view}=mount({
+  chooseWideXlsx:async()=>'/example.xlsx',
+  nativePreviewQualityPage:async q=>{
+   reads.push(q.filter.search);
+   return reads.length===1?new Promise(done=>finish=done):page;
+  }
+ },time);
+ await n.excelFile.click();n.importWeek.value='2024-01-01';await n.inspectFile.click();
+ n.qualitySource.value='pending';const opened=n.unifiedUploadQuality.click();await flush();
+ await inputValue(n.qualitySearch,'замена');await time.tick(250);
+ await inputValue(n.qualitySearch,'ремонт');await time.tick(250);
+ if(destination==='import')await n.unifiedUploadImport.click();else await view('groups');
+ finish({...page,total:17});await opened;await flush();await time.tick(300);
+ assert.deepEqual(reads,[null]);
+ assert.doesNotMatch(n.qualitySummary.textContent,/Не удалось/);
+ if(destination==='import')await n.unifiedUploadQuality.click();else await view('upload');
+ await flush();
+ assert.deepEqual(reads,[null,'ремонт']);assert.equal(n.qualityTable.scrollWindow.total,1);
+});
+
+test('a paused workbook period continuation is retried after returning to quality',async()=>{
+ let finish;
+ const reads=[],{nodes:n,view}=mount({
+  chooseWideXlsx:async()=>'/example.xlsx',
+  nativeLegacyImportPreview:async()=>({reviewToken:'a'.repeat(64),reportCount:85,rowCount:85,
+   conflicts:{},quality:{},sampleReports:[],qualityPeriodMonths:{'day:2024-01':1},qualityPeriodsPartial:true}),
+  nativePreviewQualityPage:async q=>{
+   const after=q.filter.periods_after;
+   reads.push(after);
+   if(reads.length===2)return new Promise(done=>finish=done);
+   return after?{...page,periods:{'day:2024-02':2}}:{...page,periods:{'day:2024-01':1},next_period:'51'};
+  }
+ });
+ await n.excelFile.click();n.importWeek.value='2024-01-01';await n.inspectFile.click();
+ n.qualitySource.value='pending';await n.unifiedUploadQuality.click();await flush();
+ assert.deepEqual(reads,['','51']);
+ await view('groups');finish({...page,periods:{'day:1999-01':1},next_period:'52'});await flush();
+ assert.deepEqual(reads,['','51']);
+ await view('upload');await flush();
+ assert.deepEqual(reads,['','51','','51']);
+ assert.deepEqual(n.qualityPeriod.children.map(o=>o.value),['all','day:2024-01-01','day:2024-02-02']);
+});
