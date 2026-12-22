@@ -532,8 +532,14 @@ class DesktopTablePager(unittest.TestCase):
         nav.locator("[data-page-action=next]").click()
         expect(nav.locator("[data-page-range]")).to_have_text("Позиции 101–128 из 128")
         expect(box.get_by_role("checkbox")).to_have_count(28)
+        self.assertEqual(p.evaluate("calls.map(c=>[c.search,c.offset,c.limit])"),
+                         [["", 0, 50], ["", 50, 50], ["", 100, 50]])
         nav.locator("[data-page-action=previous]").click()
+        expect(nav.locator("[data-page-range]")).to_have_text("Позиции 51–100 из 128")
+        expect(box.get_by_role("checkbox")).to_have_count(50)
         expect(p.get_by_role("checkbox", name="Работа 93", exact=True)).to_be_checked()
+        # Unchanged second page comes from this snapshot without a fourth read.
+        self.assertEqual(p.evaluate("calls.length"), 3)
         p.get_by_placeholder("Найти работу").fill("93")
         expect(box.get_by_role("checkbox")).to_have_count(1)
         expect(nav.locator("[data-page-range]")).to_have_text("Позиции 1–1 из 1")
@@ -542,8 +548,8 @@ class DesktopTablePager(unittest.TestCase):
         p.locator("[data-apply-filters]").click()
         self.assertEqual(p.evaluate("referenceFilters.scope.selectedKeys"), ["93"])
         self.assertEqual(
-            p.evaluate("calls.filter(r=>r.limit===50).map(r=>r.offset)"),
-            [0, 50, 100, 50, 0],
+            p.evaluate("calls.map(c=>[c.search,c.offset,c.limit])"),
+            [["", 0, 50], ["", 50, 50], ["", 100, 50], ["93", 0, 50]],
         )
         for revision, expected in [(2, ["93"]), (3, [])]:
             p.evaluate(
