@@ -153,6 +153,7 @@ struct Pending {
 enum PartsWrite {
     Deny,
     Allowed,
+    RenameOrganizations,
     Reviewed(Option<u64>),
 }
 enum PendingReserve {
@@ -1939,7 +1940,7 @@ impl Runtime {
                         );
                     }
                 }
-                PartsWrite::Allowed => {}
+                PartsWrite::Allowed | PartsWrite::RenameOrganizations => {}
             }
         }
         let mut candidate = self.fork_for_change(&state, checkout)?;
@@ -1965,9 +1966,13 @@ impl Runtime {
             candidate,
             reserve.map(PendingReserve::Replacement),
             ChangeReview {
-                replace: matches!(parts_write, PartsWrite::Allowed | PartsWrite::Reviewed(_))
+                replace: matches!(parts_write, PartsWrite::Allowed | PartsWrite::Reviewed(_) | PartsWrite::RenameOrganizations)
                     || access == Access::ManualPeriodWrite,
                 remove: matches!(parts_write, PartsWrite::Reviewed(_)),
+                // A backed-up organization rename rewrites existing labels
+                // in both sources and their diagnostics, not incoming Excel.
+                other: matches!(parts_write, PartsWrite::RenameOrganizations),
+                quality: matches!(parts_write, PartsWrite::RenameOrganizations),
                 ..Default::default()
             },
         )?;

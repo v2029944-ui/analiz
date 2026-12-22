@@ -347,3 +347,103 @@ fn desktop_repair_needs_consent_and_never_activates_a_foreign_store() {
     client.grant(folder.clone()).unwrap();
     assert!(client.connect_with_recovery(&folder, |_| panic!("wrong identity")).is_err());
 }
+
+#[test]
+fn preview9_rename_both_contributions_requires_valid_revision_and_backup() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = base.join("legacy");
+    let (lease, writer) = launch(&root.path().join("writer"));
+    let token = connect(&writer, &folder, false);
+    let (_b, reader) = launch(&root.path().join("reader"));
+    connect(&reader, &folder, false);
+    let revision = writer.execute(Some(&token), Access::Read, |s| {
+        s.prepare_management_bootstrap()?;
+        s.revision()
+    }).unwrap();
+    let backup = root.path().canonicalize().unwrap().join("before-rename.sqlite3");
+    let names = ["Юг".into(), "Север".into(), "Запад".into(), "Восток".into()];
+    let rename = |n| writer.rename_organizations(&lease, Some(&token), n, &names, &backup,
+        &crate::storage::ManagementJob::new());
+    assert!(rename(revision-1).is_err());
+    assert!(!backup.exists());
+    rename(revision).unwrap();
+    assert!(backup.is_file());
+    assert!(reader.sync().unwrap().available);
+    assert_eq!(amounts(&reader), [100.,60.,40.,20.]);
+    let token = reader.status().unwrap().workspace_token;
+    reader.execute(Some(&token), Access::Read, |storage| {
+        assert_eq!(storage.connect()?.query_row("SELECT count(*) FROM daily_report_part_rows
+            WHERE organization IN ('Юг','Север','Запад','Восток')",[],|r| r.get::<_,usize>(0)).unwrap(),4);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn preview9_verified_rebuild_preserves_unrepairable_cache() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = directory(&base.join("legacy")).unwrap();
+    let home = root.path().join("reader");
+    let (lease, client) = launch(&home);
+    connect(&client, &folder, false);
+    drop((client,lease));
+    let cache = home.join("cache/shared-cache").join(hash(folder.to_string_lossy().as_bytes()));
+    let db = cache.join("local-parts-v9/reports.sqlite3");
+    // A damaged pending operation cannot be discarded by granting recovery.
+    Connection::open(&db).unwrap().execute_batch("DROP TABLE nodes; UPDATE state SET pending=x'01'").unwrap();
+    {
+        let (_guard, damaged) = launch(&home);
+        damaged.grant(folder.clone()).unwrap();
+        assert!(damaged.connect_with_recovery(&folder, |_| true).is_err());
+        let probe = Connection::open(&db).unwrap();
+        assert_eq!(probe.query_row("SELECT hex(pending) FROM state", [], |r|r.get::<_,String>(0)).unwrap(), "01");
+        // Remove the injected fault from this synthetic fixture only.
+        probe.execute("UPDATE state SET pending=NULL", []).unwrap();
+    }
+    let (_b, client) = launch(&home);
+    assert!(!client.status().unwrap().available);
+    client.grant(folder.clone()).unwrap();
+    assert!(client.connect_with_recovery(&folder, |_| false).is_err());
+    client.connect_with_recovery(&folder, |_| true).unwrap();
+    assert_eq!(amounts(&client), [100.,60.,40.,20.]);
+    assert!(fs::read_dir(cache).unwrap().flatten().any(|f| f.file_name().to_string_lossy()
+        .starts_with("preserved-ab-") && f.path().join("original/reports.sqlite3").is_file()));
+}
+
+#[test]
+fn preview9_confirmed_xlsx_can_replace_two_identical_keys() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("new");
+    fs::create_dir(&folder).unwrap();
+    let (_lease, writer) = launch(&root.path().join("writer"));
+    connect(&writer, &folder, true);
+    let options = PartsWorkbook::Legacy { options: LegacyOptions {
+        sheet: "xl/worksheets/sheet1.xml".into(), kind: "day".into(), start: "2024-01-06".into(),
+        organizations: ["СМУ16".into(), "АВТО".into(), "ТРАК".into(), "ЦЕНТР".into()],
+        period_dates: Some(vec!["2024-01-06".into(), "2024-01-07".into()]),
+        mappings: Some((0..2).map(|i| TripleMapping {
+            header_row: 1, work_col: 3 * i + 1, count_col: 3 * i + 2, amount_col: 3 * i + 3,
+        }).collect()),
+    }};
+
+    for amount in [50,65] {
+        let path = root.path().join(format!("duplicate-{amount}.xlsx"));
+        tests::write_contribution(&path, "СМУ16", 5, amount, 20, true);
+        let file = path.to_str().unwrap();
+        let token = writer.status().unwrap().workspace_token;
+        let source = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+        let review = writer.preview_parts_import(&token, file, &options, &source).unwrap();
+        let mut flags = PartsImportConfirmation {
+            replace_part: false, accept_other_source: false, accept_quality: true,
+        };
+        if amount == 65 {
+            assert!(writer.apply_parts_import(&token,file,&options,&source,&review.review_token,&flags).is_err());
+            flags.replace_part = true;
+        }
+        writer.apply_parts_import(&token,file,&options,&source,&review.review_token,&flags).unwrap();
+    }
+    assert_eq!(amounts(&writer), [65.,65.,20.,20.]);
+}

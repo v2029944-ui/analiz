@@ -623,3 +623,60 @@ fn records_reordered_duplicates_and_fractional_tokens_survive() {
     r.db.execute("DELETE FROM report_rows WHERE report_id='month' AND row_index=0",[]).unwrap();
     assert!(r.sync().is_err());
 }
+
+#[test]
+fn preview9_historical_receipts_survive_deletion_and_initial_transfer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (old, mut w) = origin(tmp.path());
+    let db = old.storage.connect().unwrap();
+    receipt(&db);
+    db.execute("DELETE FROM reports WHERE id LIKE 'native-%'", []).unwrap();
+    let mut input = Input::start(db, &w).unwrap();
+    let tip = input.send(&mut w, YES).unwrap();
+    let (_, mut r) = profile(tmp.path(), "r", true);
+    assert_eq!(r.sync().unwrap(), tip);
+    assert_eq!(sql(&r.db, "SELECT rows FROM import_receipts"), 3);
+    assert_eq!(sql(&r.db, "SELECT count(*) FROM reports WHERE id LIKE 'native-%'"), 0);
+    compare(&input.db, &r.db);
+
+    let next = tempfile::tempdir().unwrap();
+    let (_old, mut input, mut w, _storage, mut reader) = ready(next.path());
+    input.db.execute("DELETE FROM reports WHERE id LIKE 'native-%'", []).unwrap();
+    let published = input.send(&mut w, YES).unwrap();
+    assert_eq!(reader.sync().unwrap(), published);
+    assert_eq!(sql(&reader.db, "SELECT rows FROM import_receipts"), 3);
+    compare(&input.db, &reader.db);
+}
+
+#[test]
+fn preview9_slashes_in_business_names_never_allow_paths_in_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (old, mut w) = origin(tmp.path());
+    let db = old.storage.connect().unwrap();
+    seed(&db, "mixed");
+    db.execute("UPDATE kv SET json=replace(replace(CAST(json AS TEXT),'Сборка • Ω','Монтаж/демонтаж'),'Группа','С/В') WHERE name='settings'", []).unwrap();
+    db.execute("UPDATE reports SET json=CAST(replace(CAST(json AS TEXT),'Сборка • Ω','Монтаж/демонтаж') AS BLOB) WHERE id='week'", []).unwrap();
+    let mut input = Input::start(db, &w).unwrap();
+    input.send(&mut w, YES).unwrap();
+    assert_eq!(sql(&w.db, "SELECT count(*) FROM report_rows WHERE work='Монтаж/демонтаж' AND report_id='week'"), 2);
+    for s in ["a/b", "/local/data", "../data", "C:/folder/file.xlsx", "ref-not-a-digest"] {
+        assert!(records::source(s).is_err());
+    }
+    compare(&input.db, &w.db);
+}
+
+#[test]
+fn preview9_metric_source_alias_survives_repeated_publication() {
+    let alias = records::source("name.xlsx").unwrap();
+    assert_ne!(alias, "name.xlsx");
+    assert_eq!(records::source(&alias).unwrap(), alias);
+    let tmp = tempfile::tempdir().unwrap();
+    let (_old, mut input, mut w, _reader, mut r) = ready(tmp.path());
+    input.db.execute("UPDATE metric_report_docs SET source_name=?1 WHERE id='first'", [&alias]).unwrap();
+    input.db.execute_batch("UPDATE metric_report_values SET organization='АВТО' WHERE report_id='first' AND row_no=1;
+        UPDATE metric_catalog_revision SET revision=revision+1").unwrap();
+    let tip = input.send(&mut w, YES).unwrap();
+    assert_eq!(r.sync().unwrap(), tip);
+    let actual:String = r.db.query_row("SELECT source_name FROM metric_report_docs WHERE id='first'", [], |r|r.get(0)).unwrap();
+    assert_eq!(actual, alias);
+}

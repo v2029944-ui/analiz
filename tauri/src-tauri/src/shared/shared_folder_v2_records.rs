@@ -251,9 +251,16 @@ fn only(v:&Value, fields:&str) -> Result<()> {
 }
 
 fn label(s:&str) -> Result<()> {
+    check(!s.contains('/'), "private value")?;
+    business_label(s)
+}
+
+fn business_label(s:&str) -> Result<()> {
     safe_text(s)?;
+    check(!s.split('/').any(|part| matches!(part.trim(), "" | "." | "..")),
+        "invalid business label")?;
     let lower=s.to_lowercase();
-    check(!lower.contains('/') && !["password","bearer","token","secret=",".json",".zip",".txt",".db",".sqlite","api_key"]
+    check(!["password","bearer","token","secret=",".json",".zip",".txt",".db",".sqlite","api_key"]
         .iter().any(|p|lower.contains(p)), "private value")
 }
 
@@ -263,7 +270,9 @@ pub(in super::super) fn source(s:&str) -> Result<String> {
         return Ok(format!("ref-{}",hash(s.as_bytes())));
     }
     label(s)?;
-    check(!s.starts_with("ref-"),"reserved source alias")?;
+    if let Some(digest) = s.strip_prefix("ref-") {
+        check(valid_hash(digest), "reserved source alias")?;
+    }
     Ok(s.to_owned())
 }
 
@@ -271,7 +280,15 @@ fn check_strings(v:&Value) -> Result<()> {
     match v {
         Value::String(s) if !s.is_empty()=>label(s),
         Value::Array(list)=>list.iter().try_for_each(check_strings),
-        Value::Object(m)=>m.values().try_for_each(check_strings),
+        Value::Object(m)=>m.iter().try_for_each(|(key,value)| match (key.as_str(),value) {
+            ("work" | "organization" | "name", Value::String(s)) if !s.is_empty() => business_label(s),
+            ("works" | "orgNames" | "organizations", Value::Array(values)) =>
+                values.iter().try_for_each(|item| match item {
+                    Value::String(s) if !s.is_empty() => business_label(s),
+                    other => check_strings(other),
+                }),
+            _ => check_strings(value),
+        }),
         _=>Ok(()),
     }
 }
@@ -297,7 +314,7 @@ fn validate_report(db:&Connection,id:&str,kind:&str,start:&str,end:&str,raw:&str
     check(v.get("rowCount").is_none_or(|n|n.as_u64()==Some(rows.len() as u64)), "wrong row count")?;
     for row in rows {
         only(row,"row_index organization work count amount source_row work_cell count_cell amount_cell")?;
-        for key in ["work","organization"] { label(row[key].as_str().ok_or("missing label")?)?; }
+        for key in ["work","organization"] { business_label(row[key].as_str().ok_or("missing label")?)?; }
         for key in ["count","amount"] {
             check(row.get(key).is_some_and(|x|x.is_null() || x.as_f64().is_some_and(f64::is_finite)), "bad numeric field")?;
         }
@@ -372,13 +389,13 @@ pub(super) fn core_settings(raw:Option<String>) -> Result<Option<String>> {
         for g in v["groups"].as_array().ok_or("missing groups")? {
             only(g,"id name works")?;
             label(g["id"].as_str().ok_or("group id")?)?;
-            label(g["name"].as_str().ok_or("group name")?)?;
-            for w in g["works"].as_array().ok_or("missing works")? { label(w.as_str().ok_or("work")?)?; }
+            business_label(g["name"].as_str().ok_or("group name")?)?;
+            for w in g["works"].as_array().ok_or("missing works")? { business_label(w.as_str().ok_or("work")?)?; }
         }
         for entry in v["catalog"].as_array().ok_or("missing catalog")? {
             only(entry,"work organization")?;
-            label(entry["work"].as_str().ok_or("bad work")?)?;
-            if let Some(o)=entry.get("organization") { label(o.as_str().ok_or("organization")?)?; }
+            business_label(entry["work"].as_str().ok_or("bad work")?)?;
+            if let Some(o)=entry.get("organization") { business_label(o.as_str().ok_or("organization")?)?; }
         }
         if let Some(links)=v.get("workGroupTreeParents") {
             for l in links.as_array().ok_or("group parents")? {
@@ -480,6 +497,10 @@ pub(super) fn plan(db:&Connection, client:&Client, review:Review, initial:bool, 
         }
         if old==new { continue; }
         if !initial {
+            if kind == RECEIPT && !new.is_empty() {
+                check(old.is_empty(), "changed import receipt")?;
+                verify_receipt(db, &id, read_model::revision(db)?, false)?;
+            }
             check(!new.is_empty() || review.remove,"confirm deletion")?;
             check(old.is_empty() || new.is_empty() || review.replace,"confirm replacement")?;
         }
@@ -561,7 +582,7 @@ fn patch_values(tx:&Transaction<'_>,store:&Store,h:&read_model::ReportHeader,raw
 fn write_report(tx:&Transaction<'_>,store:&Store,header:read_model::ReportHeader,raw:String) -> Result<()> {
     let id=&header.id;
     let n=validate_report(tx,id,&header.report_type,&header.period_start,&header.period_end,&raw)?;
-    if let Some(name)=&header.source_name { label(name)?; }
+    if let Some(name)=&header.source_name { check(source(name)? == *name, "noncanonical source")?; }
     check(!tx.query_row("SELECT EXISTS(SELECT 1 FROM composed_report_days WHERE report_id=?1)",[id],
         |r|r.get::<_,bool>(0)).map_err(err)?,"reserved composed id")?;
     if patch_values(tx,store,&header,&raw,n)? { return Ok(()); }
@@ -593,10 +614,10 @@ fn write_report(tx:&Transaction<'_>,store:&Store,header:read_model::ReportHeader
 fn write_metric(tx:&Connection,store:&Store,doc:metric_reports::MetricDocument) -> Result<()> {
     let kind=metric_reports::kind_by_id(&doc.kind)?;
     metric_reports::validate_document(&doc,&kind)?;
-    label(&doc.source_name)?;
+    check(source(&doc.source_name)? == doc.source_name, "noncanonical source")?;
     for row in &doc.rows {
-        label(&row.dimension)?;
-        if let Some(o)=&row.organization { label(o)?; }
+        business_label(&row.dimension)?;
+        if let Some(o)=&row.organization { business_label(o)?; }
     }
     let mut c=store.counters.borrow_mut();
     let old:Option<String>=tx.query_row("SELECT kind FROM metric_report_docs WHERE id=?1",
@@ -734,7 +755,7 @@ fn verify_links(tx:&Connection,id:&str) -> Result<()> {
     Ok(())
 }
 
-fn verify_receipt(tx:&Connection,op:&str,revision:i64) -> Result<()> {
+fn verify_receipt(tx:&Connection,op:&str,revision:i64,history:bool) -> Result<()> {
     let receipt:Option<(i64,i64,i64)>=tx.query_row("SELECT revision,reports,rows FROM import_receipts
         WHERE operation_id=?1",[op],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(err)?;
     let mut stmt=tx.prepare("SELECT id,json_array_length(CAST(json AS TEXT),'$.rows') FROM reports
@@ -750,7 +771,10 @@ fn verify_receipt(tx:&Connection,op:&str,revision:i64) -> Result<()> {
     }
     check(match receipt {
         None=>count==0,
-        Some((rev,n,total))=>rev<=revision && count==n && total==rows,
+        // An import receipt describes the original batch. After a later
+        // deletion or replacement only a subset of its IDs may survive.
+        Some((rev,n,total))=>rev<=revision && ((count==n && total==rows)
+            || (history && rev<revision && count<n && rows<=total)),
     },"receipt does not describe current reports")
 }
 
@@ -798,7 +822,7 @@ pub(super) fn finish(tx:&Transaction<'_>,store:&Store,keys:&[u64]) -> Result<()>
     drop(stmt);
     tx.execute_batch("DROP TABLE IF EXISTS temp.an_members; DROP TABLE IF EXISTS temp.an_descriptors;").map_err(err)?;
     for id in links { verify_links(tx,&id)?; }
-    for op in operations { verify_receipt(tx,&op,meta.revision)?; }
+    for op in operations { verify_receipt(tx,&op,meta.revision,true)?; }
     for &k in keys.iter().filter(|&&k|(6..BASE).contains(&k)) {
         let d=date(k)?;
         check(tx.query_row("SELECT count(*)<=1 FROM reports WHERE report_type='day' AND period_start=?1",

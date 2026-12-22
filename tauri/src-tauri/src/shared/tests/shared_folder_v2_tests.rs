@@ -206,6 +206,10 @@ fn independent_processes_and_restarts() {
 }
 
 pub(super) fn write_book(path: &Path, org: &str, qty: i64, amount: i64, next: i64) {
+    write_contribution(path, org, qty, amount, next, false)
+}
+
+pub(super) fn write_contribution(path: &Path, org: &str, qty: i64, amount: i64, next: i64, duplicate: bool) {
     let mut zip = zip::ZipWriter::new(File::create(path).unwrap());
     let mut part = |name: &str, content: &str| {
         zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
@@ -215,7 +219,7 @@ pub(super) fn write_book(path: &Path, org: &str, qty: i64, amount: i64, next: i6
         format!(r#"<c r="{col}{row}" t="inlineStr"><is><t>{s}</t></is></c>"#)
     };
     let mut sheet = String::from("<worksheet><sheetData>");
-    for row in 1..=3 {
+    for row in 1..=if duplicate { 4 } else { 3 } {
         sheet.push_str(&format!(r#"<row r="{row}">"#));
         for (a, b, c, count, sum) in [('A', 'B', 'C', qty, amount), ('D', 'E', 'F', next / 10, next)] {
             if row == 1 {
@@ -223,6 +227,8 @@ pub(super) fn write_book(path: &Path, org: &str, qty: i64, amount: i64, next: i6
                 sheet += &text(b, row, "Количество");
                 sheet += &text(c, row, "Сумма");
             } else {
+                let sum = if duplicate && row == 2 { 2*sum } else { sum };
+                let count = if duplicate && row == 2 { 2*count } else { count };
                 sheet += &text(a, row, if row == 2 { org } else { "Монтаж, м" });
                 sheet += &format!(r#"<c r="{b}{row}"><v>{count}</v></c><c r="{c}{row}"><v>{sum}</v></c>"#);
             }

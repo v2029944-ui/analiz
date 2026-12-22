@@ -556,11 +556,20 @@ pub(in crate::storage) fn recover(folder: &Path, cache: &Path, previous: u64, pi
                         let root = last.root.as_deref().ok_or("Нет отметки состава базы.")?;
                         let data = open.store.get(b'N', root)?;
                         decode::<Node>(b'N', &data)?.at(0, 0)?;
-                        tx.execute("INSERT INTO nodes VALUES(0,0,?1)
-                            ON CONFLICT(depth,prefix) DO UPDATE SET value=excluded.value", [data]).map_err(err)?;
-                        marker(&tx, &open.store, user)?;
-                        integrity(&tx)?;
-                        return tx.commit().map_err(err);
+                        // Only try to repair locally after the identity, journal,
+                        // ancestry and remote root checks above have succeeded.
+                        let repair = || -> Result<()> {
+                            tx.execute("INSERT INTO nodes VALUES(0,0,?1)
+                                ON CONFLICT(depth,prefix) DO UPDATE SET value=excluded.value",
+                                [data]).map_err(err)?;
+                            marker(&tx, &open.store, user)?;
+                            integrity(&tx)
+                        };
+                        if repair().is_ok() {
+                            return tx.commit().map_err(err);
+                        }
+                        tx.rollback().map_err(err)?;
+                        // Preserve the damaged projection before rebuilding it.
                     }
                 }
             }

@@ -914,3 +914,23 @@ fn k048_source_rejects_a_day_linked_to_different_document_bounds() {
     assert!(result.is_err(), "a generated document cannot supersede different bounds");
     assert_eq!(proofs(&db),before);
 }
+
+#[test]
+fn preview9_quality_above_leaf_limit_roundtrips_and_can_be_removed() {
+    let root = tempfile::tempdir().unwrap();
+    let (_old, mut input, mut w, mut r) = prepare(root.path());
+    let rows = [value("Тест", Some(2.), Some(10.))];
+    let list: Vec<_> = (1..=2400).map(|i| serde_json::json!({
+        "sequence":i, "reason":"Проверить показание", "kind":"warning", "organization":"СМУ16"
+    })).collect();
+    let issues = serde_json::to_string(&list).unwrap();
+    assert!(issues.len() > LIMIT);
+    apply(&mut input.db, "2024-01-08", 1, &["СМУ16"], &rows, Some(&issues), 87).unwrap();
+    assert!(input.plan(&w, Review { quality:false, ..APPROVED }).is_err());
+    transfer(&mut input, &mut w, &mut r);
+    let actual: String = r.db.query_row("SELECT issues FROM daily_report_part_quality WHERE day='2024-01-08'",[],|r|r.get(0)).unwrap();
+    assert_eq!(actual, issues);
+    apply(&mut input.db, "2024-01-08", 1, &["СМУ16"], &rows, None, 88).unwrap();
+    transfer(&mut input, &mut w, &mut r);
+    assert_eq!(r.db.query_row("SELECT count(*) FROM daily_report_part_quality WHERE day='2024-01-08'",[],|r|r.get::<_,usize>(0)).unwrap(),0);
+}

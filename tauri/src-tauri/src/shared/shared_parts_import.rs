@@ -996,7 +996,9 @@ impl Runtime {
                             remove: replace_legacy && choice.is_some(),
                             other: review.other_source_count == 0 || flags.accept_other_source,
                             quality: !review.quality.requires_acknowledgment() || flags.accept_quality,
-                            ambiguous: false,
+                            // Full replacement was reviewed against this exact
+                            // book and base. Unmatched duplicates get fresh IDs.
+                            ambiguous: flags.replace_part,
                         }
                     });
                     Ok((review, approved))

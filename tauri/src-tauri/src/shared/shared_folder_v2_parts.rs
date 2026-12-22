@@ -14,6 +14,9 @@ const WIDTH: u32 = 64;
 const HEADER: u64 = 0;
 const VALUES: u64 = 1 << 24;
 const ORDER: u64 = 2 << 24;
+const QUALITY: u64 = 3 << 24;
+// JSON may expand a control character into six bytes.
+const QUALITY_BLOCK: usize = LIMIT / 8;
 const SLOT: u64 = 1 << 28;
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -65,6 +68,8 @@ struct Header {
     content: [u8; 32],
     coverage: Vec<String>,
     issues: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quality_hash: Option<Hash>,
     next: u32,
 }
 
@@ -97,6 +102,7 @@ enum Item {
     MetricRevision(i64),
     Day(String, String),
     Part(Header),
+    Quality(String),
     Values(BTreeMap<u32, Row>),
     Order(BTreeMap<u32, Option<u32>>),
 }
@@ -164,6 +170,7 @@ fn check_catalog(meta: &Catalog) -> Result<()> {
 }
 
 fn check_quality(text: &str) -> Result<()> {
+    check(text.len() <= report_parts::MAX_PART_QUALITY_BYTES, "oversize part diagnostics")?;
     let list: Vec<serde_json::Value> = serde_json::from_str(text).map_err(err)?;
     for issue in list {
         let fields = issue.as_object().ok_or("quality object")?;
@@ -216,6 +223,14 @@ fn check_item(k: u64, item: &Item) -> Result<()> {
             if let Some(issues) = &h.issues {
                 check_quality(issues)?;
             }
+            if let Some(digest) = &h.quality_hash {
+                check(h.issues.is_none() && valid_hash(digest), "invalid quality reference")?;
+            }
+        }
+        Item::Quality(text) => {
+            let limit = report_parts::MAX_PART_QUALITY_BYTES.div_ceil(QUALITY_BLOCK - 3);
+            check(((base | QUALITY)..(base | QUALITY) + limit as u64).contains(&k)
+                && !text.is_empty() && text.len() <= QUALITY_BLOCK, "invalid quality block")?;
         }
         Item::Values(rows) => {
             check(!rows.is_empty() && rows.keys().all(|id| valid_id(id, VALUES)), "bad rows")?;
@@ -464,11 +479,21 @@ fn read_group(db: &Connection, store: &Store, prefix: u64) -> Result<BTreeMap<u6
 
 fn unpack(items: &BTreeMap<u64,Item>, prefix: u64) -> Result<(Header, Vec<(u32,Row)>)> {
     let Some(Item::Part(h)) = items.get(&prefix) else { return Err("missing part header".into()) };
+    let mut h = h.clone();
+    let mut issues = String::new();
+    let mut expected = prefix | QUALITY;
     let mut rows = BTreeMap::new();
     let mut next = BTreeMap::new();
     for (&k, item) in items {
         match item {
             Item::Part(_) if k == prefix => {}
+            Item::Quality(block) => {
+                check(h.quality_hash.is_some() && k == expected
+                    && issues.len() + block.len() <= report_parts::MAX_PART_QUALITY_BYTES,
+                    "unexpected quality block")?;
+                issues.push_str(block);
+                expected += 1;
+            }
             Item::Values(values) => rows.extend(values.iter().map(|(&i,r)| (i,r))),
             Item::Order(order) => {
                 for (&id, &previous) in order {
@@ -477,6 +502,11 @@ fn unpack(items: &BTreeMap<u64,Item>, prefix: u64) -> Result<(Header, Vec<(u32,R
             }
             _ => return Err("foreign child".into()),
         }
+    }
+    if let Some(digest) = h.quality_hash.take() {
+        check(h.issues.is_none() && hash(issues.as_bytes()) == digest, "incomplete diagnostics")?;
+        check_quality(&issues)?;
+        h.issues = Some(issues);
     }
     let mut ordered = Vec::with_capacity(rows.len());
     let mut previous = None;
@@ -492,7 +522,7 @@ fn unpack(items: &BTreeMap<u64,Item>, prefix: u64) -> Result<(Header, Vec<(u32,R
         ordered.iter().try_for_each(|(_,r)| visit(r.view()))
     })?;
     check(digest == h.content, "F-32 content hash mismatch")?;
-    Ok((h.clone(), ordered))
+    Ok((h, ordered))
 }
 
 fn read_part(db: &Connection, d: &str, source: &str) -> Result<Option<(Header,Vec<Row>)>> {
@@ -520,7 +550,7 @@ fn read_part(db: &Connection, d: &str, source: &str) -> Result<Option<(Header,Ve
         });
     }
     Ok(Some((Header { date:d.to_owned(), source:source.to_owned(), file, content,
-                      coverage, issues, next:1 }, rows)))
+                      coverage, issues, quality_hash:None, next:1 }, rows)))
 }
 
 // First reuse exact values by occurrence. Then reuse an unambiguous unmatched
@@ -575,8 +605,13 @@ fn pack(prefix: u64, mut h: Header, rows: Vec<Row>, old: &BTreeMap<u64, Item>,
         }
         let key = (&row.org, &row.work);
         if let Some(ids) = rest.get_mut(&key) {
-            check(confirmed || (ids.len() == 1 && incoming[&key] == 1), "ambiguous row identity")?;
-            *id = ids.pop_front();
+            if ids.len() == 1 && incoming[&key] == 1 {
+                *id = ids.pop_front();
+            } else {
+                // Never bind a different occurrence to an old identity by
+                // arbitrary FIFO order. Allocate new IDs below after approval.
+                check(confirmed, "ambiguous row identity")?;
+            }
         }
         if id.is_none() {
             *id = Some(h.next);
@@ -596,6 +631,20 @@ fn pack(prefix: u64, mut h: Header, rows: Vec<Row>, old: &BTreeMap<u64, Item>,
             .or_insert_with(|| Item::Order(BTreeMap::new())) else { return Err("role collision".into()) };
         order.insert(id, last);
         last = Some(id);
+    }
+    if h.issues.is_some() && encode(b'P', &(prefix, Item::Part(h.clone())))?.len() > LIMIT {
+        let issues = h.issues.take().ok_or("missing diagnostics")?;
+        check_quality(&issues)?;
+        h.quality_hash = Some(hash(issues.as_bytes()));
+        let mut rest = issues.as_str();
+        let mut key = prefix | QUALITY;
+        while !rest.is_empty() {
+            let mut end = rest.len().min(QUALITY_BLOCK);
+            while !rest.is_char_boundary(end) { end -= 1; }
+            result.insert(key, Item::Quality(rest[..end].to_owned()));
+            key += 1;
+            rest = &rest[end..];
+        }
     }
     result.insert(prefix | HEADER, Item::Part(h));
     Ok(result)
@@ -1146,4 +1195,24 @@ pub(super) fn reverse_plan(db:&Connection,base:&Commit)->Result<Intent> {
         nonce:db.query_row("SELECT randomblob(16)",[],|r|r.get(0)).map_err(err)? };
     plan.validate(base)?;
     Ok(plan)
+}
+
+#[cfg(test)]
+#[test]
+fn preview9_quality_fragments_require_order_and_complete_digest() {
+    let day = "2024-01-08";
+    let key = address(day, 1).unwrap();
+    let output = vec!["СМУ16".to_string()];
+    let content = report_parts::part_content_hash(&output.iter().map(String::as_str).collect(), |_| Ok(())).unwrap();
+    let entries = vec![serde_json::json!({"reason":"Контроль/東京"}); 6000];
+    let issues = serde_json::to_string(&entries).unwrap();
+    let header = Header { date:day.into(), source:"1".repeat(32), file:[2;32], content,
+        coverage:output, issues:Some(issues.clone()), quality_hash:None, next:1 };
+    let mut fragments = pack(key,header,vec![],&BTreeMap::new(),false).unwrap();
+    assert_eq!(unpack(&fragments,key).unwrap().0.issues,Some(issues));
+    let part = (key | QUALITY) + 1;
+    assert!(fragments.remove(&part).is_some());
+    assert!(unpack(&fragments,key).is_err());
+    fragments.insert(part, Item::Quality("another block".into()));
+    assert!(unpack(&fragments,key).is_err());
 }

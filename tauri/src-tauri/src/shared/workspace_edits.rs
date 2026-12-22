@@ -67,8 +67,8 @@ impl Runtime {
                 lease.rename_personal_ab_organizations(store, expected, names, destination, job)
             });
         }
-        self.execute_inner(workspace, Access::Write, true, |store| {
-            store.unified_rename_organizations(expected, names, destination, job)
+        self.execute_prepared(workspace, Access::Write, PartsWrite::RenameOrganizations, |store| {
+            Ok((store.unified_rename_organizations(expected, names, destination, job)?, None))
         })
     }
 

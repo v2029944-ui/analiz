@@ -199,6 +199,11 @@ fn amount(client:&Client,p:&mut Preview,q:&RowSelection,amount:f64,file:[u8;32],
     p.required.other=local_item(&client.db,&client.store,address(&q.day,2-index as u8)?)?.is_some();
     p.required.quality=header.issues.is_some();
     fingerprints(client,p,index,&header)?;
+    // A numeric edit keeps all existing diagnostic blocks and their digest.
+    if let Some(Item::Part(saved)) = old.get(&prefix) {
+        header.issues = saved.issues.clone();
+        header.quality_hash = saved.quality_hash.clone();
+    }
     changes.push(Change(prefix,Some(Item::Part(header))));
     changes.push(Change(leaf,Some(Item::Values(group))));
     let mut c=client.store.counters.borrow_mut();
@@ -229,11 +234,11 @@ fn partition(client:&Client, p:&mut Preview, day_key:&str, source:&str,
             delta.push(Change(k,Some(Item::Day(day_key.into(),id))));
         }
         let h=Header { date:day_key.into(),source:source.into(),file:part.file_sha256,content,
-            coverage:coverage.into_iter().map(str::to_owned).collect(),issues:issues.map(str::to_owned),next:1 };
+            coverage:coverage.into_iter().map(str::to_owned).collect(),issues:issues.map(str::to_owned),quality_hash:None,next:1 };
         // Repacking identical facts and quality is not a new contribution.
         // Preserve the fingerprint of the last substantive write.
         if let Some(Item::Part(previous))=prior.get(&prefix) {
-            if previous.source==h.source && previous.content==h.content && previous.issues==h.issues {
+            if previous.source==h.source && previous.content==h.content && unpack(&prior,prefix)?.0.issues==h.issues {
                 return Err("no business changes".into());
             }
         }
@@ -428,7 +433,11 @@ impl Contribution {
         let h = &self.0;
         let expected = reviewed_header(client, access)?;
         check(h.date == expected.date && h.source == expected.source && h.file == expected.file
-            && h.content == expected.content && h.issues == expected.issues, "different workbook")
+            && h.content == expected.content
+            && match &expected.quality_hash {
+                Some(digest) => h.issues.as_ref().is_some_and(|s| hash(s.as_bytes()) == *digest),
+                None => h.issues == expected.issues,
+            }, "different workbook")
     }
 }
 
@@ -445,7 +454,7 @@ pub(in super::super) fn same_part(client: &Client, access: Access, part: &report
     let h = reviewed_header(client, access)?;
     let coverage: BTreeSet<_> = part.organizations.iter().copied().collect();
     check(h.date == part.day && h.source == part.source_id && h.file == part.file_sha256
-        && h.issues.is_none() && coverage.len() == part.organizations.len()
+        && h.issues.is_none() && h.quality_hash.is_none() && coverage.len() == part.organizations.len()
         && h.content == report_parts::part_content_hash(&coverage, |visit|
             part.rows.iter().copied().try_for_each(visit))?, "different approved contribution")
 }
