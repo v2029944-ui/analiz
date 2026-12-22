@@ -118,6 +118,21 @@ test('a larger Rust report cannot replace or contaminate the other crate log', (
   const storage = report('storage-core', cases['storage-core']);
   const verifyStorage = log => checkRustReports('coverage_storage', () => log);
   const ignored = storage.match(/^test .* \.\.\. ignored, manual$/m)[0];
+  const id = cases['storage-core'][0], end = 'test ' + id + ' ... ok';
+  const progress = 'test ' + id + ' has been running for over 60 seconds';
+  const slow = storage.replace(end, progress + '\r\n' + end);
+  verifyStorage(slow);
+  for (const invalid of [
+    storage.replace(end, progress), // progress alone is never a terminal result
+    storage.replace(end, progress + '\n' + end.replace('ok', 'FAILED')),
+    storage.replace(end, end + '\n' + progress),
+    slow.replace(progress, progress + '\n' + progress),
+    slow.replace(progress, progress.replace(id, 'foreign')),
+    slow.replace(progress, progress.replace(id, ignored.split(' ')[1])),
+    slow.replace(progress, progress + ' ... ok'),
+    slow.replace(progress, progress + ' garbage'),
+    storage + '\n' + progress,
+  ]) assert.throws(() => verifyStorage(invalid));
   verifyStorage(storage.replace(ignored, 'running 1 test\n' + ignored));
   for (const bad of [
     storage.replace(ignored, ''), storage.replace(ignored, ignored + '\n' + ignored),

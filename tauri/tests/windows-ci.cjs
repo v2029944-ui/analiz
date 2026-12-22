@@ -235,7 +235,7 @@ function checkRustBlocks(crate, log, owners, filtered = 0) {
         check(line === 'running 1 test' && !block.child, 'unexpected nested start');
         block.child = true;
       } else {
-        block = {total: Number(start[1]), passed: 0, ignored: 0};
+        block = {total: Number(start[1]), passed: 0, ignored: 0, running: new Set()};
       }
       continue;
     }
@@ -245,9 +245,21 @@ function checkRustBlocks(crate, log, owners, filtered = 0) {
       const result = line.match(/^test result: ok\. (\d+) passed; 0 failed; (\d+) ignored; 0 measured; (\d+) filtered out; finished in [\d.]+s$/);
       check(result && Number(result[1]) === block.passed && Number(result[2]) === block.ignored &&
         Number(result[3]) === filtered && block.total === block.passed + block.ignored, line);
+      check(!block.running.size, 'unfinished long-running test');
       check(!block.child || block.restart, 'unrelated child start');
       if (block.suite) completed.add(block.suite);
       block = undefined;
+      continue;
+    }
+    // libtest reports a running test after a minute. Bind the notice
+    // to this binary and still require exactly one terminal result.
+    const notice = line.match(/^test (\S+) has been running for over 60 seconds$/);
+    if (notice) {
+      const id = notice[1], owner = owners.get(id);
+      check(owner && !owner.ignored && !seen.has(id) && !block.running.has(id), line);
+      block.suite ??= owner.suite;
+      check(block.suite === owner.suite && !completed.has(owner.suite), 'wrong test binary: ' + id);
+      block.running.add(id);
       continue;
     }
     const row = line.match(/^test (\S+) \.\.\. (ok|ignored(?:, .*)?)$/);
@@ -259,6 +271,7 @@ function checkRustBlocks(crate, log, owners, filtered = 0) {
     if (id === 'storage::management_tests::management_restart_cleanup_respects_live_leases_and_preserves_unknown_dirs') {
       block.restart = true;
     }
+    block.running.delete(id);
     if (owner.ignored) block.ignored++;
     else block.passed++;
     seen.add(id);
