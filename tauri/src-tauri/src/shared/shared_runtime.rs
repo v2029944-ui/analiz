@@ -2261,7 +2261,7 @@ pub fn diagnostic_share(root: &Path) -> Result<PathBuf, String> {
     {
         return Err(ISOLATED_ONLY.into());
     }
-    Ok(PathBuf::from(format!(r"\\localhost\{label}")))
+    Ok(PathBuf::from(format!(r"\\localhost\{label}\new")))
 }
 
 #[cfg(feature = "ci-webview2")]

@@ -12,6 +12,12 @@ fn exchange_folder() -> TempDir {
 }
 
 #[test]
+fn generation_objects_publish_without_clobbering_on_the_exchange_volume() {
+    let remote = exchange_folder();
+    v2::check_immutable_publication(remote.path());
+}
+
+#[test]
 fn parts_reset_keeps_the_anchor_sources_and_complete_reserves() {
     let local = tempfile::tempdir().unwrap();
     let share = exchange_folder();

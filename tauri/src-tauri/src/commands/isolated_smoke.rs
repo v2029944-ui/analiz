@@ -47,11 +47,14 @@ pub(crate) fn launch(root: Option<&Path>, parts: bool) -> Result<Option<(Runtime
     if fs::canonicalize(&local).map_err(|_| INVALID)? != local {
         return Err(INVALID.into());
     }
-    let mut folder = base.join("new");
+    // Only the transport directory is shared. Profiles and the source book
+    // are siblings, and the database is never the UNC share root.
+    let network = std::env::var_os("ANALIZ_GENERATION_SMB").is_some();
+    let mut folder = if network { base.join("transport") } else { base.clone() }.join("new");
     if fs::canonicalize(&folder).map_err(|_| INVALID)? != folder {
         return Err(INVALID.into());
     }
-    if std::env::var_os("ANALIZ_GENERATION_SMB").is_some() {
+    if network {
         folder = crate::storage::shared_runtime::diagnostic_share(&base)?;
     }
     let grant = IsolatedProfile {

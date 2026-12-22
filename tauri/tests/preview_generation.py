@@ -42,7 +42,7 @@ def share(root, start):
     assert os.environ.get("GITHUB_REPOSITORY") == "v2029944-ui/analiz"
     assert os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
     assert os.environ.get("GITHUB_ACTIONS") == "true"
-    path = root / "new"
+    path = root / "transport"
     assert path.resolve(strict=True) == path
     script = r"""
     $ErrorActionPreference='Stop'
@@ -88,6 +88,10 @@ def press(page, key):
 
 def totals(page, current):
     ready(page)
+    observed = status(page)
+    if not observed.get("available"):
+        message = page.locator("#generationStatus").inner_text()
+        raise AssertionError(("generation unavailable", observed.get("error"), message[:400]))
     expect(page.locator("#generationDay")).to_have_attribute("data-amount", str(current))
     expect(page.locator("#generationNext")).to_have_attribute("data-amount", "60")
     row = details(page)
@@ -279,6 +283,14 @@ def run(binary, network, repeats, output):
     root, pin = fixture()
     try:
         if network:
+            # Keep the locked database one level below the UNC share root,
+            # exactly as in the Rust exchange-volume tests. Share no profiles.
+            source = root / "new"
+            assert source.resolve(strict=True) == source and source.is_dir()
+            parent = root / "transport"
+            parent.mkdir()
+            assert parent.resolve(strict=True) == parent
+            source.rename(parent / "new")
             share(root, True)
         try:
             with sync_playwright() as driver:

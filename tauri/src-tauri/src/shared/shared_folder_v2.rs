@@ -29,6 +29,23 @@ const LIMIT: usize = 128 * 1024;
 const MAX_EDITS: usize = 1_100_000;
 const MAX_INTENT: usize = 192 * 1024 * 1024;
 
+// Called from the shared-folder suite, including its separate UNC run.
+#[cfg(test)]
+pub(super) fn check_immutable_publication(folder: &Path) {
+    let id = Identity { database: [7; 16], epoch: 1 };
+    let store = Store::create(folder, id).unwrap();
+    let before = store.tip().unwrap();
+    let object = store.put(b'P', b"original").unwrap();
+    let file = store.object(b'P', &object).unwrap();
+    assert!(store.write(&file, b"other", true, false).is_err());
+    assert_eq!(store.get(b'P', &object).unwrap(), b"original");
+    let marker = store.folder.join("test-read-after-publish");
+    store.write(&marker, b"first", false, false).unwrap();
+    store.write(&marker, b"next", false, true).unwrap();
+    assert_eq!(store.read(&marker, false).unwrap(), b"next");
+    assert_eq!(store.tip().unwrap(), before);
+}
+
 fn check(ok: bool, reason: &str) -> Result<()> {
     if ok { Ok(()) } else { Err(reason.to_owned()) }
 }
@@ -344,10 +361,22 @@ impl Store {
         if replace {
             files::publish_file(tmp, path)?;
         } else {
-            let file = tmp.persist_noclobber(path).map_err(err)?;
-            file.sync_all().map_err(err)?;
-            drop(file);
-            files::sync_directory(parent)?;
+            // Do not rename a live file handle across SMB. Flush above, close
+            // the writer, move on the same volume without REPLACE_EXISTING
+            // and read the published object back below, as for Parts.
+            #[cfg(windows)]
+            {
+                let staged = tmp.into_temp_path();
+                move_write_through(&staged, path)
+                    .map_err(|e| format!("immutable object publication: {e}"))?;
+            }
+            #[cfg(not(windows))]
+            {
+                let file = tmp.persist_noclobber(path).map_err(err)?;
+                file.sync_all().map_err(err)?;
+                drop(file);
+                files::sync_directory(parent)?;
+            }
         }
         if data {
             self.counters.borrow_mut().data_files_written += 1;
