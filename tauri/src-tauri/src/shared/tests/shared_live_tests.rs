@@ -512,3 +512,55 @@ fn preview9_source_lookup_waits_for_a_short_publication_lock() {
     assert_eq!(sources.unwrap().len(), 2);
     assert_eq!(runtime.status().unwrap().generation, generation);
 }
+
+#[test]
+fn reviewed_shared_numeric_edit_keeps_the_other_source_in_the_index() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = directory(&base.join("legacy")).unwrap();
+    let home = root.path().join("writer");
+    let (_a, writer) = launch(&home);
+    let token = connect(&writer, &folder, false);
+    let (_b, reader) = launch(&root.path().join("reader"));
+    connect(&reader, &folder, false);
+    let cache = home.join("cache/shared-cache").join(hash(folder.to_string_lossy().as_bytes()));
+    let db = cache.join("local-parts-v9/reports.sqlite3");
+    assert!(db.is_file());
+    // The workbook stores its diagnostics as JSON. The direct input uses no
+    // diagnostics. Match its representation before testing a numeric-only edit.
+    let id = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+    let rev = writer.execute(Some(&token), Access::Read, |s| s.revision()).unwrap();
+    let baseline = [parts_tests::value("Монтаж, м", Some(10.), Some(100.))];
+    let seed = crate::storage::report_parts::DayPart {
+        day: "2024-01-06", source_id: &id, file_sha256: [54;32],
+        organizations: &["СМУ16"], rows: &baseline,
+    };
+    writer.apply_shared_day_part(Some(&token), rev, &seed, true).unwrap();
+    reader.sync().unwrap();
+    assert_eq!(amounts(&reader), [100.,60.,40.,20.]);
+    Connection::open(db).unwrap().execute_batch(
+        "CREATE TRIGGER protect_other_source BEFORE DELETE ON report_rows
+         WHEN OLD.organization='АВТО' BEGIN SELECT RAISE(ABORT,'unrelated index deletion'); END;"
+    ).unwrap();
+    let revision = writer.execute(Some(&token), Access::Read, |s| s.revision()).unwrap();
+    let rows = [parts_tests::value("Монтаж, м",Some(10.),Some(130.))];
+    let part = crate::storage::report_parts::DayPart {
+        day: "2024-01-06", source_id: &id, file_sha256: [55;32],
+        organizations: &["СМУ16"], rows: &rows,
+    };
+    assert!(writer.apply_shared_day_part(Some(&token), revision + 1, &part, true).is_err());
+    assert_eq!(amounts(&writer), [100.,60.,40.,20.]);
+    writer.apply_shared_day_part(Some(&token), revision, &part, true).unwrap();
+    reader.sync().unwrap();
+    for client in [&writer,&reader] {
+        assert_eq!(amounts(client), [130.,60.,40.,20.]);
+        let token = client.status().unwrap().workspace_token;
+        client.execute(Some(&token), Access::Read, |s| {
+            let db = s.connect()?;
+            assert_eq!(parts_tests::amount(&db,"2024-01-06"),190.);
+            assert_eq!(parts_tests::amount(&db,"2024-01-07"),60.);
+            Ok(())
+        }).unwrap();
+    }
+}

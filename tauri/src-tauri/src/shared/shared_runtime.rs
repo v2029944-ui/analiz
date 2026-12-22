@@ -2007,10 +2007,14 @@ impl Runtime {
         if state.selection.incremental() {
             let (change, plan) = live::stage_change(checkout, |tx| {
                 super::read_model::check_revision(tx, revision)?;
-                let change = report_parts::apply_day_part_in_transaction(tx, part,
-                    confirm_other_source, None, None, |visit| part.rows.iter().copied().try_for_each(visit))?;
+                // stage_change rolls back this guarded projection before publication,
+                // just like the incremental workbook path. Keep unchanged index rows.
+                let change = report_parts::apply_checked_part(
+                    tx, part, confirm_other_source, None, None, true,
+                    |visit| part.rows.iter().copied().try_for_each(visit),
+                )?;
                 let approved = (change == PartChange::Published).then_some(ChangeReview {
-                    // apply_day_part_in_transaction has checked matching
+                    // apply_checked_part has checked matching
                     // file/content and the other-source decision.
                     other: true, replace: true, ..Default::default()
                 });

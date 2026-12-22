@@ -696,3 +696,22 @@ fn review9_period_route_cannot_delete_or_redirect_a_week() {
     assert!(input.plan(&w, review).unwrap_err().contains("confirm deletion"));
     assert_eq!(w.sync().unwrap(), expected);
 }
+
+#[test]
+fn review9_multiline_work_in_prior_week_and_group_preserves_exact_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (old, mut w) = origin(tmp.path());
+    let db = old.storage.connect().unwrap();
+    seed(&db, "mixed");
+    let work = "Сборка\nузла\t2";
+    let encoded = serde_json::to_string(work).unwrap();
+    db.execute("UPDATE kv SET json=replace(CAST(json AS TEXT),'\"Сборка • Ω\"',?1) WHERE name='settings'", [&encoded]).unwrap();
+    db.execute("UPDATE reports SET json=CAST(replace(CAST(json AS TEXT),'\"Сборка • Ω\"',?1) AS BLOB) WHERE id='week'", [&encoded]).unwrap();
+    let mut input = Input::start(db, &w).unwrap();
+    input.send(&mut w, YES).unwrap();
+    let n: i64 = w.db.query_row("SELECT count(*) FROM report_rows WHERE report_id='week' AND work=?1",
+                               [work], |r| r.get(0)).unwrap();
+    assert_eq!(n, 2);
+    assert!(records::source(work).is_err());
+    compare(&input.db, &w.db);
+}

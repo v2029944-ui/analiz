@@ -85,7 +85,9 @@ def exercise(binary, exchange):
                 assert db.execute("SELECT count(*) FROM daily_report_part_rows").fetchone() == (4,)
 
         print("Desktop IPC, 2 profiles: 100+60 -> 130+60, neighbor 40+20 preserved", flush=True)
-        dense_day(driver, binary, author, observer, exchange)
+        expected = 130
+        for positions in (10_000, 30_000):
+            expected = dense_day(driver, binary, author, observer, exchange, expected, positions)
 
 
 def measured_request(page, method, request):
@@ -110,19 +112,21 @@ def measured_request(page, method, request):
     return data
 
 
-def dense_day(driver, binary, author, observer, exchange):
-    """Import 10,000 positions, then replace one amount three times."""
+def dense_day(driver, binary, author, observer, exchange, previous, positions):
+    """Replace one amount three times after loading a complete four-division day."""
+    print("Dense day positions", positions, flush=True)
     with web.launch(driver, binary, author) as page:
-        orgs = verify(page, 130)
-        assert len(orgs) == 4
+        orgs = verify(page, previous)
+        assert len(orgs) == 4 and positions % len(orgs) == 0
+        per_org = positions // len(orgs)
         for iteration in range(4):
             delta = iteration % 2
             rows = [["Работа", "Количество", "Сумма"]]
             for index, org in enumerate(orgs):
                 change = delta if index == 1 else 0
-                rows.append([org, 2500, 5000 + change])
-                rows.extend([f"Операция {n}", 1, 2 + (change if n == 12 else 0)] for n in range(2500))
-            source = exchange / f"dense-{iteration}.xlsx"
+                rows.append([org, per_org, 2 * per_org + change])
+                rows.extend([f"Операция {n}", 1, 2 + (change if n == 12 else 0)] for n in range(per_org))
+            source = exchange / f"dense-{positions}-{iteration}.xlsx"
             source.write_bytes(quality_evidence_xlsx(rows))
             token, sources = web.parts(page)
             request = {
@@ -140,13 +144,14 @@ def dense_day(driver, binary, author, observer, exchange):
             })
             measured_request(page, "nativePartsImportApply", request)
             start = time.perf_counter()
-            verify(page, 20000 + delta)
+            verify(page, 2 * positions + delta)
             print("Author fresh totals ms", round((time.perf_counter()-start)*1000, 2), flush=True)
             start = time.perf_counter()
             with web.launch(driver, binary, observer) as other:
-                verify(other, 20000 + delta)
+                verify(other, 2 * positions + delta)
                 print("Observer restart, sync and totals ms",
                       round((time.perf_counter()-start)*1000, 2), flush=True)
     with web.launch(driver, binary, author) as page:
-        verify(page, 20001)
+        verify(page, 2 * positions + 1)
     print("Dense day and neighbour verified on both profiles", flush=True)
+    return 2 * positions + 1

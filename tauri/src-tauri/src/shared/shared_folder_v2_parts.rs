@@ -141,6 +141,16 @@ fn safe_text(s: &str) -> Result<()> {
             .iter().any(|p| folded.contains(p)) && !s.starts_with('/'), "unsafe label")
 }
 
+// Excel may wrap a work description. Check the original token size, then
+// inspect a single-line view for private fields. Never store the folded view.
+fn work_text(s: &str, validate: fn(&str) -> Result<()>) -> Result<()> {
+    const BREAKS: [char; 3] = ['\r', '\n', '\t'];
+    if !s.contains(BREAKS) { return validate(s); }
+    labels::label(s)?;
+    check(!s.split(BREAKS).any(|line| line.trim_start().starts_with('/')), "unsafe label")?;
+    validate(&s.replace(BREAKS, " "))
+}
+
 fn organizations(meta: &Catalog) -> Result<[String; 4]> {
     let settings: serde_json::Value = match &meta.settings {
         Some(s) => serde_json::from_str(s).map_err(err)?,
@@ -242,7 +252,7 @@ fn check_item(k: u64, item: &Item) -> Result<()> {
             let mut prior: Option<&Row> = None;
             for r in rows.values() {
                 if prior.is_none_or(|p| p.org != r.org) { safe_text(&r.org)?; }
-                if prior.is_none_or(|p| p.work != r.work) { safe_text(&r.work)?; }
+                if prior.is_none_or(|p| p.work != r.work) { work_text(&r.work, safe_text)?; }
                 prior = Some(r);
                 let row = r.view();
                 check(row.count.is_none_or(f64::is_finite) && row.amount.is_none_or(f64::is_finite)

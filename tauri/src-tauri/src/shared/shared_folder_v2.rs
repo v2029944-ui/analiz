@@ -244,6 +244,9 @@ enum Fault {
 
 #[derive(Default, Debug, Serialize, Deserialize)]
 struct Counts {
+    #[cfg(test)]
+    #[serde(skip)]
+    payload_log: Option<Vec<(&'static str, Hash, u64)>>,
     data_read: u64,
     data_written: u64,
     meta_read: u64,
@@ -400,8 +403,12 @@ impl Store {
         let path = self.object(role, &id)?;
         if path.try_exists().map_err(err)? {
             check(self.read(&path, role == b'P')? == bytes, "damaged immutable object")?;
+            #[cfg(test)]
+            self.audit_payload(role, "reused", &id, bytes.len());
         } else {
             self.write(&path, bytes, role == b'P', false)?;
+            #[cfg(test)]
+            self.audit_payload(role, "new", &id, bytes.len());
         }
         Ok(id)
     }
@@ -409,6 +416,8 @@ impl Store {
     fn get(&self, role: u8, id: &str) -> Result<Vec<u8>> {
         let bytes = self.read(&self.object(role, id)?, role == b'P')?;
         check(hash(&bytes) == id, "object digest mismatch")?;
+        #[cfg(test)]
+        self.audit_payload(role, "read", id, bytes.len());
         Ok(bytes)
     }
 

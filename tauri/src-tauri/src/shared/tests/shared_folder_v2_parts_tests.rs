@@ -40,7 +40,7 @@ fn prepare(root: &Path) -> (Checkout, Input, Client, Client) {
     (old,input,w,r)
 }
 
-fn amount(db: &Connection, date: &str) -> f64 {
+pub(super) fn amount(db: &Connection, date: &str) -> f64 {
     db.query_row("SELECT sum(amount) FROM report_rows r JOIN composed_report_days d
                   ON r.report_id=d.report_id JOIN analysis_reports a ON a.report_id=d.report_id
                   WHERE d.day=?1 AND a.valid=1", [date], |r| r.get(0)).unwrap()
@@ -986,6 +986,8 @@ fn sparse_history_and_dense_day_preserve_the_other_contributions() {
         assert!(c.storage.empty());
         w.store.take_counts();
         for kind in ["small", "dense"] {
+            let previous = end.clone();
+            observe_pages(&w,&r);
             let start = Instant::now();
             if kind == "small" {
                 change_a(&mut input.db, if iteration % 2 == 0 { 130. } else { 100. });
@@ -1010,6 +1012,7 @@ fn sparse_history_and_dense_day_preserve_the_other_contributions() {
                 "payload":rc.data_read, "service":rc.meta_read, "writer":wc.storage, "reader":rc.storage
             }));
             // Returning to a prior value may reuse a content-addressed page.
+            check_pages(&w, &r, &wc, &rc, &previous, &end);
             assert_eq!(wc.data_read, rc.data_read);
             assert!(rc.data_read > 0 && wc.data_written <= rc.data_read);
             if iteration == 0 { assert_eq!(wc.data_written, rc.data_read); }
@@ -1088,4 +1091,144 @@ fn numeric_stage_matches_complete_rebuild_without_reindexing_other_source() {
     changed.swap(0, 2);
     apply(&mut input.db, DAY, 2, &["СМУ16"], &changed, None, 62).unwrap();
     transfer(&mut input, &mut w, &mut r);
+}
+
+#[test]
+fn review9_multiline_work_round_trips_without_opening_private_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_old, mut input, mut w, mut r) = prepare(tmp.path());
+    let text = "Монтаж\nоборудования\r\nсекция\t2";
+    apply(&mut input.db, DAY, 1, &["СМУ16"], &[value(text, Some(1.), Some(130.))], None, 72).unwrap();
+    transfer(&mut input, &mut w, &mut r);
+    for db in [&w.db, &r.db] {
+        assert_eq!(amount(db, DAY), 190.);
+        assert_eq!(amount(db, NEXT), 60.);
+        let exact: i64 = db.query_row("SELECT count(*) FROM daily_report_part_rows WHERE work=?1",
+                                      [text], |r| r.get(0)).unwrap();
+        assert_eq!(exact, 1);
+    }
+    for bad in ["а\n  /local/file", "а\nc:/local", "а\tprivate.xlsx", "а\npassword=value",
+                "а\u{0}б", "а\u{1b}б", "а\u{7f}б", "а\u{85}б"] {
+        apply(&mut input.db, DAY, 1, &["СМУ16"], &[value(bad, Some(1.), Some(1.))], None, 73).unwrap();
+        assert!(input.plan(&w, APPROVED).is_err(), "{bad:?}");
+    }
+}
+
+impl Store {
+    pub(super) fn audit_payload(&self, role: u8, action: &'static str, id: &str, n: usize) {
+        if role == b'P' {
+            if let Some(log) = &mut self.counters.borrow_mut().payload_log {
+                log.push((action, id.to_owned(), n as u64));
+            }
+        }
+    }
+}
+
+fn observe_pages(w: &Client, r: &Client) {
+    for client in [w,r] {
+        client.store.counters.borrow_mut().payload_log = Some(Vec::new());
+    }
+}
+
+// Use the applied SQLite chunks as an independent inventory. Equal byte
+// counts alone cannot detect a lost page replaced by another of equal size.
+fn check_pages(w: &Client, r: &Client, wc: &Counts, rc: &Counts, previous: &Commit, end: &Commit) -> u64 {
+    assert_eq!(end.number, previous.number + 1);
+    assert_eq!(end.parent, Some(previous.id().unwrap()));
+    assert_eq!(wc.changed, rc.changed);
+    assert!(!wc.changed.is_empty());
+    let inventory = |db: &Connection| {
+        let mut objects = BTreeSet::new();
+        for &k in &wc.changed {
+            let bytes: Vec<u8> = db.query_row("SELECT value FROM v2_chunks WHERE k=?1",
+                [k], |row| row.get(0)).unwrap();
+            assert!(objects.insert((hash(&bytes), bytes.len() as u64)));
+        }
+        objects
+    };
+    let expected = inventory(&w.db);
+    assert_eq!(inventory(&r.db), expected);
+    let sent = wc.payload_log.as_ref().unwrap();
+    let received = rc.payload_log.as_ref().unwrap();
+    for log in [sent,received] {
+        assert_eq!(log.len(), expected.len());
+        assert_eq!(log.iter().map(|(_,id,n)| (id.clone(),*n)).collect::<BTreeSet<_>>(), expected);
+    }
+    assert!(received.iter().all(|(action,_,_)| *action == "read"));
+    assert_eq!(rc.data_written, 0);
+    let mut written = 0;
+    let mut reused = 0;
+    for &(action, ref id, bytes) in sent {
+        match action {
+            "new" => written += bytes,
+            "reused" => reused += bytes,
+            _ => panic!("unexpected writer operation"),
+        }
+        assert_eq!(fs::metadata(w.store.object(b'P',id).unwrap()).unwrap().len(), bytes);
+    }
+    assert_eq!(written,wc.data_written);
+    assert_eq!(written+reused, wc.data_read);
+    assert_eq!(wc.data_read, rc.data_read);
+    assert_eq!(rc.data_files_read,expected.len());
+    assert_eq!(wc.data_files_read,expected.len());
+    assert_eq!(wc.data_files_written,sent.iter().filter(|x|x.0=="new").count());
+    println!("PAYLOAD_PROOF {}",serde_json::json!({
+        "generation":end.number, "parent":end.parent, "id":end.id().unwrap(),
+        "publisher":sent, "recipient":received, "written":written, "reused":reused,
+    }));
+    reused
+}
+
+#[test]
+fn returning_to_a_prior_sum_reuses_verified_pages_without_rewriting_them() {
+    let lab = tempfile::tempdir().unwrap();
+    let (_old,mut input,mut w,mut r) = prepare(lab.path());
+    let mut previous = w.local().unwrap();
+    for n in [130.,100.,130.] {
+        w.store.take_counts();
+        r.store.take_counts();
+        observe_pages(&w,&r);
+        change_a(&mut input.db,n);
+        let end = input.send(&mut w,APPROVED).unwrap();
+        let wc = w.store.take_counts();
+        if n == 100. {
+            // A reused object is still required by a reader of the prior head.
+            let log = wc.payload_log.as_ref().unwrap();
+            let (_,id,_) = log.iter().find(|x|x.0=="reused").unwrap();
+            let file = w.store.object(b'P',id).unwrap();
+            let mut bytes = fs::read(&file).unwrap();
+            assert_eq!(hash(&bytes), *id);
+            let saved = lab.path().join("missing-leaf");
+            let before = proofs(&r.db);
+            fs::rename(&file, &saved).unwrap();
+            assert!(r.sync().is_err());
+            assert_eq!(r.local().unwrap(), previous);
+            assert_eq!(proofs(&r.db), before);
+            bytes[0] ^= 1;
+            fs::write(&file, bytes).unwrap();
+            assert!(r.sync().is_err());
+            assert_eq!(r.local().unwrap(), previous);
+            assert_eq!(proofs(&r.db), before);
+            fs::copy(saved, file).unwrap();
+            r.store.take_counts();
+            observe_pages(&w,&r);
+        }
+        assert_eq!(r.sync().unwrap(), end);
+        let rc = r.store.take_counts();
+        let reuse = check_pages(&w,&r,&wc,&rc,&previous,&end);
+        if n == 100. { assert!(reuse > 0); }
+        previous = end;
+        for db in [&w.db,&r.db] {
+            assert_eq!(amount(db,DAY), n+60.);
+            assert_eq!(amount(db,NEXT), 60.);
+            assert_eq!(proofs(db), proofs(&input.db));
+        }
+    }
+    drop((w,r));
+    for role in ["w","r"] {
+        let (_,mut reopened) = profile(lab.path(), role, false);
+        assert_eq!(reopened.sync().unwrap(), previous);
+        assert_eq!(reopened.store.take_counts().data_read, 0);
+        assert_eq!(proofs(&reopened.db), proofs(&input.db));
+    }
 }

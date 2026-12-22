@@ -254,6 +254,10 @@ fn label(s:&str) -> Result<()> {
     business_label(s)
 }
 
+fn work_label(s: &str) -> Result<()> {
+    work_text(s, business_label)
+}
+
 fn business_label(s:&str) -> Result<()> {
     safe_text(s)?;
     check(!s.split('/').any(|part| matches!(part.trim(), "" | "." | "..")),
@@ -284,9 +288,11 @@ fn check_strings(v:&Value) -> Result<()> {
             ("sourceSheet", Value::String(s)) if s.strip_prefix("xl/worksheets/sheet")
                 .and_then(|part| part.strip_suffix(".xml"))
                 .is_some_and(|n| n.parse::<u32>().is_ok_and(|i| i != 0 && i.to_string() == n)) => Ok(()),
-            ("work" | "organization" | "name", Value::String(s)) if !s.is_empty() => business_label(s),
+            ("work", Value::String(s)) if !s.is_empty() => work_label(s),
+            ("organization" | "name", Value::String(s)) if !s.is_empty() => business_label(s),
             ("works" | "orgNames" | "organizations", Value::Array(values)) =>
                 values.iter().try_for_each(|item| match item {
+                    Value::String(s) if !s.is_empty() && key == "works" => work_label(s),
                     Value::String(s) if !s.is_empty() => business_label(s),
                     other => check_strings(other),
                 }),
@@ -317,7 +323,8 @@ fn validate_report(db:&Connection,id:&str,kind:&str,start:&str,end:&str,raw:&str
     check(v.get("rowCount").is_none_or(|n|n.as_u64()==Some(rows.len() as u64)), "wrong row count")?;
     for row in rows {
         only(row,"row_index organization work count amount source_row work_cell count_cell amount_cell")?;
-        for key in ["work","organization"] { business_label(row[key].as_str().ok_or("missing label")?)?; }
+        work_label(row["work"].as_str().ok_or("missing label")?)?;
+        business_label(row["organization"].as_str().ok_or("missing label")?)?;
         for key in ["count","amount"] {
             check(row.get(key).is_some_and(|x|x.is_null() || x.as_f64().is_some_and(f64::is_finite)), "bad numeric field")?;
         }
@@ -393,11 +400,11 @@ pub(super) fn core_settings(raw:Option<String>) -> Result<Option<String>> {
             only(g,"id name works")?;
             label(g["id"].as_str().ok_or("group id")?)?;
             business_label(g["name"].as_str().ok_or("group name")?)?;
-            for w in g["works"].as_array().ok_or("missing works")? { business_label(w.as_str().ok_or("work")?)?; }
+            for w in g["works"].as_array().ok_or("missing works")? { work_label(w.as_str().ok_or("work")?)?; }
         }
         for entry in v["catalog"].as_array().ok_or("missing catalog")? {
             only(entry,"work organization")?;
-            business_label(entry["work"].as_str().ok_or("bad work")?)?;
+            work_label(entry["work"].as_str().ok_or("bad work")?)?;
             if let Some(o)=entry.get("organization") { business_label(o.as_str().ok_or("organization")?)?; }
         }
         if let Some(links)=v.get("workGroupTreeParents") {
