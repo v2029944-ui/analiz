@@ -23,6 +23,7 @@ window.appReady=Promise.resolve().then(async()=>{
   startup.querySelector('h1').textContent='Открытие приложения';
   message.textContent='Подключение к SQLite…';
  }
+ if(typeof window.openGenerationPanel==='function')return window.openGenerationPanel();
  const UI=window.unifiedUI;
  if(!UI)throw Error('Не загружен интерфейс приложения.');
  for(const name of ['unifiedManagement','unifiedReports','unifiedExtended','unifiedAnalytics','databaseBackups']){

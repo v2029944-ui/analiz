@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const path=require('node:path');
 const {manifest}=require('../release.cjs');
-async function fixture({preview=false,configured=true,available=true,deferred='',storageFailure=false,version='0.2.0',onConfirm}={}){
+async function fixture({preview=false,configured=true,available=true,deferred='',storageFailure=false,version='0.2.0',currentVersion='0.1.0',onConfirm}={}){
   const ids={},events=[];
   class Node{
     constructor(tag,text){this.tag=tag;this.textContent=text;this.children=[];this.listeners={};}
@@ -11,7 +11,7 @@ async function fixture({preview=false,configured=true,available=true,deferred=''
   }
   ids.onlineUpdates=new Node('section');ids.refSettings=new Node('button');const main=new Node('main');main.inert=false;const saved=new Map(deferred?[['work-reports-update-deferred-v1',deferred]]:[]);
   let downloads=0,checks=0,closed=0,error=null,approved=false;
-  const update={version,body:'Изменения <script>bad()</script>',currentVersion:'0.1.0',close:async()=>closed++,downloadAndInstall:async onEvent=>{
+  const update={version,body:'Изменения <script>bad()</script>',currentVersion,close:async()=>closed++,downloadAndInstall:async onEvent=>{
     downloads++;if(error)throw error;
     for(const value of [{event:'Started',data:{contentLength:100}},{event:'Progress',data:{chunkLength:50}},{event:'Finished'}])onEvent(value);
   }};
@@ -121,12 +121,14 @@ test('an active synchronization or pending publication keeps the running version
 });
 
 test('Preview only checks on request and requires confirmation before installation',async()=>{
-  const f=await fixture({preview:true,version:'2.0.0-preview.7'});
+  const version=require('../src-tauri/tauri.preview.conf.json').version;
+  const f=await fixture({preview:true,version,currentVersion:'2.0.0-preview.8'});
   assert.equal(f.counts().checks,0);
   assert.match(f.ids.appUpdateStatus.textContent,/Preview/);
   assert.equal(f.ids.installAppUpdate.hidden,true);
   await f.ids.checkAppUpdate.listeners.click();
   assert.equal(f.counts().checks,1);
+  assert.equal(f.ids.appUpdateStatus.textContent,'Доступна версия 2.0.0-preview.9 (установлена 2.0.0-preview.8).');
   assert.equal(f.ids.installAppUpdate.hidden,false);
   await f.ids.installAppUpdate.listeners.click();
   assert.equal(f.counts().downloads,0);

@@ -34,8 +34,14 @@ test('daily-wide passes selected sheets/year/mappings and attaches source metada
 test('structural detection enables daily route only in automatic mode',()=>{
  const {ctx}=setup();assert.equal(ctx.parseExcel({name:'year.xlsx'},{format:'auto',type:'week',start:'2024-01-01'},[],'sig','hash').length,2);
 });
-for(const result of [{reports:[{...draft(),warnings:['blank amount']}]},{reports:[draft()],issues:['source total']},{reports:[draft()],hasMismatch:true},{reports:[draft(),draft()]},{reports:[]}]){
- test('unsafe daily result is rejected atomically: '+JSON.stringify(result).slice(0,80),()=>{
+for(const [reason,result] of [
+ ['warning',{reports:[{...draft(),warnings:['blank amount']}]}],
+ ['issues',{reports:[draft()],issues:['source total']}],
+ ['mismatch',{reports:[draft()],hasMismatch:true}],
+ ['duplicate',{reports:[draft(),draft()]}],
+ ['empty',{reports:[]}]
+]){
+ test('unsafe daily result is rejected atomically: '+reason,()=>{
   const {ctx,rule}=setup({result});assert.throws(()=>ctx.parseExcel({name:'year.xlsx'},rule,[],'sig','hash'));
  });
 }

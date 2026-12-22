@@ -1,4 +1,4 @@
-"""Exercise Preview 2.x with native IPC, disposable SQLite and two synthetic books."""
+"""Exercise Preview 2.x with native IPC, disposable SQLite and synthetic books."""
 
 import argparse
 import json
@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+import preview_k20
 from reference_f32_smb import workbook
 from windows_smoke import api, wait_for_app_state, wait_for_text, wait_for_webview_page
 
@@ -100,19 +101,23 @@ def parts(page):
 
 
 def save(page, temp, index, amounts):
-    token, sources = parts(page)
     orgs = api(page, "nativeSettingsBootstrap")["org_names"]
     file = workbook(temp / f"book-{index}.xlsx", orgs[0], amounts)
+    import_book(page, file, orgs, index, [DAY, NEXT])
+
+
+def import_book(page, file, orgs, index, dates, *, accept_quality=False):
+    token, sources = parts(page)
     mappings = [
         {"header_row": 1, "work_col": i, "count_col": i + 1, "amount_col": i + 2}
-        for i in (1, 4)
+        for i in range(1, 3 * len(dates), 3)
     ]
     options = {
         "sheet": "xl/worksheets/sheet1.xml",
         "kind": "day",
-        "start": DAY,
+        "start": dates[0],
         "organizations": orgs,
-        "periodDates": [DAY, NEXT],
+        "periodDates": dates,
         "mappings": mappings,
     }
     request = {
@@ -122,12 +127,12 @@ def save(page, temp, index, amounts):
         "options": {"kind": "legacy", "options": options},
     }
     review = api(page, "nativePartsImportPreview", request)
-    assert review["reportCount"] == 2 and review["replacementCount"] == 0, review
+    assert review["reportCount"] == len(dates) and review["replacementCount"] == 0, review
     request["reviewToken"] = review["reviewToken"]
     request["confirmation"] = {
         "replacePart": False,
         "acceptOtherSource": True,
-        "acceptQuality": False,
+        "acceptQuality": accept_quality,
     }
     api(page, "nativePartsImportApply", request)
 
@@ -190,6 +195,19 @@ def exercise(binary, root):
             check(page)
         with launch(pw, binary, root) as page:
             check(page)
+
+        # Keep the two-source/restart control independent of the partial rows.
+        controls = root / "k20"
+        controls.mkdir()
+        with launch(pw, binary, controls) as page:
+            state = api(page, "nativeSettingsBootstrap")
+            assert state["reports"] == 0
+            orgs = state["org_names"]
+            file = preview_k20.workbook(controls, orgs[0])
+            import_book(page, file, orgs, 0, preview_k20.DAYS, accept_quality=True)
+        with launch(pw, binary, controls) as page:
+            _, sources = parts(page)
+            preview_k20.check_installed(page, controls, orgs[0], sources[0]["id"])
 
 
 if __name__ == "__main__":

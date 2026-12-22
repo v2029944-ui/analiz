@@ -207,6 +207,8 @@ input.desktop-switch:disabled {opacity:.5;cursor:default}
  #referencePrintDocument h1 {font-size:18pt;margin:0 0 8pt}
  #referencePrintDocument h2 {font-size:12pt;margin:10pt 0 4pt;break-after:avoid}
  #referencePrintDocument p {margin:3pt 0;overflow-wrap:anywhere}
+ /* Keep the preparation date with the last part of the report. */
+ #referencePrintDocument > p:last-child {break-before:avoid}
  #referencePrintDocument table {border-collapse:collapse;width:100%;margin:6pt 0;table-layout:auto}
  #referencePrintDocument th,#referencePrintDocument td {padding:4pt;border:1px solid #999;background:#fff!important;color:#111!important;word-break:normal;overflow-wrap:normal;white-space:normal}
  #referencePrintDocument td:first-child,#referencePrintDocument .print-changes td:nth-child(2) {overflow-wrap:anywhere}

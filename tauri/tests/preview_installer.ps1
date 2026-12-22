@@ -12,6 +12,11 @@ if ($config.plugins.analiz.dataModel -ne 'parts-only' -or $config.mainBinaryName
 }
 $dir = Join-Path $env:RUNNER_TEMP 'preview-unsigned'
 $setup = Join-Path $dir 'setup.exe'
+$checkout = git rev-parse HEAD
+if ($LASTEXITCODE -or $checkout -cne $env:GITHUB_SHA -or $env:GITHUB_RUN_ATTEMPT -notmatch '^[1-9][0-9]*$') {
+    throw 'Invalid Preview checkout or run attempt'
+}
+if (Test-Path -LiteralPath (Join-Path $dir 'verification.json')) { throw 'Stale Preview verification' }
 $dest = Join-Path $env:RUNNER_TEMP 'preview-normal-install'
 $exe = Join-Path $dest 'analiz-rabot-preview.exe'
 $docs = [Environment]::GetFolderPath('MyDocuments')
@@ -132,8 +137,9 @@ Write-Host "Preview 5 to $($config.version) upgrade retained a synthetic SQLite 
 "$hash  setup.exe" | Set-Content -Encoding ASCII (Join-Path $dir 'SHA256SUMS')
 [ordered]@{
     repository=$env:GITHUB_REPOSITORY
-    commit=$env:GITHUB_SHA
+    commit=$checkout
     run=$env:GITHUB_RUN_ID
+    attempt=$env:GITHUB_RUN_ATTEMPT
     version=$config.version
     model=$config.plugins.analiz.dataModel
     launches=2

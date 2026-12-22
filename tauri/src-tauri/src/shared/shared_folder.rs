@@ -18,6 +18,9 @@ const ACTIVATION_RESERVE_PROOF: &str = "legacy-reserve.sha256";
 // between publishing this marker and publishing the first F-32 generation.
 const FORMAT_FLOOR: &str = "analiz-generation-format.snapshot";
 pub(super) const RETAINED_SNAPSHOTS: usize = 3;
+// Explicit backend selection only. Legacy checkout never upgrades in place.
+#[path = "shared_folder_v2.rs"]
+pub(in crate::storage) mod v2;
 #[path = "shared_folder_checkpoint.rs"]
 mod checkpoint;
 #[path = "shared_folder_files.rs"]
@@ -103,6 +106,10 @@ fn scan_generations(
         let entry = entry.map_err(err)?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
+        // An incomplete v2 store must never be treated as an empty legacy share.
+        if name.eq_ignore_ascii_case("analiz-v2") {
+            return Err("Эта общая база требует клиента нового формата.".into());
+        }
         if recognize_floor && name.eq_ignore_ascii_case(FORMAT_FLOOR) {
             if name != FORMAT_FLOOR || !entry.file_type().map_err(err)?.is_file() {
                 return Err("Маркер формата общей базы повреждён.".into());

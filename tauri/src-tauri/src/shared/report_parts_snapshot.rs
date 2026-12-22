@@ -19,7 +19,7 @@ use tempfile::NamedTempFile;
 pub(super) const MAGIC: &[u8; 8] = b"ANALIZ04";
 #[cfg(test)]
 const RETRY: &str = "Поколение общей базы изменилось. Перечитайте его и повторите подтверждение.";
-const PART_TABLES: &[(&str, &str)] = &[
+pub(super) const PART_TABLES: &[(&str, &str)] = &[
     ("report_data_sources", "id,slot,name,name_key"),
     ("composed_report_days", "day,report_id"),
     (

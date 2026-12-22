@@ -169,6 +169,8 @@ const commands = [
   ['shared_workspace_status', sharedCommands, 'SharedWorkspaceStatusArgs', 'WorkspaceStatus'],
   ['native_personal_switch_settings', 'commands/personal/personal_switch_settings.rs', 'NativePersonalSwitchSettingsArgs',
     'PersonalSwitchStatus', 'String', '#[cfg(not(feature = "ci-webview2"))] personal_switch_settings::'],
+  ['smoke_generation', 'commands/isolated_smoke.rs', 'SmokeGenerationArgs',
+    'serde_json::Value', 'String', '#[cfg(feature = "ci-webview2")] isolated_smoke::'],
   ['smoke_personal_switch_settings', 'commands/personal/personal_switch_smoke.rs', 'SmokePersonalSwitchSettingsArgs',
     'PersonalSwitchStatus', 'String', '#[cfg(feature = "ci-webview2")] personal_switch_smoke::'],
   ['smoke_personal_rename_source', 'commands/personal/personal_switch_smoke.rs', 'SmokePersonalRenameSourceArgs',

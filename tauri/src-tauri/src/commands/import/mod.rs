@@ -1585,7 +1585,12 @@ pub async fn native_parts_import_sources(
 ) -> Result<Vec<PartsSource>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app.state::<Runtime>();
-        if runtime.status()?.personal_excel {
+        #[cfg(feature = "ci-webview2")]
+        if let Some(stand) = app.try_state::<crate::isolated_smoke::Stand>() {
+            let _guard = stand.session(&runtime, &workspace_token)?;
+            return runtime.parts_import_sources(&workspace_token);
+        }
+        if crate::native_shared_runtime::desktop_status(&runtime)?.personal_excel {
             #[cfg(feature = "ci-webview2")]
             crate::personal_switch_smoke::excel_profile(&app)?;
             return runtime.personal_excel_sources(
@@ -1624,7 +1629,15 @@ pub async fn native_parts_import_preview(
     } = args;
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = app.state::<Runtime>();
-        if runtime.status()?.personal_excel {
+        #[cfg(feature = "ci-webview2")]
+        if let Some(stand) = app.try_state::<crate::isolated_smoke::Stand>() {
+            let _guard = stand.session(&runtime, &workspace_token)?;
+            if replace_legacy.unwrap_or(false) || control.is_some() {
+                return Err("Выберите одиночную проверку.".into());
+            }
+            return runtime.preview_parts_import(&workspace_token, &stand.book(&source)?, &options, &source_id);
+        }
+        if crate::native_shared_runtime::desktop_status(&runtime)?.personal_excel {
             let replacement = if replace_legacy == Some(true) {
                 PersonalLegacyReplacement::Preview
             } else {
@@ -1690,7 +1703,16 @@ pub async fn native_parts_import_apply(
             options: &options,
             source_id: &source_id,
         };
-        if runtime.status()?.personal_excel {
+        #[cfg(feature = "ci-webview2")]
+        if let Some(stand) = app.try_state::<crate::isolated_smoke::Stand>() {
+            let _guard = stand.session(&runtime, &workspace_token)?;
+            if legacy_choice.is_some() || control.is_some() || !runtime.isolated_review(&workspace_token)?.approved {
+                return Err("Сначала подтвердите проверенный источник.".into());
+            }
+            return runtime.apply_parts_import(&workspace_token, &stand.book(&source)?, &options, &source_id,
+                &review_token, &confirmation);
+        }
+        if crate::native_shared_runtime::desktop_status(&runtime)?.personal_excel {
             let replacement = legacy_choice.as_ref().map_or(
                 PersonalLegacyReplacement::None,
                 PersonalLegacyReplacement::Apply,

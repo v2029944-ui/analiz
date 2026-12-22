@@ -1,5 +1,7 @@
 'use strict';
 
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
 const {desktopScripts} = require('./unified-build.cjs');
 const {browserAssets} = require('./browser-contract.cjs');
 const {presentationFiles} = require('./desktop-compiler.cjs');
@@ -10,9 +12,15 @@ const webview = desktopScripts
   .filter(name => name !== 'unified-original')
   .map(name => name === 'workspace' ? 'workspace/index.tsx' : name + '.js');
 
+// The isolated WebView bootstrap is embedded by Rust, outside the JS bundle.
+const native = readFileSync(join(__dirname, 'src-tauri/src/main.rs'), 'utf8');
+const injected = [...native.matchAll(/initialization_script\(include_str!\("([\w/-]+\.js)"\)\)/g)]
+  .map(([, name]) => 'src-tauri/src/' + name);
+
 module.exports = {
   entry: [
     ...webview,
+    ...injected,
     browserAssets.app,
     browserAssets.xlsx,
     ...presentationFiles,

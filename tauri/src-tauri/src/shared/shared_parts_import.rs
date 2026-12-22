@@ -790,6 +790,9 @@ impl Runtime {
     }
 
     pub fn parts_import_sources(&self, workspace: &str) -> Result<Vec<PartsSource>, String> {
+        if self.uses_isolated()? {
+            return self.isolated(workspace, |m| m.sources());
+        }
         self.execute(Some(workspace), Access::Read, |store| {
             if !store.parts_checkout {
                 return Err(
@@ -919,6 +922,34 @@ impl Runtime {
             options,
             source_id: selected_id,
         } = input;
+        if self.uses_isolated()? {
+            if replace_legacy || choice.is_some() {
+                return Err(ISOLATED_ONLY.into());
+            }
+            return self.isolated(workspace, |mount| {
+                let expected = expected.map(|(token, flags)| (token, IsolatedDecision {
+                    replace: flags.replace_part, other: flags.accept_other_source,
+                    quality: flags.accept_quality, ..Default::default()
+                }));
+                let binding = mount.check_workbook(
+                    workspace, source, options, selected_id, expected.map(|(token, _)| token),
+                )?;
+                let area = StageArea::open(self.root.join("parts-manual-import")).map_err(err)?;
+                let cancel = Arc::new(AtomicBool::new(false));
+                with_workbook(&area, source, options, cancel, |prepared, options_key, cancel| {
+                    if prepared.report_count() != 1 {
+                        return Err("Для изолированной базы выберите один день.".into());
+                    }
+                    mount.workbook(workspace, selected_id, &binding, expected, |profile, tx| {
+                        let review = WorkbookReview {
+                            workspace, source, selected_id, options, replace_legacy: false,
+                        }.inspect(WorkbookTarget::Personal(profile, tx), prepared, options_key, None, cancel)?;
+                        prepared.validate(cancel).map_err(err)?;
+                        Ok(review)
+                    })
+                })
+            });
+        }
         let _action = WorkspaceAction::enter(&self.state)?;
         let mut state = self.state.write().map_err(err)?;
         Self::checked_workspace(&state, Some(workspace))?;

@@ -13,8 +13,8 @@ from pathlib import Path
 from preview_webview import CONFIG
 from windows_smoke import NativeConfirmations
 
-PREVIOUS = "2.0.0-preview.7"
-PIN = "9737e436e7361343fdf0503e3fd201a444068a99e6a3b54a409fc4691ba6513e"
+PREVIOUS = "2.0.0-preview.8"
+PIN = "b2af80495ddd561e7e935d121d549d55befb61deee2016c354e1feb903638463"
 REPO = "v2029944-ui/analiz"
 FILE = "Analiz-rabot-Preview-Windows-x64-setup.exe"
 

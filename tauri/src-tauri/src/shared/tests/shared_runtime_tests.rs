@@ -644,6 +644,256 @@ fn personal_and_empty_team_are_independent_and_stale_tokens_cannot_cross_modes()
     );
 }
 
+// Run exactly one competing action after opening the candidate. A thread-local
+// hook keeps parallel tests and the competing client's own opens independent.
+thread_local! {
+    static AFTER_OPEN: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn after_open() {
+    if let Some(action) = AFTER_OPEN.take() {
+        action();
+    }
+}
+
+fn race_parts_checkout(reconnect: bool) {
+    let team = tempfile::tempdir().unwrap();
+    let profiles = tempfile::tempdir().unwrap();
+    let client = |name: &str| {
+        let root = profiles.path().join(name);
+        let personal = root.join("personal");
+        let lease = crate::storage::AppRestoreLock::acquire_parts_only(&personal).unwrap();
+        let runtime = Runtime::with_parts_only(personal, root.join("private"), &lease).unwrap();
+        (lease, runtime)
+    };
+    let (_writer_lease, writer) = client("w");
+    let (_reader_lease, reader) = client("r");
+    let folder = team.path();
+    writer.grant_folder(folder.to_owned(), true).unwrap();
+    let initial = writer.connect(folder).unwrap();
+    let old = connect(&reader, folder);
+    let original = reader
+        .state
+        .read()
+        .unwrap()
+        .checkout
+        .as_ref()
+        .unwrap()
+        .storage
+        .db_path();
+    let saved = reader.root.join("shared-workspace.json");
+    let previous = fs::read(&saved).unwrap();
+    let source = writer.parts_import_sources(&initial.workspace_token).unwrap()[0].id.clone();
+    let staged = writer
+        .rename_parts_source(
+            &initial.workspace_token,
+            initial.generation.unwrap(),
+            &source,
+            "First",
+        )
+        .unwrap();
+    let opened = staged.generation.unwrap();
+    let target = folder.to_owned();
+    let id = source.clone();
+    AFTER_OPEN.set(Some(Box::new(move || {
+        let winner = writer
+            .rename_parts_source(&staged.workspace_token, opened, &id, "Winner")
+            .unwrap();
+        assert_eq!(winner.generation, Some(opened + 1));
+        assert_eq!(shared_folder::head(&target).unwrap(), opened + 1);
+    })));
+
+    if reconnect {
+        reader.grant(folder.to_owned()).unwrap();
+        let result = reader.connect(folder);
+        assert!(result.is_err(), "connect accepted stale generation {opened}");
+    } else {
+        let result = reader.sync().unwrap();
+        assert!(!result.available, "sync accepted stale generation {opened}");
+    }
+    assert!(AFTER_OPEN.take().is_none());
+    let failed = reader.status().unwrap();
+    assert!(!failed.available && !failed.pending && failed.error.is_some());
+    assert_eq!(failed.generation, old.generation);
+    assert_eq!(failed.workspace_token, old.workspace_token);
+    assert_eq!(fs::read(&saved).unwrap(), previous);
+    assert!(original.is_file());
+    {
+        let state = reader.state.read().unwrap();
+        assert!(state.last_read_check.is_none());
+        assert_eq!(state.selection.highest_generation, old.generation.unwrap());
+        assert_eq!(state.checkout.as_ref().unwrap().storage.db_path(), original);
+    }
+    if reconnect {
+        let mut ran = false;
+        let stale = reader.execute(Some(&old.workspace_token), Access::CachedRead, |_| {
+            ran = true;
+            Ok(())
+        });
+        assert!(stale.is_err() && !ran);
+    }
+    let fresh = reader.sync().unwrap();
+    assert!(fresh.available && !fresh.pending && fresh.error.is_none());
+    assert_eq!(fresh.generation, Some(opened + 1));
+    assert_ne!(fresh.workspace_token, old.workspace_token);
+    let sources = reader.parts_import_sources(&fresh.workspace_token).unwrap();
+    assert_eq!(sources[0].id, source);
+    assert_eq!(sources[0].name, "Winner");
+    assert!(reader
+        .rename_parts_source(&old.workspace_token, opened, &source, "Stale")
+        .is_err());
+    assert_eq!(shared_folder::head(folder).unwrap(), opened + 1);
+}
+
+#[test]
+fn checkout_race_connect_rejects_superseded_parts() {
+    race_parts_checkout(true);
+}
+
+#[test]
+fn checkout_race_sync_rejects_superseded_parts() {
+    race_parts_checkout(false);
+}
+
+#[test]
+fn checkout_race_rejects_replaced_candidate_at_the_same_number() {
+    let (_reader_root, reader) = runtime_fixture();
+    let (_writer_root, writer) = runtime_fixture();
+    let (_other_root, other) = runtime_fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("team");
+    let replacement = temp.path().join("other");
+    fs::create_dir(&path).unwrap();
+    fs::create_dir(&replacement).unwrap();
+    let old = connect(&reader, &path);
+    assert_eq!(old.generation, Some(0));
+    for (client, folder, id) in [(&writer, &path, "one"), (&other, &replacement, "two")] {
+        let status = connect(client, folder);
+        client
+            .execute(Some(&status.workspace_token), Access::Write, |store| {
+                store.save(data(id))
+            })
+            .unwrap();
+        assert_eq!(shared_folder::head(folder).unwrap(), 1);
+    }
+    let digest = shared_folder::generation_digest(&path, 1).unwrap();
+    assert_ne!(digest, shared_folder::generation_digest(&replacement, 1).unwrap());
+    let target = path.clone();
+    AFTER_OPEN.set(Some(Box::new(move || {
+        fs::rename(&target, target.with_file_name("original")).unwrap();
+        fs::rename(&replacement, &target).unwrap();
+        assert_eq!(shared_folder::head(&target).unwrap(), 1);
+    })));
+    let failed = reader.sync().unwrap();
+    assert!(!failed.available, "sync accepted a replaced candidate digest");
+    assert_eq!(failed.workspace_token, old.workspace_token);
+    assert_eq!(failed.generation, old.generation);
+    assert!(reader.state.read().unwrap().last_read_check.is_none());
+    fs::rename(&path, temp.path().join("other")).unwrap();
+    fs::rename(temp.path().join("original"), &path).unwrap();
+    let fresh = reader.sync().unwrap();
+    assert!(fresh.available);
+    assert_eq!(read(&reader, &fresh.workspace_token), data("one"));
+}
+
+#[test]
+fn checkout_race_failed_switch_does_not_disable_the_selected_workspace() {
+    let (_root, reader) = runtime_fixture();
+    let current = tempfile::tempdir().unwrap();
+    let selected = connect(&reader, current.path());
+    let other = tempfile::tempdir().unwrap();
+    let path = other.path().to_owned();
+    reader.grant(path.clone()).unwrap();
+    AFTER_OPEN.set(Some(Box::new(move || {
+        let (_root, writer) = runtime_fixture();
+        let first = connect(&writer, &path);
+        writer
+            .execute(Some(&first.workspace_token), Access::Write, |store| {
+                store.save(data("other"))
+            })
+            .unwrap();
+    })));
+    assert!(reader.connect(other.path()).is_err());
+    let unchanged = reader.status().unwrap();
+    assert!(unchanged.available && unchanged.error.is_none());
+    assert_eq!(unchanged.workspace_token, selected.workspace_token);
+    assert_eq!(unchanged.folder, selected.folder);
+    assert_eq!(read(&reader, &selected.workspace_token)["reports"], json!([]));
+}
+
+#[test]
+fn checkout_race_publication_after_validation_keeps_the_pinned_read_coherent() {
+    let (_writer_root, writer) = runtime_fixture();
+    let (_reader_root, reader) = runtime_fixture();
+    let team = tempfile::tempdir().unwrap();
+    let selected = connect(&writer, team.path());
+    let publish = |id| {
+        writer
+            .execute(Some(&selected.workspace_token), Access::Write, |store| {
+                store.save(data(id))
+            })
+            .unwrap();
+    };
+    publish("first");
+    let old = connect(&reader, team.path());
+    let pinned = reader
+        .execute(Some(&old.workspace_token), Access::Read, |store| {
+            // The check has completed. This read still owns its first snapshot.
+            publish("next");
+            store.load()
+        })
+        .unwrap();
+    assert_eq!(pinned, data("first"));
+    let current = reader.sync().unwrap();
+    assert_eq!(current.generation, Some(2));
+    assert_ne!(current.workspace_token, old.workspace_token);
+    assert_eq!(read(&reader, &current.workspace_token), data("next"));
+}
+
+#[test]
+fn checkout_race_pending_retry_keeps_the_journal_and_the_later_writer() {
+    let (root, client) = runtime_fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("team");
+    let offline = temp.path().join("offline");
+    fs::create_dir(&folder).unwrap();
+    let selected = connect(&client, &folder);
+    let write = client.execute(Some(&selected.workspace_token), Access::Write, |store| {
+        store.save(data("once"))?;
+        fs::rename(&folder, &offline).map_err(err)
+    });
+    assert!(write.is_err() && client.status().unwrap().pending);
+    drop(client);
+    fs::rename(&offline, &folder).unwrap();
+    let restarted = Runtime::new(root.path().to_owned()).unwrap();
+    let before = restarted.status().unwrap();
+    assert!(before.pending && !before.available);
+    let target = folder.clone();
+    AFTER_OPEN.set(Some(Box::new(move || {
+        let (_peer_root, peer) = runtime_fixture();
+        let first = connect(&peer, &target);
+        assert_eq!(first.generation, Some(1));
+        assert_eq!(read(&peer, &first.workspace_token), data("once"));
+        peer.execute(Some(&first.workspace_token), Access::Write, |store| {
+            store.save(data("later"))
+        })
+        .unwrap();
+    })));
+    let blocked = restarted.sync().unwrap();
+    assert!(blocked.pending && !blocked.available && blocked.error.is_some());
+    assert_eq!(blocked.workspace_token, before.workspace_token);
+    let cache = restarted.cache_dir(&restarted.state.read().unwrap()).unwrap();
+    assert!(Runtime::pending_location(&cache).unwrap().is_some());
+    assert_eq!(shared_folder::head(&folder).unwrap(), 2);
+    let current = restarted.sync().unwrap();
+    assert!(current.available && !current.pending);
+    assert_eq!(current.generation, Some(2));
+    assert_eq!(read(&restarted, &current.workspace_token), data("later"));
+    assert!(Runtime::pending_location(&cache).unwrap().is_none());
+    assert_eq!(shared_folder::head(&folder).unwrap(), 2);
+}
+
 #[test]
 fn other_client_publication_invalidates_selection_and_sync_pulls_latest() {
     let (_a, a) = runtime_fixture();

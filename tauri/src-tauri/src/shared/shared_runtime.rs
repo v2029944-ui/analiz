@@ -154,6 +154,7 @@ enum PendingReserve {
     Replacement(shared_folder::ReplacementBackup),
 }
 struct State {
+    isolated: Option<Mutex<Mount>>,
     personal: Storage,
     personal_excel: bool,
     parts_only: bool,
@@ -278,6 +279,7 @@ impl Runtime {
             preview_folder: Mutex::new(None),
             sessions,
             state: RwLock::new(State {
+                isolated: None,
                 personal,
                 personal_excel: parts_only,
                 parts_only,
@@ -436,17 +438,38 @@ impl Runtime {
         Ok(head)
     }
 
-    fn confirm_checkout(selection: &mut Selection, checkout: &Checkout) -> Result<(), String> {
-        Self::check_generation(selection, checkout.snapshot.generation())?;
+    fn confirm_checkout(selection: &mut Selection, checkout: &Checkout) -> Result<Instant, String> {
+        #[cfg(test)]
+        tests::after_open();
+
+        // check_trust protects the previous anchor. A newly opened generation
+        // also has to match the head we observed, including its own digest.
+        let checked_at = Instant::now();
+        let head = Self::check_trust(selection)?;
+        if head != checkout.snapshot.generation() {
+            return Err("Общая база обновилась во время открытия. Повторите обновление.".into());
+        }
+        let digest = checkout.snapshot.verified_digest();
+        let expected = if head == selection.highest_generation {
+            selection.highest_digest.clone()
+        } else {
+            let folder = selection.folder.as_ref().ok_or("Общая папка не выбрана.")?;
+            shared_folder::generation_digest(folder, head)?
+        };
+        if digest != expected {
+            return Err(
+                "Снимок общей базы изменился во время открытия. Проверьте общую папку.".into(),
+            );
+        }
         if selection.parts_checkout && !checkout.storage.parts_checkout {
             return Err(
                 "Общая папка вернулась к прежнему формату. Восстановите снимок F-32.".into(),
             );
         }
-        selection.highest_generation = checkout.snapshot.generation();
-        selection.highest_digest = checkout.snapshot.verified_digest();
+        selection.highest_generation = head;
+        selection.highest_digest = digest;
         selection.parts_checkout = checkout.storage.parts_checkout;
-        Ok(())
+        Ok(checked_at)
     }
 
     fn pull(&self, state: &mut State) -> Result<SharedStartupTimings, String> {
@@ -462,8 +485,8 @@ impl Runtime {
         let mut checkout = Checkout::open(folder, &self.cache_dir(state)?)?;
         let checkout_elapsed = checkout_started.elapsed();
         let after_checkout = Instant::now();
-        Self::check_trust(&state.selection)?;
-        Self::confirm_checkout(&mut state.selection, &checkout)?;
+        let checked_at = Self::confirm_checkout(&mut state.selection, &checkout)
+            .inspect_err(|error| Self::reject_checkout(state, error.clone()))?;
         let verification_elapsed = first_verification + after_checkout.elapsed();
         self.save_selection(&state.selection)?;
         if let Some(config) = &state.selection.config {
@@ -475,7 +498,7 @@ impl Runtime {
         state.checkout = Some(checkout);
         state.available = true;
         state.error = None;
-        state.last_read_check = Some(Instant::now());
+        state.last_read_check = Some(checked_at);
         Ok(SharedStartupTimings {
             verification_ms: verification_elapsed.as_secs_f64() * 1000.0,
             checkout_ms: checkout_elapsed.as_secs_f64() * 1000.0,
@@ -498,6 +521,9 @@ impl Runtime {
 
     pub fn bind_personal_excel(&self, lease: &super::AppRestoreLock) -> Result<(), String> {
         let mut state = self.state.write().map_err(err)?;
+        if state.isolated.is_some() {
+            return Err(ISOLATED_ONLY.into());
+        }
         if state.personal.personal_parts_read_only {
             lease.bind_personal_excel(&state.personal)?;
             state.personal_excel = true;
@@ -524,6 +550,9 @@ impl Runtime {
     }
 
     fn snapshot(state: &State) -> WorkspaceStatus {
+        if let Some(slot) = &state.isolated {
+            return Self::isolated_snapshot(state, slot);
+        }
         let parts = state.selection.parts_checkout;
         let managed = state
             .selection
@@ -626,6 +655,9 @@ impl Runtime {
     ) -> Result<PathBuf, String> {
         let folder = {
             let state = self.state.read().map_err(err)?;
+            if state.isolated.is_some() {
+                return Err(ISOLATED_ONLY.into());
+            }
             if shared {
                 Self::checked_workspace(&state, workspace_token)?;
                 state
@@ -652,6 +684,11 @@ impl Runtime {
             return Err("Выберите существующую общую папку.".into());
         }
         let mut state = self.state.write().map_err(err)?;
+        if let Some(slot) = &mut state.isolated {
+            if create_parts || slot.get_mut().map_err(err)?.folder != folder {
+                return Err(ISOLATED_ONLY.into());
+            }
+        }
         if create_parts
             && (!state.parts_only || fs::read_dir(&folder).map_err(err)?.next().is_some())
         {
@@ -672,6 +709,15 @@ impl Runtime {
             .iter()
             .position(|(path, _)| path == &folder)
             .ok_or("Сначала выберите общую папку в системном диалоге.")?;
+        if state.isolated.is_some() {
+            state.grants.remove(grant);
+            state.token = token();
+            Self::update_isolated(&mut state, |m| {
+                if m.folder != folder { return Err(ISOLATED_ONLY.into()); }
+                m.sync()
+            })?;
+            return Ok(Self::snapshot(&state));
+        }
         let key = format!("{:x}", Sha256::digest(folder.to_string_lossy().as_bytes()));
         let cache = self.root.join("shared-cache").join(key);
         let saved: Option<Selection> = match fs::read(cache.join("workspace.json")) {
@@ -733,8 +779,11 @@ impl Runtime {
             return Ok(Self::snapshot(&state));
         }
         let mut checkout = Checkout::open(&folder, &cache)?;
-        Self::check_trust(&selection)?;
-        Self::confirm_checkout(&mut selection, &checkout)?;
+        let checked_at = Self::confirm_checkout(&mut selection, &checkout).inspect_err(|error| {
+            if state.selection.folder.as_ref() == Some(&folder) {
+                Self::reject_checkout(&mut state, error.clone());
+            }
+        })?;
         if let Some(config) = &selection.config {
             checkout.storage.install_local_config(config)?;
         }
@@ -748,7 +797,7 @@ impl Runtime {
         state.checkout = Some(checkout);
         state.available = true;
         state.error = None;
-        state.last_read_check = Some(Instant::now());
+        state.last_read_check = Some(checked_at);
         state.token = token();
         Ok(Self::snapshot(&state))
     }
@@ -818,6 +867,16 @@ impl Runtime {
         if Some(state.token.as_str()) != expected {
             return Err("Выбранная база изменилась. Повторите переключение.".into());
         }
+        if let Some(slot) = &mut state.isolated {
+            let m = slot.get_mut().map_err(err)?;
+            if m.pending { return Err(PENDING_STATUS.into()); }
+            m.connected = false;
+            state.grants.clear();
+            state.token = token();
+            state.available = false;
+            state.error = Some("Изолированная база отключена.".into());
+            return Ok(Self::snapshot(&state));
+        }
         if state.selection.folder.is_none() && state.error.is_some() {
             return Ok(Self::snapshot(&state));
         }
@@ -835,15 +894,23 @@ impl Runtime {
         state.token = token();
         Ok(Self::snapshot(&state))
     }
-    fn unavailable(state: &mut State, error: String) {
+    // A rejected candidate never becomes a new workspace. Keep the last
+    // checkout and token, but require revalidation even for cached reads.
+    fn reject_checkout(state: &mut State, error: String) {
         state.last_read_check = None;
-        if state.available {
-            state.token = token();
-        }
         state.available = false;
         state.error = Some(error);
     }
+    fn unavailable(state: &mut State, error: String) {
+        if state.available {
+            state.token = token();
+        }
+        Self::reject_checkout(state, error);
+    }
     fn latest(&self, state: &mut State) -> Result<(), String> {
+        if state.isolated.is_some() {
+            return Err(ISOLATED_ONLY.into());
+        }
         state.last_read_check = None;
         if state.selection.folder.is_none() {
             return Ok(());
@@ -883,6 +950,13 @@ impl Runtime {
     }
     pub fn sync(&self) -> Result<WorkspaceStatus, String> {
         let mut state = self.state.write().map_err(err)?;
+        if state.isolated.is_some() {
+            Self::update_isolated(&mut state, |m| {
+                if !m.connected { return Err(ISOLATED_ONLY.into()); }
+                m.sync()
+            })?;
+            return Ok(Self::snapshot(&state));
+        }
         if state.selection.folder.is_none() {
             return Ok(Self::snapshot(&state));
         }
@@ -906,6 +980,9 @@ impl Runtime {
         let mut state = self.state.write().map_err(err)?;
         if workspace_token != Some(state.token.as_str()) {
             return Err("Выбранная база изменилась. Повторите проверку состояния.".into());
+        }
+        if state.isolated.is_some() {
+            return Err(ISOLATED_ONLY.into());
         }
         let prepared = state
             .pending
@@ -941,6 +1018,9 @@ impl Runtime {
         state: &State,
         expected_token: &str,
     ) -> Result<WorkspaceResetPreview, String> {
+        if state.isolated.is_some() {
+            return Err(ISOLATED_ONLY.into());
+        }
         if state.token != expected_token {
             return Err("Выбранная база изменилась. Повторите проверку состояния.".into());
         }
@@ -1521,6 +1601,9 @@ impl Runtime {
         Ok(())
     }
     fn checked_workspace(state: &State, expected: Option<&str>) -> Result<(), String> {
+        if state.isolated.is_some() {
+            return Err(ISOLATED_ONLY.into());
+        }
         if expected != Some(state.token.as_str()) {
             return Err("Выбранная база изменилась. Обновите данные и повторите действие.".into());
         }
@@ -1795,6 +1878,13 @@ impl Runtime {
         part: &DayPart<'_>,
         confirm_other_source: bool,
     ) -> Result<PartChange, String> {
+        if self.uses_isolated()? {
+            let workspace = workspace_token.ok_or(ISOLATED_ONLY)?;
+            return self.isolated(workspace, |m| {
+                m.publish_part(workspace, revision, part, confirm_other_source)?;
+                Ok(PartChange::Published)
+            });
+        }
         let _action = WorkspaceAction::enter(&self.state)?;
         let mut state = self.state.write().map_err(err)?;
         Self::checked_workspace(&state, workspace_token)?;
@@ -1896,6 +1986,291 @@ impl Storage {
     }
 }
 
+
+use shared_folder::v2::mounted::Mount;
+pub use shared_folder::v2::mounted::{IsolatedDecision, IsolatedEdit, IsolatedProfile, IsolatedReview};
+
+const ISOLATED_ONLY: &str =
+    "Команда недоступна в изолированной базе. Используйте проверяемую операцию нового формата.";
+
+impl Runtime {
+    /// An explicit native grant. Never inferred from a directory, preference or old cache.
+    pub fn new_isolated(root: PathBuf, grant: IsolatedProfile, create: bool) -> Result<Self, String> {
+        let mount = Mount::new(&root, grant, create)?;
+        let scratch = mount.scratch.path();
+        let mut rt = Self::with_cache(scratch.join("unused"), scratch.join("runtime"))?;
+        let state = rt.state.get_mut().map_err(err)?;
+        state.isolated = Some(Mutex::new(mount));
+        state.available = false;
+        state.error = Some("Изолированная база отключена.".into());
+        Ok(rt)
+    }
+
+    fn isolated_snapshot(state: &State, slot: &Mutex<Mount>) -> WorkspaceStatus {
+        let mount = slot.lock().ok();
+        let active = mount.as_ref().filter(|m| m.connected);
+        WorkspaceStatus {
+            mode: "isolated".into(), personal_database_path: String::new(),
+            folder: active.map(|m| m.folder.to_string_lossy().into_owned()),
+            generation: active.and_then(|m| m.generation),
+            available: active.is_some() && state.available,
+            pending: mount.as_ref().is_none_or(|m| m.pending),
+            workspace_token: state.token.clone(), error: state.error.clone(),
+            report_parts: active.is_some_and(|m| m.generation.is_some()),
+            auto_import_blocked: true, daily_source_filters: false, personal_excel: false,
+            parts_only: None, parts_restore_available: None, parts_folder_available: None,
+            diagnostic_personal_excel: None, diagnostic_personal_switch: None,
+            personal_switch_available: None, shared_parts_activation_smoke: None,
+            shared_parts_activation_available: None, shared_parts_return_available: None,
+            retention_enabled: false, retention_limit: None, retention_warning: None, startup: None,
+        }
+    }
+
+    fn update_isolated<T>(state: &mut State, action: impl FnOnce(&mut Mount) -> Result<T, String>)
+        -> Result<T, String>
+    {
+        let m = state.isolated.as_mut().ok_or(ISOLATED_ONLY)?.get_mut().map_err(err)?;
+        let prior = m.generation;
+        let result = action(m);
+        if prior != m.generation {
+            state.token = token();
+        }
+        state.available = m.connected && m.error.is_none() && m.generation.is_some();
+        state.error.clone_from(&m.error);
+        result
+    }
+
+    #[cfg(test)]
+    pub(in crate::storage) fn probe_mount<T>(&self, f: impl FnOnce(&Mount) -> T) -> T {
+        let state = self.state.read().unwrap();
+        let slot = state.isolated.as_ref().unwrap().lock().unwrap();
+        f(&slot)
+    }
+
+    fn uses_isolated(&self) -> Result<bool, String> {
+        let _action = WorkspaceAction::enter(&self.state)?;
+        Ok(self.state.read().map_err(err)?.isolated.is_some())
+    }
+
+    fn isolated<T>(&self, workspace: &str, action: impl FnOnce(&mut Mount) -> Result<T, String>)
+        -> Result<T, String>
+    {
+        let _action = WorkspaceAction::enter(&self.state)?;
+        let mut state = self.state.write().map_err(err)?;
+        if state.token != workspace {
+            return Err("Сеанс изменился. Повторите проверку.".into());
+        }
+        Self::update_isolated(&mut state, |m| {
+            if !m.connected {
+                return Err("Изолированная база отключена.".into());
+            }
+            let result = action(m);
+            if result.is_err() {
+                m.verify_after_failure();
+            }
+            result
+        })
+    }
+
+    pub fn isolated_read(&self, workspace: &str, filter: &super::ReadFilter, allow_stale: bool)
+        -> Result<serde_json::Value, String>
+    {
+        self.isolated(workspace, |m| m.read(filter, allow_stale))
+    }
+
+    pub fn isolated_prepare(&self, workspace: &str, edit: IsolatedEdit<'_>) -> Result<IsolatedReview, String> {
+        self.isolated(workspace, |m| {
+            m.prepare(edit)?;
+            m.inspect(workspace)
+        })
+    }
+
+    pub fn isolated_review(&self, workspace: &str) -> Result<IsolatedReview, String> {
+        self.isolated(workspace, |m| m.inspect(workspace))
+    }
+
+    pub fn isolated_confirm(&self, workspace: &str, ticket: &str, decision: IsolatedDecision,
+        choice: Option<&str>) -> Result<(), String>
+    {
+        self.isolated(workspace, |m| m.confirm(workspace, ticket, decision, choice))
+    }
+
+    pub fn isolated_resume(&self, workspace: &str, ticket: &str) -> Result<(), String> {
+        self.isolated(workspace, |m| m.resolve(workspace, ticket, false))
+    }
+
+    pub fn isolated_cancel(&self, workspace: &str, ticket: &str) -> Result<(), String> {
+        self.isolated(workspace, |m| m.resolve(workspace, ticket, true))
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/shared_runtime_tests.rs"]
 pub(in crate::storage) mod tests;
+
+/// The WebView may use only the ordinary, application-managed runtime. A
+/// runtime's mode is fixed before sharing it, including while disconnected.
+impl Runtime {
+    pub fn desktop_route(&self) -> Result<&Self, String> {
+        if self.uses_isolated()? {
+            return Err(ISOLATED_ONLY.into());
+        }
+        Ok(self)
+    }
+}
+
+/// Native-only commands for a server-owned synthetic stand. Neither the
+/// enrollment nor file selection is an IPC argument. No generic execute,
+/// profile switching or grant method is exposed by this handle.
+pub struct IsolatedCommands<'a> {
+    runtime: Runtime,
+    stand: &'a tempfile::TempDir,
+    root: PathBuf,
+}
+
+impl<'a> IsolatedCommands<'a> {
+    #[cfg(test)]
+    pub(in crate::storage) fn test_runtime(&self) -> &Runtime {
+        &self.runtime
+    }
+
+    pub fn bind(
+        stand: &'a tempfile::TempDir,
+        grant: IsolatedProfile,
+        create: bool,
+    ) -> Result<Self, String> {
+        let root = fs::canonicalize(stand.path()).map_err(err)?;
+        let temp = fs::canonicalize(std::env::temp_dir()).map_err(err)?;
+        let profile = root.join(format!("profile-{}", grant.profile));
+        let folder = root.join("new");
+        if root.parent() != Some(temp.as_path())
+            || grant.folder != stand.path().join("new")
+            || fs::canonicalize(&folder).map_err(err)? != folder
+            || fs::canonicalize(&profile).map_err(err)? != profile
+        {
+            return Err(ISOLATED_ONLY.into());
+        }
+        let runtime = Runtime::new_isolated(profile, grant, create)?;
+        Ok(Self { runtime, stand, root })
+    }
+
+    pub fn connect(&mut self) -> Result<(), String> {
+        if self.runtime.status()?.folder.is_some() {
+            return Err("Сначала отключите текущий сеанс.".into());
+        }
+        let folder = self.root.join("new");
+        self.runtime.grant(folder.clone())?;
+        self.runtime.connect(&folder).map(|_| ())
+    }
+
+    pub fn status(&self) -> Result<WorkspaceStatus, String> {
+        let mut status = self.runtime.status()?;
+        status.folder = None;
+        Ok(status)
+    }
+
+    pub fn read(&self, session: &str, filter: &super::ReadFilter, stale: bool)
+        -> Result<serde_json::Value, String>
+    {
+        self.runtime.isolated_read(session, filter, stale)
+    }
+
+    pub fn sources(&self, session: &str) -> Result<Vec<PartsSource>, String> {
+        self.runtime.parts_import_sources(session)
+    }
+
+    fn workbook(&self) -> Result<String, String> {
+        let path = self.root.join("input.xlsx");
+        if fs::canonicalize(self.stand.path()).map_err(err)? != self.root
+            || !fs::symlink_metadata(&path).map_err(err)?.is_file()
+            || fs::canonicalize(&path).map_err(err)? != path
+        {
+            return Err(ISOLATED_ONLY.into());
+        }
+        path.into_os_string().into_string().map_err(|_| ISOLATED_ONLY.into())
+    }
+
+    pub fn preview(&mut self, session: &str, options: &PartsWorkbook, source: &str)
+        -> Result<PartsImportReview, String>
+    {
+        self.runtime.preview_parts_import(session, &self.workbook()?, options, source)
+    }
+
+    pub fn review(&self, session: &str) -> Result<IsolatedReview, String> {
+        self.runtime.isolated_review(session)
+    }
+
+    pub fn confirm(&mut self, session: &str, ticket: &str, decision: IsolatedDecision, source: &str)
+        -> Result<(), String>
+    {
+        if !self.status()?.available {
+            return Err("Проверьте сохранённую операцию.".into());
+        }
+        self.runtime.isolated_confirm(session, ticket, decision, Some(source))
+    }
+
+    pub fn apply(&mut self, session: &str, options: &PartsWorkbook, source: &str,
+        token: &str, flags: &PartsImportConfirmation) -> Result<PartsImportReview, String>
+    {
+        if !self.review(session)?.approved {
+            return Err("Сначала подтвердите выбранный источник.".into());
+        }
+        self.runtime.apply_parts_import(session, &self.workbook()?, options, source, token, flags)
+    }
+
+    pub fn cancel(&mut self, session: &str, ticket: &str) -> Result<(), String> {
+        self.runtime.isolated_cancel(session, ticket)
+    }
+
+    pub fn recover(&mut self, session: &str, ticket: &str) -> Result<(), String> {
+        let status = self.status()?;
+        if status.available || !status.pending {
+            return Err("Нет прерванной операции.".into());
+        }
+        self.runtime.isolated(session, |m| m.recover_workbook(session, ticket))
+    }
+
+    pub fn sync(&mut self, session: &str) -> Result<(), String> {
+        let status = self.runtime.status()?;
+        if status.workspace_token != session || status.folder.is_none() || status.pending {
+            return Err(ISOLATED_ONLY.into());
+        }
+        self.runtime.sync().map(|_| ())
+    }
+
+    pub fn disconnect(&mut self, session: &str) -> Result<(), String> {
+        self.runtime.disconnect(Some(session)).map(|_| ())
+    }
+}
+
+// Only a local, disposable GitHub Windows runner may address the fixture over
+// SMB. Neither a UNC host nor the share name is an argument from the WebView.
+#[cfg(feature = "ci-webview2")]
+pub fn diagnostic_share(root: &Path) -> Result<PathBuf, String> {
+    let temp = fs::canonicalize(std::env::temp_dir()).map_err(err)?;
+    let label = root.file_name().and_then(|x| x.to_str()).ok_or(ISOLATED_ONLY)?;
+    let suffix = label.strip_prefix("analiz-db15-").ok_or(ISOLATED_ONLY)?;
+    let home = std::env::var_os("ANALIZ_SMOKE_DATA_ROOT").ok_or(ISOLATED_ONLY)?;
+    if !cfg!(windows) || root.parent() != Some(temp.as_path())
+        || suffix.len() < 6 || !suffix.bytes().all(|c| c.is_ascii_alphanumeric())
+        || fs::canonicalize(home).map_err(err)?.parent() != Some(root)
+        || std::env::var("ANALIZ_GENERATION_SMB").as_deref() != Ok("loopback")
+        || std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
+        || std::env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")
+        || std::env::var("GITHUB_REPOSITORY").as_deref() != Ok("v2029944-ui/analiz")
+    {
+        return Err(ISOLATED_ONLY.into());
+    }
+    Ok(PathBuf::from(format!(r"\\localhost\{label}")))
+}
+
+#[cfg(feature = "ci-webview2")]
+impl Runtime {
+    pub fn diagnostic_snapshot(&self, session: &str) -> Result<serde_json::Value, String> {
+        self.isolated(session, |mount| mount.diagnostic_snapshot())
+    }
+
+    pub fn diagnostic_recover(&self, session: &str, ticket: &str) -> Result<(), String> {
+        self.isolated(session, |mount| mount.recover_workbook(session, ticket))
+    }
+}

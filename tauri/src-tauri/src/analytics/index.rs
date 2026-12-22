@@ -201,7 +201,7 @@ impl<'de> Deserialize<'de> for ParsedRow {
         d.deserialize_any(V)
     }
 }
-struct Rows<'a>(&'a Connection);
+struct Rows<'a>(&'a Connection, Option<&'a DayWrites<'a>>);
 impl<'de> DeserializeSeed<'de> for Rows<'_> {
     type Value = bool;
     fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<bool, D::Error> {
@@ -218,11 +218,26 @@ impl<'de> Visitor<'de> for Rows<'_> {
         use serde::de::Error;
         let mut n = 0i64;
         let mut valid = true;
-        let mut stmt = self
-            .0
-            .prepare("INSERT INTO temp.an_row VALUES(?1,?2,?3,?4,?5)")
-            .map_err(A::Error::custom)?;
-        while let Some(r) = a.next_element::<ParsedRow>()? {
+        let sql = if self.1.is_some() {
+            "INSERT INTO report_rows(report_id,row_index,organization,work,count,amount)
+             VALUES(?6,?1,?2,?3,?4,?5) ON CONFLICT(report_id,row_index) DO UPDATE SET
+             organization=excluded.organization,work=excluded.work,
+             count=excluded.count,amount=excluded.amount
+             WHERE organization<>excluded.organization OR work<>excluded.work
+                OR count IS NOT excluded.count OR amount IS NOT excluded.amount"
+        } else {
+            "INSERT INTO temp.an_row VALUES(?1,?2,?3,?4,?5)"
+        };
+        let mut stmt = self.0.prepare(sql).map_err(A::Error::custom)?;
+        loop {
+            if self.1.is_some_and(|direct| !(direct.selected)(n as usize)) {
+                if a.next_element::<IgnoredAny>()?.is_none() {
+                    break;
+                }
+                n = n.checked_add(1).ok_or_else(|| A::Error::custom("Too many rows"))?;
+                continue;
+            }
+            let Some(r) = a.next_element::<ParsedRow>()? else { break };
             match (r.work, r.count, r.amount) {
                 (Some(w), Some(c), Some(m))
                     if c.is_none_or(f64::is_finite)
@@ -236,8 +251,16 @@ impl<'de> Visitor<'de> for Rows<'_> {
                         self.0
                             .execute("INSERT OR IGNORE INTO temp.an_org VALUES(?1)", [&o])
                             .map_err(A::Error::custom)?;
-                        stmt.execute(params![n, o, w, c, m])
-                            .map_err(A::Error::custom)?;
+                        if let Some(direct) = self.1 {
+                            direct.visited.set(direct.visited.get()+1);
+                            let changed = stmt.execute(params![n,o,w,c,m,direct.id])
+                                .map_err(A::Error::custom)?;
+                            direct.written.set(direct.written.get()+changed);
+                        } else {
+                            stmt.execute(params![n, o, w, c, m]).map_err(A::Error::custom)?;
+                        }
+                    } else if self.1.is_some() {
+                        return Err(A::Error::custom("missing composed organization"));
                     } else {
                         // Old JS ignores these rows for string organization selections.
                         // Do not certify the reduced rows as a complete D1 raw index.
@@ -251,6 +274,9 @@ impl<'de> Visitor<'de> for Rows<'_> {
             n = n
                 .checked_add(1)
                 .ok_or_else(|| A::Error::custom("Too many rows"))?;
+        }
+        if let Some(direct) = self.1 {
+            direct.length.set(n as usize);
         }
         Ok(valid)
     }
@@ -335,6 +361,7 @@ impl<'de> Visitor<'de> for Warnings {
 }
 struct Report<'a> {
     c: &'a Connection,
+    direct: Option<&'a DayWrites<'a>>,
     metadata: [&'a str; 4],
 }
 impl<'de> DeserializeSeed<'de> for Report<'_> {
@@ -379,7 +406,7 @@ impl<'de> Visitor<'de> for Report<'_> {
                             return Err(A::Error::custom("JSON metadata differs from columns"));
                         }
                     }
-                    4 => valid = a.next_value_seed(Rows(self.c))?,
+                    4 => valid = a.next_value_seed(Rows(self.c, self.direct))?,
                     5 => a.next_value_seed(Orgs(self.c))?,
                     6 => warned |= a.next_value_seed(Warnings)?,
                     _ => warned |= a.next_value::<Scalar>()?.truthy(),
@@ -614,6 +641,69 @@ fn publish_group_hierarchy(
     .map_err(err)
 }
 
+// Only the generated F-32 document is eligible for direct indexing. Ordinary
+// reports still need the complete staging and rejection path below.
+struct DayWrites<'a> {
+    id: &'a str,
+    selected: &'a dyn Fn(usize) -> bool,
+    length: std::cell::Cell<usize>,
+    visited: std::cell::Cell<usize>,
+    written: std::cell::Cell<usize>,
+}
+
+impl Storage {
+    pub(in crate::storage) fn index_composed_day(
+        tx: &rusqlite::Transaction<'_>,
+        id: &str,
+        day: &str,
+        json: &str,
+        selected: impl Fn(usize) -> bool,
+    ) -> Result<(usize, usize, usize), String> {
+        bounded(id)?;
+        if !valid_bounds("day", day, day) {
+            return Err("invalid composed day".into());
+        }
+        // Coverage is small. Never keep a temporary copy of the facts.
+        tx.execute_batch(
+            "CREATE TEMP TABLE IF NOT EXISTS an_org(org TEXT PRIMARY KEY) WITHOUT ROWID;
+             DELETE FROM temp.an_org;",
+        ).map_err(err)?;
+        let writes = DayWrites {
+            id, selected: &selected, length: Default::default(),
+            visited: Default::default(), written: Default::default(),
+        };
+        let (valid, warned) = parse(json.as_bytes(), Report {
+            c: tx, metadata: [id,"day",day,day], direct: Some(&writes),
+        })?;
+        if !valid {
+            return Err("invalid composed rows".into());
+        }
+        let count = writes.length.get();
+        let removed = tx.execute(
+            "DELETE FROM report_rows WHERE report_id=?1 AND row_index>=?2", params![id,count],
+        ).map_err(err)?;
+        tx.execute(
+            "INSERT INTO report_row_index VALUES(?1,?2) ON CONFLICT(report_id)
+             DO UPDATE SET row_count=excluded.row_count WHERE row_count<>excluded.row_count",
+            params![id,count],
+        ).map_err(err)?;
+        tx.execute(
+            "DELETE FROM analysis_orgs WHERE report_id=?1 AND org NOT IN (SELECT org FROM temp.an_org)",
+            [id],
+        ).map_err(err)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO analysis_orgs SELECT ?1,org FROM temp.an_org", [id],
+        ).map_err(err)?;
+        tx.execute(
+            "INSERT INTO analysis_reports VALUES(?1,1,NULL,?2) ON CONFLICT(report_id)
+             DO UPDATE SET valid=1,issue=NULL,warned=excluded.warned
+             WHERE valid<>1 OR issue IS NOT NULL OR warned<>excluded.warned",
+            params![id,warned],
+        ).map_err(err)?;
+        Ok((count, writes.visited.get(), writes.written.get()+removed))
+    }
+}
+
 pub(in crate::storage) fn index_analysis_report_in(
     tx: &Connection,
     id: &str,
@@ -644,6 +734,7 @@ pub(in crate::storage) fn index_analysis_report_in(
         Report {
             c: tx,
             metadata: [id, &kind, &start, &stop],
+            direct: None,
         },
     )?;
     let valid = valid_bounds(&kind, &start, &stop) && rows_valid;

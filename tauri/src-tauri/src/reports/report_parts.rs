@@ -1,6 +1,6 @@
 //! F-32 schema and projection for verified private checkouts.
 //! Shared updates enter through the dedicated runtime command.
-use super::{analytics, default_settings, err, labels, read_model, valid_date};
+use super::{default_settings, err, labels, read_model, valid_date, Storage};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -316,7 +316,7 @@ pub(super) fn apply_day_part_with_rows(
     Ok(change)
 }
 
-fn part_content_hash(
+pub(super) fn part_content_hash(
     organizations: &BTreeSet<&str>,
     visit_rows: impl Fn(&mut dyn FnMut(PartRow<'_>) -> Result<(), String>) -> Result<(), String>,
 ) -> Result<[u8; 32], String> {
@@ -651,7 +651,28 @@ pub(super) fn rename_part_organizations(
     Ok(())
 }
 
-fn rebuild_daily_report(tx: &Transaction<'_>, day: &str, report_id: &str) -> Result<(), String> {
+pub(super) fn rebuild_daily_report(tx: &Transaction<'_>, day: &str, report_id: &str) -> Result<(), String> {
+    let json = checked_day_json(tx, day, report_id)?;
+    // The streaming indexer used to compare JSON metadata with the persisted
+    // header. Preserve that check even when parsing the generated string directly.
+    let saved = tx.execute(
+        "INSERT INTO reports(id,report_type,period_start,period_end,json)
+         VALUES(?1,'day',?2,?2,?3) ON CONFLICT(id) DO UPDATE SET json=excluded.json
+         WHERE reports.report_type=excluded.report_type
+           AND reports.period_start=excluded.period_start AND reports.period_end=excluded.period_end",
+        params![report_id, day, json.as_bytes()],
+    )
+    .map_err(err)?;
+    if saved != 1 {
+        return Err("JSON metadata differs from columns".into());
+    }
+    Storage::index_composed_day(tx, report_id, day, &json, |_| true)?;
+    Ok(())
+}
+
+pub(super) fn checked_day_json(
+    tx: &Transaction<'_>, day: &str, report_id: &str,
+) -> Result<String, String> {
     // Check both the full total and each covered organization's total for overflow.
     let mut totals = tx
         .prepare(
@@ -676,17 +697,7 @@ fn rebuild_daily_report(tx: &Transaction<'_>, day: &str, report_id: &str) -> Res
     }
     // Preserve row multiplicity and each amount/count pair. The ordinary
     // analytical index then applies the same grouping and partial-amount rules.
-    let json = daily_report_json(tx, day, report_id)?;
-    tx.execute(
-        "INSERT INTO reports(id,report_type,period_start,period_end,json)
-         VALUES(?1,'day',?2,?2,?3) ON CONFLICT(id) DO UPDATE SET json=excluded.json",
-        params![report_id, day, json.as_bytes()],
-    )
-    .map_err(err)?;
-    if !analytics::index_analysis_report_in(tx, report_id, || Ok(()))? {
-        return Err("Не удалось построить индекс составного отчёта.".into());
-    }
-    Ok(())
+    daily_report_json(tx, day, report_id)
 }
 
 pub(super) fn daily_report_json(

@@ -329,6 +329,57 @@ class Workspace(unittest.TestCase):
         self.open()
         expect(table).to_be_visible()
 
+    def test_large_summary_values(self):
+        page = self.page
+        page.add_init_script("""{
+          const invoke = __TAURI__.core.invoke;
+          __TAURI__.core.invoke = async (name, args) => {
+            const result = await invoke(name, args);
+            if (name === 'native_analysis_compare') {
+              const first = result.organization_ranges.after[0];
+              const amount = 1234567890123, count = amount + 2;
+              first.available_total = {amount, count, average: amount / count};
+              const division = result.divisions.find(d => d.organization === first.org);
+              division.amount = {base: 16, current: amount, delta: amount - 16};
+            }
+            return result;
+          };
+        }""")
+        page.set_viewport_size({"width": 720, "height": 530})
+        self.open()
+        table = page.locator("#s1 .data-card .table-viewport")
+        row = table.locator("tbody tr").filter(has_text="1 234 567 890 123,00")
+        expect(row).to_have_count(1)
+        page.evaluate("document.fonts.ready")
+        for width in (720, 736, 760, 480):
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 530})
+                values = row.locator("td:visible").all_inner_texts()
+                self.assertEqual(
+                    ["".join(v.split()) for v in values[1:]],
+                    ["1234567890123,00", "1234567890125", "+1234567890107,00"],
+                )
+                self.assertTrue(row.evaluate("""tr => {
+                  let end = -Infinity;
+                  return [...tr.cells].filter(c => c.offsetWidth).every(c => {
+                    const range = document.createRange();
+                    range.selectNodeContents(c);
+                    const text = range.getBoundingClientRect();
+                    const cell = c.getBoundingClientRect();
+                    const fits = text.width > 0 && text.left > end &&
+                      text.left >= cell.left && text.right <= cell.right;
+                    end = text.right;
+                    return fits;
+                  });
+                }"""))
+        headers = table.locator(".division-sort:visible")
+        headers.first.focus()
+        for _ in range(headers.count() - 1):
+            page.keyboard.press("Tab")
+        expect(headers.last).to_be_focused()
+        expect(headers.last).to_be_in_viewport(ratio=1)
+        self.assertTrue(table.evaluate("t => t.scrollLeft > 0"))
+
     def test_summary_partial_amount_and_compact_focus(self):
         page = self.page
         page.add_init_script("""{

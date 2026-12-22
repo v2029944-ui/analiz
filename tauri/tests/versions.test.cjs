@@ -37,5 +37,10 @@ test('the Preview upgrade check targets the preceding version and pins its insta
   const [,series,number] = version.match(/^(.+-preview\.)(\d+)$/);
   assert.equal(previous, series + (Number(number) - 1));
   assert.match(script, /^PIN = "[a-f0-9]{64}"$/m);
+  // Match the published installer, not just a well-formed SHA-256 from an older release.
+  assert.equal(previous, '2.0.0-preview.8');
+  assert.equal(script.match(/^PIN = "([^"]+)"/m)?.[1],
+    'b2af80495ddd561e7e935d121d549d55befb61deee2016c354e1feb903638463');
+  assert.match(script, /^\s*install\(previous, dest, PIN\)$/m);
   assert.match(read('release-notes/' + version + '.md'), new RegExp('Preview ' + number + '\\b'));
 });

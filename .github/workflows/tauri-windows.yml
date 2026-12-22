@@ -105,21 +105,39 @@ jobs:
         id: app_tests
         if: matrix.lane == 'app'
         run: |
+          $checkout = git rev-parse HEAD
+          if ($LASTEXITCODE -or $checkout -cne $env:GITHUB_SHA) { throw 'Unexpected Rust checkout' }
+          $log = "$env:RUNNER_TEMP/src-tauri.log"
+          if (Test-Path -LiteralPath $log) { throw "Stale src-tauri log" }
           cargo test --locked --manifest-path tauri/src-tauri/Cargo.toml | Tee-Object -FilePath "$env:RUNNER_TEMP/src-tauri.log"
           if ($LASTEXITCODE) { throw "src-tauri tests failed" }
+          $digest = (Get-FileHash -LiteralPath $log -Algorithm SHA256).Hash
+          "src-tauri=$checkout|$env:GITHUB_RUN_ID|$env:GITHUB_RUN_ATTEMPT|app|src-tauri|all|$LASTEXITCODE|$digest" >> $env:GITHUB_OUTPUT
       - name: Test streamed native XLSX import core
         id: import_tests
         if: matrix.lane == 'app'
         run: |
           # Reuse compatible dependencies from the completed app step, never its test report.
+          $checkout = git rev-parse HEAD
+          if ($LASTEXITCODE -or $checkout -cne $env:GITHUB_SHA) { throw 'Unexpected Rust checkout' }
+          $log = "$env:RUNNER_TEMP/import-core.log"
+          if (Test-Path -LiteralPath $log) { throw "Stale import-core log" }
           cargo test --locked --manifest-path tauri/import-core/Cargo.toml --target-dir tauri/src-tauri/target | Tee-Object -FilePath "$env:RUNNER_TEMP/import-core.log"
           if ($LASTEXITCODE) { throw "import-core tests failed" }
+          $digest = (Get-FileHash -LiteralPath $log -Algorithm SHA256).Hash
+          "import-core=$checkout|$env:GITHUB_RUN_ID|$env:GITHUB_RUN_ATTEMPT|app|import-core|all|$LASTEXITCODE|$digest" >> $env:GITHUB_OUTPUT
       - name: Test bounded SQLite read model
         id: storage_tests
         if: matrix.lane == 'storage'
         run: |
+          $checkout = git rev-parse HEAD
+          if ($LASTEXITCODE -or $checkout -cne $env:GITHUB_SHA) { throw 'Unexpected Rust checkout' }
+          $log = "$env:RUNNER_TEMP/storage-core.log"
+          if (Test-Path -LiteralPath $log) { throw "Stale storage-core log" }
           cargo test --locked --manifest-path tauri/storage-core/Cargo.toml | Tee-Object -FilePath "$env:RUNNER_TEMP/storage-core.log"
           if ($LASTEXITCODE) { throw "storage-core tests failed" }
+          $digest = (Get-FileHash -LiteralPath $log -Algorithm SHA256).Hash
+          "storage-core=$checkout|$env:GITHUB_RUN_ID|$env:GITHUB_RUN_ATTEMPT|storage|storage-core|all|$LASTEXITCODE|$digest" >> $env:GITHUB_OUTPUT
       - name: Test independent clients through a disposable Windows SMB share
         id: share_tests
         if: matrix.lane == 'storage'
@@ -131,8 +149,15 @@ jobs:
           New-SmbShare -Name $shareName -Path $directory.FullName -FullAccess $account -ErrorAction Stop | Out-Null
           try {
             $env:ANALIZ_TEST_SMB_PARENT = '\\localhost\' + $shareName
-            cargo test --locked --manifest-path tauri/storage-core/Cargo.toml storage::shared_folder::tests | Tee-Object -FilePath "$env:RUNNER_TEMP/share.log"
+            $checkout = git rev-parse HEAD
+            if ($LASTEXITCODE -or $checkout -cne $env:GITHUB_SHA) { throw 'Unexpected Rust checkout' }
+            $log = "$env:RUNNER_TEMP/share.log"
+            if (Test-Path -LiteralPath $log) { throw "Stale share log" }
+            $filter = 'storage::shared_folder::tests'
+            cargo test --locked --manifest-path tauri/storage-core/Cargo.toml $filter | Tee-Object -FilePath "$env:RUNNER_TEMP/share.log"
             if ($LASTEXITCODE -ne 0) { throw "Shared-folder tests failed" }
+            $digest = (Get-FileHash -LiteralPath $log -Algorithm SHA256).Hash
+            "share=$checkout|$env:GITHUB_RUN_ID|$env:GITHUB_RUN_ATTEMPT|storage|share|$filter|$LASTEXITCODE|$digest" >> $env:GITHUB_OUTPUT
           } finally {
             Remove-SmbShare -Name $shareName -Force
             Remove-Item -LiteralPath $directory.FullName -Recurse -Force

@@ -378,7 +378,6 @@
   #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .insight-card { display: none }
   #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .metrics-grid { gap: 0 !important }
   #refRoot[data-filter-sidebar] #s1:not([data-full-summary]) .data-card {
-    --figma-division-table-layout: fixed;
     --figma-division-name-width: calc(392 / 1368 * 100%);
     --figma-division-amount-width: calc(293 / 1368 * 100%);
     --figma-division-count-width: calc(253 / 1368 * 100%);
@@ -391,7 +390,8 @@
     min-height: calc(var(--figma-side-table-offset) - var(--figma-section-gap) - var(--figma-gap-xs));
   }
   #refRoot #s1 .data-card table {
-    table-layout: var(--figma-division-table-layout, auto);
+    /* Respect numeric min-content widths. The viewport handles excess width. */
+    table-layout: auto;
   }
   #refRoot #s1 .data-card thead th:nth-child(1) { width: var(--figma-division-name-width, auto) }
   #refRoot #s1 .data-card thead th:nth-child(2) { width: var(--figma-division-amount-width, auto) }
@@ -466,6 +466,7 @@
     #refRoot #s1:not([data-full-summary]) :is(.report-range,.summary-title-wide) { display: none }
     #refRoot #s1:not([data-full-summary]) :is(#summaryFilters,.compact-report-range,.summary-title-compact) { display: block }
     #refRoot:not([data-tools-open]):has(#s1:not([hidden],[data-full-summary])) #reportShell:has(.filter-fold:not([open])) { display: none !important }
+    #refRoot #s1:not([data-full-summary]) .data-card td:first-child { min-width: 16ch }
     #refRoot #s1:not([data-full-summary]) .data-card { min-height: var(--figma-compact-table-height) }
     #refRoot #s1:not([data-full-summary]) .metric-card {
       grid-template-columns: minmax(0,1fr) max-content minmax(88px,auto);
@@ -540,7 +541,6 @@
       min-height: calc(var(--figma-compact-table-offset) - var(--figma-gap) - var(--figma-gap-xs) - 1px);
     }
     #refRoot #s1:not([data-full-summary]) .data-card {
-      --figma-division-table-layout: fixed;
       --figma-division-name-width: calc(218 / 728 * 100%);
       --figma-division-amount-width: calc(176 / 728 * 100%);
       --figma-division-count-width: calc(148 / 728 * 100%);
@@ -576,5 +576,16 @@
 @media screen and (min-width:901px) and (max-aspect-ratio:2/1) {
   #refRoot:not([data-filter-placement="side"]) > :is(#s1,#s2,.tools-layout,#reportShell) {
     --max:calc((100% + 2 * min(100%,var(--desktop-frame-limit) - var(--work-inset))) / 3);
+  }
+}
+
+@media screen and (min-width: 1100px) {
+  /* Keep the CSV explanation, coverage notice and total together with wrapped names. */
+  #refRoot:not([data-filter-sidebar]) #s1:has(.quality-notice:not([hidden])):has(#summaryResults > .data-card:first-child) {
+    & .metric-card .metric-delta { row-gap: 0; }
+    & .data-card .table-viewport :is(th,td) {
+      height: var(--figma-inline-control);
+      padding-block: calc(var(--figma-gap-xs) / 2);
+    }
   }
 }

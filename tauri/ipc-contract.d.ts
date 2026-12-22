@@ -11,6 +11,14 @@ export interface NativePersonalSwitchSettingsArgs {
   archive?: string | null;
 }
 
+export interface SmokeGenerationArgs {
+  action: string;
+  workspaceToken: string;
+  ticket?: string | null;
+  sourceId?: string | null;
+  decision?: unknown | null;
+}
+
 export interface SmokePersonalSwitchSettingsArgs {
   workspaceToken: string;
   revision: number;
@@ -1527,6 +1535,7 @@ export type GroupTreeAction =
 export interface IpcCommands {
   shared_workspace_status: { args: SharedWorkspaceStatusArgs; result: WorkspaceStatus };
   native_personal_switch_settings: { args: NativePersonalSwitchSettingsArgs; result: PersonalSwitchStatus };
+  smoke_generation: { args: SmokeGenerationArgs; result: unknown };
   smoke_personal_switch_settings: { args: SmokePersonalSwitchSettingsArgs; result: PersonalSwitchStatus };
   smoke_personal_rename_source: { args: SmokePersonalRenameSourceArgs; result: PersonalSourceRenameReceipt };
   native_personal_rename_parts_source: { args: NativePersonalRenameSourceArgs; result: PersonalSourceRenameReceipt };
