@@ -564,3 +564,65 @@ fn reviewed_shared_numeric_edit_keeps_the_other_source_in_the_index() {
         }).unwrap();
     }
 }
+
+#[test]
+fn reviewed_swap_with_duplicate_work_keys_preserves_each_occurrence_and_backup() {
+    use crate::storage::report_parts::{DayPart,PartRow};
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = base.join("legacy");
+    let home = root.path().join("writer");
+    let (lease, writer) = launch(&home);
+    let token = connect(&writer, &folder, false);
+    let (_b, reader) = launch(&root.path().join("reader"));
+    connect(&reader, &folder, false);
+    let id = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+    let row = |organization,amount| PartRow {
+        organization, work:"Сборка", count:Some(1.), amount:Some(amount),
+    };
+    let part = DayPart {
+        day:"2024-01-06", source_id:&id, file_sha256:[76;32],
+        organizations:&["СМУ16","АВТО"],
+        rows:&[row("СМУ16",1.),row("СМУ16",2.),row("АВТО",3.),row("АВТО",4.)],
+    };
+    let rev = writer.execute(Some(&token), Access::Read, |s| s.revision()).unwrap();
+    writer.apply_shared_day_part(Some(&token),rev,&part,true).unwrap();
+    let token = writer.status().unwrap().workspace_token;
+    let revision = writer.execute(Some(&token), Access::Read, |s| {
+        s.prepare_management_bootstrap()?;
+        s.revision()
+    }).unwrap();
+    let backup = root.path().canonicalize().unwrap().join("before-swap.sqlite3");
+    let names = ["АВТО".into(),"СМУ16".into(),"ТРАК".into(),"ЦЕНТР".into()];
+    let rename = |n| writer.rename_organizations(&lease,Some(&token),n,&names,&backup,
+        &crate::storage::ManagementJob::new());
+    let before = reader.sync().unwrap().generation;
+    assert!(rename(revision-1).is_err());
+    assert!(!backup.exists());
+    assert_eq!(reader.sync().unwrap().generation,before);
+    rename(revision).unwrap();
+    assert_eq!(reader.sync().unwrap().generation,Some(before.unwrap()+1));
+    let verify = |db:&Connection,a:&str,b:&str| {
+        let mut stmt = db.prepare("SELECT organization,amount FROM daily_report_part_rows
+            JOIN report_data_sources ON id=source_id ORDER BY day,slot,row_no").unwrap();
+        let data = stmt.query_map([], |r|Ok((r.get::<_,String>(0)?,r.get::<_,f64>(1)?))).unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert_eq!(data,[(a.into(),1.),(a.into(),2.),(b.into(),3.),(b.into(),4.),
+                         (b.into(),60.),(a.into(),40.),(b.into(),20.)]);
+    };
+    assert!(backup.is_file());
+    verify(&Connection::open_with_flags(&backup,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap(),"СМУ16","АВТО");
+    drop((writer,lease));
+    let (_next,reopened) = launch(&home);
+    for client in [&reopened,&reader] {
+        let token = client.status().unwrap().workspace_token;
+        client.execute(Some(&token),Access::Read,|s| {
+            let db=s.connect()?;
+            verify(&db,"АВТО","СМУ16");
+            assert_eq!(parts_tests::amount(&db,"2024-01-06"),70.);
+            assert_eq!(parts_tests::amount(&db,"2024-01-07"),60.);
+            Ok(())
+        }).unwrap();
+    }
+}

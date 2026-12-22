@@ -1974,7 +1974,9 @@ impl Runtime {
                 // in both sources and their diagnostics, not incoming Excel.
                 other: matches!(parts_write, PartsWrite::RenameOrganizations),
                 quality: matches!(parts_write, PartsWrite::RenameOrganizations),
-                ..Default::default()
+                // A swap may leave multiple unmatched occurrences of one work.
+                // Only this reviewed operation may allocate fresh IDs for them here.
+                ambiguous: matches!(parts_write, PartsWrite::RenameOrganizations),
             },
         )?;
         Ok(value)
