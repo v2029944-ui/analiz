@@ -28,7 +28,9 @@ from shared_period_controls import common_filters, common_period
 ROOT = Path(__file__).resolve().parents[2]
 
 
-class PeriodDynamics(unittest.TestCase):
+class PreparedDesktop(unittest.TestCase):
+    launch_options = {}
+
     @classmethod
     def setUpClass(cls):
         temp = tempfile.TemporaryDirectory()
@@ -49,7 +51,8 @@ class PeriodDynamics(unittest.TestCase):
         cls.addClassCleanup(playwright.stop)
         cls.browser = playwright.chromium.launch(
             executable_path=os.environ.get("ANALIZ_QA_BROWSER")
-            or shutil.which("chromium")
+            or shutil.which("chromium"),
+            **cls.launch_options,
         )
         cls.addClassCleanup(cls.browser.close)
 
@@ -107,6 +110,20 @@ class PeriodDynamics(unittest.TestCase):
                 clip=self.panel.bounding_box(),
             )
 
+
+class WideChartTable(PreparedDesktop):
+    launch_options = {
+        "ignore_default_args": ["--hide-scrollbars"],
+        "args": ["--disable-features=OverlayScrollbar"],
+    }
+
+    def test_scroll_wide_detail_table(self):
+        from reference_table_scroll import check_tables
+
+        check_tables(self)
+
+
+class PeriodDynamics(PreparedDesktop):
     def test_missing_week_waits_for_calendar_response(self):
         page = self.page
         page.evaluate("""() => {
@@ -534,6 +551,21 @@ class PeriodDynamics(unittest.TestCase):
         expect(trigger).to_be_focused()
         self.assertEqual(page.evaluate("metricRanges"), [["2024-02-28", "2024-02-29"]])
         expect(page.locator("#metricKindStatus")).to_contain_text("Проверьте файл заново")
+
+        clear = dialog.get_by_role("button", name="Очистить дату", exact=True)
+        trigger.press("Enter")
+        expect(clear).to_be_visible()
+        clear.click()
+        expect(dates.nth(0)).to_have_value("2024-02-28")
+        expect(dates.nth(1)).to_have_value("")
+        dialog.get_by_role("button", name="Отмена", exact=True).click()
+        expect(page.locator("#metricKindTo")).to_have_value("2024-02-29")
+        self.assertEqual(page.evaluate("metricRanges.length"), 1)
+        for boundary, result in [("From", ["", "2024-02-29"]), ("To", ["", ""])]:
+            page.locator(f"#metricKind{boundary}Calendar").click()
+            clear.click()
+            dialog.get_by_role("button", name="Подтвердить", exact=True).click()
+            self.assertEqual(page.evaluate("[metricKindFrom.value,metricKindTo.value]"), result)
 
     def test_report_and_group_controls_align_without_extra_frames(self):
         page = self.page

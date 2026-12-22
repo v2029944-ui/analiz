@@ -810,6 +810,7 @@ input.desktop-switch:disabled {opacity:.5;cursor:default}
 .period-calendar .cal-range {
  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;
 }
+.period-calendar .cal-range > button {grid-column:1/-1}
 .period-calendar .cal-range label {
  display:grid;gap:3px;min-width:0;color:var(--text);font-weight:600;
 }

@@ -54,8 +54,15 @@ function rangeEditor(range,unit,spanFor,refresh){
  const root=make('div');root.className='cal-range';
  const inputs=[],edited=[false,false];
  let index=range.boundary==='end'?1:0;
+ const clear=range.optional?btn('Очистить дату',()=>{
+  inputs[index].value='';
+  edited[index]=true;
+  refresh(null);
+  inputs[index].focus({preventScroll:true});
+ }):null;
  function activate(i){
   index=i;
+  if(clear)clear.title=i?'Очистить конец диапазона':'Очистить начало диапазона';
   inputs.forEach((el,k)=>el.parentElement.classList.toggle('is-current',i===k));
  }
  for(const [i,text] of ['С','По'].entries()){
@@ -71,6 +78,7 @@ function rangeEditor(range,unit,spanFor,refresh){
    if(e.key==='Enter'){e.preventDefault();root.closest('dialog').querySelector('.cal-confirm').click();}
   };
  }
+ if(clear){clear.type='button';root.append(clear);}
  activate(index);
  function automatic(){return range.baseDays&&edited[0]&&!edited[1];}
  function endpoints(){

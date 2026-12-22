@@ -64,7 +64,12 @@
     max-block-size:min(72dvh,52rem);
     overflow:auto;
   }
-  .table-scroll-with-track::-webkit-scrollbar:horizontal {height:0}
+  /* Chromium ignores per-axis scrollbar styling while the global thin/color
+     overrides are active. Keep the native vertical thumb and the sticky X track. */
+  @supports selector(::-webkit-scrollbar:horizontal) {
+    .table-scroll-with-track {scrollbar-width:auto;scrollbar-color:auto}
+    .table-scroll-with-track::-webkit-scrollbar:horizontal {height:0}
+  }
   .table-horizontal-scroll {
     position:sticky;top:calc(var(--app-header-height,0px) + var(--sticky-filter-height,0px));
     z-index:4;max-width:100%;overflow-x:scroll;overflow-y:hidden;
