@@ -1,0 +1,349 @@
+use super::*;
+use crate::storage::{AppRestoreLock, shared_runtime::{
+    Runtime, Access, PartsImportConfirmation, PartsWorkbook,
+}};
+use analiz_import_core::{LegacyOptions, TripleMapping};
+
+fn launch(root: &Path) -> (AppRestoreLock, Runtime) {
+    let personal = root.join("private");
+    let lease = AppRestoreLock::acquire_parts_only(&personal).unwrap();
+    let runtime = Runtime::with_incremental(personal, root.join("cache"), &lease).unwrap();
+    (lease, runtime)
+}
+
+fn connect(client: &Runtime, folder: &Path, create: bool) -> String {
+    client.grant_folder(folder.to_owned(), create).unwrap();
+    let s = client.connect(folder).unwrap();
+    assert!(s.available && s.report_parts && !s.pending, "{:?}", s.error);
+    s.workspace_token
+}
+
+fn amounts(r: &Runtime) -> Vec<f64> {
+    let token = r.status().unwrap().workspace_token;
+    r.execute(Some(&token), Access::Read, |store| {
+        let db = store.connect()?;
+        let mut stmt = db.prepare("SELECT amount FROM daily_report_part_rows
+            JOIN report_data_sources ON source_id=id ORDER BY day,slot,row_no").map_err(err)?;
+        let values = stmt.query_map([], |r| r.get(0)).map_err(err)?
+            .collect::<rusqlite::Result<_>>().map_err(err)?;
+        Ok(values)
+    }).unwrap()
+}
+
+fn replace(writer: &Runtime, path: &Path) {
+    let token = writer.status().unwrap().workspace_token;
+    let source = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+    let options = PartsWorkbook::Legacy { options: LegacyOptions {
+        sheet: "xl/worksheets/sheet1.xml".into(), kind: "day".into(), start: "2024-01-06".into(),
+        organizations: ["СМУ16".into(), "АВТО".into(), "ТРАК".into(), "ЦЕНТР".into()],
+        period_dates: Some(vec!["2024-01-06".into(), "2024-01-07".into()]),
+        mappings: Some((0..2).map(|i| TripleMapping {
+            header_row: 1, work_col: 3 * i + 1, count_col: 3 * i + 2, amount_col: 3 * i + 3,
+        }).collect()),
+    }};
+    tests::write_book(path, "СМУ16", 10, 130, 40);
+    let file = path.to_str().unwrap();
+    let review = writer.preview_parts_import(&token, file, &options, &source).unwrap();
+    let mut flags = PartsImportConfirmation {
+        replace_part: false, accept_other_source: true, accept_quality: true,
+    };
+    assert!(writer.apply_parts_import(&token, file, &options, &source, &review.review_token, &flags).is_err());
+    flags.replace_part = true;
+    writer.apply_parts_import(&token, file, &options, &source, &review.review_token, &flags).unwrap();
+    assert!(writer.apply_parts_import(&token, file, &options, &source, &review.review_token, &flags).is_err());
+    let after = writer.status().unwrap();
+    let token = &after.workspace_token;
+    for _ in 0..2 {
+        let repeated = writer.preview_parts_import(token, file, &options, &source).unwrap();
+        assert_eq!(repeated.changed_count, 0);
+        writer.apply_parts_import(token, file, &options, &source, &repeated.review_token, &flags).unwrap();
+        assert_eq!(writer.status().unwrap().generation, after.generation);
+    }
+}
+
+#[test]
+fn desktop_upgrade_preserves_sources_and_fences_open_legacy_writer() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = base.join("legacy");
+    let old_root = root.path().join("old");
+    let old_personal = old_root.join("private");
+    let lease = AppRestoreLock::acquire_parts_only(&old_personal).unwrap();
+    let old = Runtime::with_parts_only(old_personal, old_root.join("cache"), &lease).unwrap();
+    let token = connect(&old, &folder, false);
+    let old_source = old.parts_import_sources(&token).unwrap()[0].id.clone();
+    let generation = old.status().unwrap().generation.unwrap();
+    let profile = root.path().join("reader");
+    let (lease8, reader8) = launch(&profile);
+    connect(&reader8, &folder, false);
+    assert_eq!(amounts(&reader8), [100.,60.,40.,20.]);
+    assert!(head(&folder).is_err());
+    assert!(old.rename_parts_source(&token, generation, &old_source, "Stale").is_err());
+    let pin = reader8.status().unwrap().generation;
+    drop((reader8, lease8));
+    let (_a, writer) = launch(&root.path().join("writer"));
+    connect(&writer, &folder, false);
+    let (_b, reader) = launch(&profile);
+    assert_eq!(reader.status().unwrap().generation, pin);
+    assert_eq!(amounts(&reader), [100.,60.,40.,20.]);
+    replace(&writer, &base.join("next.xlsx"));
+    assert_eq!(amounts(&writer), [130.,60.,40.,20.]);
+    assert!(reader.sync().unwrap().available);
+    assert_eq!(amounts(&reader), [130.,60.,40.,20.]);
+    let received = live::counts();
+    assert_eq!(received.first_imports, 0);
+    assert_eq!(received.indexed, BTreeSet::from([20240106]));
+    assert_eq!(received.storage.index_writes, 1);
+    assert!(received.data_read > 0 && received.data_files_read < 10);
+    println!("DESKTOP_DELTA {}", serde_json::to_string(&received).unwrap());
+    assert_eq!(reader.status().unwrap().generation, Some(pin.unwrap()+1));
+}
+
+#[test]
+fn desktop_empty_ab_uses_fragments_immediately() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("new");
+    fs::create_dir(&folder).unwrap();
+    let (_a, writer) = launch(&root.path().join("writer"));
+    let token = connect(&writer, &folder, true);
+    assert!(head(&folder).is_err());
+    assert!(!path(&folder, 1).exists());
+    let (_b, reader) = launch(&root.path().join("reader"));
+    connect(&reader, &folder, false);
+    let old = reader.status().unwrap();
+    let id = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+    let n = old.generation.unwrap();
+    writer.rename_parts_source(&token, n, &id, "Объект 1").unwrap();
+    assert!(reader.rename_parts_source(&old.workspace_token, n, &id, "Conflict").is_err());
+    let fresh = reader.sync().unwrap();
+    assert_eq!(fresh.generation, Some(n+1));
+    assert_eq!(reader.parts_import_sources(&fresh.workspace_token).unwrap()[0].name, "Объект 1");
+}
+
+#[test]
+fn desktop_cutover_failure_resumption_and_validated_copy() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("old");
+    fs::create_dir(&base).unwrap();
+    author_tests::source(&base, 0);
+    let folder = directory(&base.join("src/legacy")).unwrap();
+    let original = path(&folder, head(&folder).unwrap());
+    let proof = migration::digest(&original).unwrap();
+    let (_a, runtime) = launch(&root.path().join("user"));
+    runtime.grant_folder(folder.clone(), false).unwrap();
+    for stage in ["space", "damaged", "verified", "ready", "renamed"] {
+        live::interrupt(stage);
+        let message = runtime.connect(&folder).err().expect("cutover must stop");
+        if stage == "space" { assert!(message.contains("Недостаточно")); }
+        if stage == "damaged" { assert!(message.contains("копи")); }
+        if stage == "ready" || stage == "verified" || stage == "renamed" {
+            assert!(message.contains(stage), "{message}");
+        }
+        assert_eq!(migration::digest(&original).unwrap(), proof);
+        assert_eq!(head(&folder).is_ok(), stage != "renamed");
+    }
+    let status = runtime.connect(&folder).unwrap();
+    assert!(status.available);
+    assert_eq!(migration::digest(&folder.join("analiz-generation-live.snapshot/preview8-original.snapshot")).unwrap(), proof);
+    assert!(amounts(&runtime).contains(&60.));
+}
+
+#[test]
+fn desktop_recovery_after_lost_ack_and_local_rollback() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("new");
+    fs::create_dir(&folder).unwrap();
+    let user = root.path().join("writer");
+    let (a, writer) = launch(&user);
+    let token = connect(&writer, &folder, true);
+    let (_b, reader) = launch(&root.path().join("reader"));
+    connect(&reader, &folder, false);
+    let id = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+    let n = writer.status().unwrap().generation.unwrap();
+    live::interrupt("lost");
+    assert!(writer.rename_parts_source(&token, n, &id, "Один").is_err());
+    drop((a, writer));
+    let (_a, writer) = launch(&user);
+    let seen = writer.status().unwrap();
+    assert!(seen.available, "{:?}", seen.error);
+    assert_eq!(seen.generation, Some(n+1));
+    live::interrupt("receive");
+    assert!(!reader.sync().unwrap().available);
+    assert_eq!(reader.sync().unwrap().generation, Some(n+1));
+    live::interrupt("before");
+    assert!(writer.rename_parts_source(&seen.workspace_token, n+1, &id, "Два").is_err());
+    let failed = writer.sync().unwrap();
+    assert!(!failed.available && failed.error.unwrap().contains("не опубликована"));
+    let current = writer.sync().unwrap();
+    assert!(current.available);
+    assert_eq!(current.generation, Some(n+1));
+    assert_eq!(writer.parts_import_sources(&current.workspace_token).unwrap()[0].name, "Один");
+}
+
+#[test]
+fn desktop_delete_and_group_change_preserve_neighbors() {
+    use crate::storage::shared_runtime::ReportIndependentEdit;
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = base.join("legacy");
+    let (lease, writer) = launch(&root.path().join("writer"));
+    let token = connect(&writer, &folder, false);
+    let (_b, reader) = launch(&root.path().join("reader"));
+    connect(&reader, &folder, false);
+    let revision = writer.execute(Some(&token), Access::Read, |s| {
+        s.prepare_management_bootstrap()?;
+        s.revision()
+    }).unwrap();
+    writer.edit_report_independent_settings(Some(&token), revision,
+        ReportIndependentEdit::CreateGroupWithMembers {
+            id: "grp".into(), name: "Работы".into(), works: vec!["Монтаж, м".into()],
+        }).unwrap();
+    let status = writer.status().unwrap();
+    let (revision, id) = writer.execute(Some(&status.workspace_token), Access::Read, |s| {
+        let db = s.connect()?;
+        let id = db.query_row("SELECT report_id FROM composed_report_days WHERE day='2024-01-06'",
+            [], |r| r.get(0)).map_err(err)?;
+        Ok((s.revision()?, id))
+    }).unwrap();
+    writer.delete_workspace_report_reviewed(&lease, Some(&status.workspace_token), revision,
+        status.generation, id, &crate::storage::ManagementJob::new()).unwrap();
+    let now = reader.sync().unwrap();
+    assert!(now.available, "{:?}", now.error);
+    assert_eq!(amounts(&reader), [40.,20.]);
+    let counts = live::counts();
+    assert_eq!(counts.storage.documents_removed, 1);
+    assert_eq!(counts.first_imports, 0);
+    reader.execute(Some(&now.workspace_token), Access::Read, |s| {
+        let snapshot = s.prepare_management_bootstrap()?;
+        assert_eq!((snapshot.reports, snapshot.groups), (1,1));
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn desktop_profile_upgrade_and_warm_reopens() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("previous");
+    tests::source(&base, 100);
+    let folder = base.join("legacy");
+    let profile = base.join("private");
+    let cache = base.join("cache");
+    let mut elapsed = Vec::new();
+    let mut overhead = 0;
+    for i in 0..=100 {
+        let start = std::time::Instant::now();
+        let lease = AppRestoreLock::acquire_parts_only(&profile).unwrap();
+        let runtime = Runtime::with_incremental(profile.clone(), cache.clone(), &lease).unwrap();
+        let state = runtime.status().unwrap();
+        assert!(state.available && state.report_parts, "{:?}", state.error);
+        let counts = live::counts();
+        if i > 0 {
+            elapsed.push(start.elapsed().as_micros());
+            assert_eq!(counts.first_imports + counts.local_commits + counts.root_commits, 0);
+            assert_eq!(counts.data_read + counts.data_written + counts.storage.full_checks, 0);
+            assert!(counts.storage.empty() && counts.records.empty());
+            assert_eq!(counts.day_indexes, 0);
+            overhead += counts.meta_read;
+        }
+        assert_eq!(amounts(&runtime), [100.,60.,40.,20.]);
+        if i == 100 {
+            assert!(runtime.sync().unwrap().available);
+            connect(&runtime, &folder, false);
+            assert_eq!(live::counts().data_read, 0);
+        }
+    }
+    elapsed.sort_unstable();
+    println!("DESKTOP_REOPEN 100 in-process us median={} p95={} receiver_metadata={overhead}",
+        elapsed[49], elapsed[94]);
+}
+
+#[test]
+fn desktop_export_previous_shared_selection() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = if std::env::var("ANALIZ_UPGRADE_FIXTURE").as_deref() == Ok("shared") {
+        let exchange = std::env::temp_dir().join("analiz-upgrade-fixture");
+        assert_eq!(directory(&exchange).unwrap(), directory(&std::env::temp_dir()).unwrap().join("analiz-upgrade-fixture"));
+        exchange.join("before")
+    } else {
+        root.path().join("before")
+    };
+    if std::env::var("ANALIZ_UPGRADE_FIXTURE").as_deref() == Ok("shared")
+        && std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted") {
+        assert_eq!(std::env::var("GITHUB_REPOSITORY").unwrap(), "v2029944-ui/analiz");
+        assert_eq!(std::env::var("GITHUB_ACTIONS").unwrap(), "true");
+        let remote = PathBuf::from(r"\\localhost\analiz-upgrade-fixture\legacy");
+        tests::source_in(&folder, remote, 100);
+    } else {
+        tests::source(&folder, 100);
+    }
+    assert!(folder.join("cache/shared-workspace.json").is_file());
+    println!("Prepared verified legacy A/B workspace for installed Preview");
+}
+
+#[test]
+fn desktop_guarded_reset_preserves_sources_and_backup() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = base.join("legacy");
+    let (_lease, writer) = launch(&root.path().join("user"));
+    let token = connect(&writer, &folder, false);
+    let ids = writer.parts_import_sources(&token).unwrap();
+    assert!(writer.preview_reset("obsolete").is_err());
+    let confirmed = writer.preview_reset(&token).unwrap();
+    let state = writer.reset_shared(&token, &confirmed).unwrap();
+    assert_eq!(state.generation, Some(confirmed.found_generation+1));
+    assert!(amounts(&writer).is_empty());
+    let next = writer.parts_import_sources(&state.workspace_token).unwrap();
+    assert_eq!(ids[0].id, next[0].id);
+    assert_eq!(ids[1].id, next[1].id);
+    assert!(writer.reset_shared(&token, &confirmed).is_err());
+    let backup = fs::read_dir(root.path().join("user/cache/f32-reset-backups"))
+        .unwrap().next().unwrap().unwrap().path().join("before-reset.sqlite3");
+    let db = Connection::open_with_flags(backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    assert_eq!(db.query_row("SELECT count(*) FROM daily_report_part_rows", [], |r| r.get::<_,i64>(0)).unwrap(), 4);
+}
+
+#[test]
+fn desktop_repair_needs_consent_and_never_activates_a_foreign_store() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = directory(&base.join("legacy")).unwrap();
+    let home = root.path().join("user");
+    let (a, client) = launch(&home);
+    connect(&client, &folder, false);
+    drop((a, client));
+    let cache = home.join("cache/shared-cache").join(hash(folder.to_string_lossy().as_bytes()));
+    let db = cache.join("local-parts-v9/reports.sqlite3");
+    let corrupt = Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+    corrupt.execute("UPDATE nodes SET value=x'01' WHERE depth=0", []).unwrap();
+    drop(corrupt);
+    let (_b, client) = launch(&home);
+    assert!(!client.status().unwrap().available);
+    client.grant(folder.clone()).unwrap();
+    assert!(client.connect(&folder).is_err());
+    client.connect_with_recovery(&folder, |_| true).unwrap();
+    assert_eq!(amounts(&client), [100.,60.,40.,20.]);
+    assert_eq!(live::counts().data_read, 0);
+    drop((client, _b));
+    let local = cache.join("local-parts-v9");
+    fs::rename(&local, cache.join("offline")).unwrap();
+    let (_c, client) = launch(&home);
+    assert!(!client.status().unwrap().available);
+    client.grant(folder.clone()).unwrap();
+    assert!(client.connect_with_recovery(&folder, |_| false).is_err());
+    assert!(!local.exists());
+    let confirmed = client.connect_with_recovery(&folder, |_| true).unwrap();
+    assert!(confirmed.available && db.is_file());
+    assert_eq!(amounts(&client), [100.,60.,40.,20.]);
+    fs::rename(&folder, base.join("original")).unwrap();
+    fs::create_dir(&folder).unwrap();
+    let (_d, other) = launch(&root.path().join("peer"));
+    connect(&other, &folder, true);
+    assert!(!client.sync().unwrap().available);
+    client.grant(folder.clone()).unwrap();
+    assert!(client.connect_with_recovery(&folder, |_| panic!("wrong identity")).is_err());
+}

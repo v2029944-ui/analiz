@@ -903,7 +903,7 @@ fn main() {
                 .map(|(root, _)| root.join("shared-runtime"))
                 .unwrap_or(private_root);
             let desktop = || if parts_only {
-                storage::shared_runtime::Runtime::with_parts_only(root.clone(), private_root, &lease)
+                storage::shared_runtime::Runtime::with_incremental(root.clone(), private_root, &lease)
             } else {
                 storage::shared_runtime::Runtime::with_cache(root.clone(), private_root)
             };

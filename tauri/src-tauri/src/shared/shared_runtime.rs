@@ -1,5 +1,6 @@
 //! One checked-out data workspace per desktop process. Network files are transport only.
 use super::check_local_cache;
+use super::shared_folder::v2::{live, ChangeReview};
 pub use super::management::ReportIndependentEdit;
 use super::report_parts;
 pub use super::report_parts::{DayPart, PartChange, PartRow};
@@ -138,6 +139,12 @@ struct Selection {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     parts_checkout: bool,
 }
+impl Selection {
+    fn incremental(&self) -> bool {
+        self.highest_digest.as_deref().is_some_and(|s| s.starts_with("p9:"))
+    }
+}
+
 struct Pending {
     candidate: Option<Checkout>,
     publication: Option<Publication>,
@@ -174,6 +181,7 @@ struct State {
     startup: Option<SharedStartupTimings>,
 }
 pub struct Runtime {
+    incremental: bool,
     root: PathBuf,
     // A/B folder choices belong to this client and workspace only. Never
     // write a client's paths or rules into a verified or published database.
@@ -230,19 +238,27 @@ impl Runtime {
         Self::with_cache(root.clone(), root.join("private-workspace"))
     }
     pub fn with_cache(personal_root: PathBuf, root: PathBuf) -> Result<Self, String> {
-        Self::with_profile(personal_root, root, None)
+        Self::with_profile(personal_root, root, None, false)
     }
     pub fn with_parts_only(
         personal_root: PathBuf,
         root: PathBuf,
         lease: &super::AppRestoreLock,
     ) -> Result<Self, String> {
-        Self::with_profile(personal_root, root, Some(lease))
+        Self::with_profile(personal_root, root, Some(lease), false)
+    }
+    pub fn with_incremental(
+        personal_root: PathBuf,
+        root: PathBuf,
+        lease: &super::AppRestoreLock,
+    ) -> Result<Self, String> {
+        Self::with_profile(personal_root, root, Some(lease), true)
     }
     fn with_profile(
         personal_root: PathBuf,
         root: PathBuf,
         parts_lease: Option<&super::AppRestoreLock>,
+        incremental: bool,
     ) -> Result<Self, String> {
         fs::create_dir_all(&root).map_err(err)?;
         // Keep the trusted root in the same form returned by Windows file
@@ -275,6 +291,7 @@ impl Runtime {
         };
         let sessions = Mutex::new(personal.folder_import_cancellation());
         let runtime = Self {
+            incremental,
             root,
             preview_folder: Mutex::new(None),
             sessions,
@@ -410,6 +427,10 @@ impl Runtime {
     }
     fn check_trust(selection: &Selection) -> Result<u64, String> {
         let folder = selection.folder.as_ref().ok_or("Общая папка не выбрана.")?;
+        if selection.incremental() {
+            return live::current(folder, selection.highest_generation,
+                selection.highest_digest.as_deref().ok_or("Нет отметки поколения.")?);
+        }
         let (head, marked) = shared_folder::head_with_format(folder)?;
         Self::check_generation(selection, head)?;
         if selection.parts_checkout && !marked {
@@ -472,22 +493,42 @@ impl Runtime {
         Ok(checked_at)
     }
 
+    fn open_checked(&self, selection: &mut Selection, cache: &Path, create: bool)
+        -> Result<(Checkout, Instant), String>
+    {
+        let folder = selection.folder.as_deref().ok_or("Папка не выбрана.")?;
+        if self.incremental {
+            let checkout = live::open(folder, cache, selection.highest_generation,
+                selection.highest_digest.as_deref(), create,
+                || Self::check_trust(selection).map(|_| ()))?;
+            let generation = checkout.snapshot.generation();
+            let id = checkout.snapshot.verified_digest().ok_or("Не проверено поколение.")?;
+            let pin = format!("p9:{id}");
+            #[cfg(test)]
+            tests::after_open();
+            let checked_at = Instant::now();
+            if live::current(folder, generation, &pin)? != generation {
+                return Err("Общая база обновилась во время открытия. Повторите обновление.".into());
+            }
+            selection.highest_generation = generation;
+            selection.highest_digest = Some(pin);
+            selection.parts_checkout = true;
+            return Ok((checkout, checked_at));
+        }
+        let checkout = Checkout::open(folder, cache)?;
+        let checked = Self::confirm_checkout(selection, &checkout)?;
+        Ok((checkout, checked))
+    }
+
     fn pull(&self, state: &mut State) -> Result<SharedStartupTimings, String> {
-        let folder = state
-            .selection
-            .folder
-            .as_ref()
-            .ok_or("Общая папка не выбрана.")?;
         let before_checkout = Instant::now();
-        Self::check_trust(&state.selection)?;
-        let first_verification = before_checkout.elapsed();
+        if !self.incremental { Self::check_trust(&state.selection)?; }
+        let cache = self.cache_dir(state)?;
         let checkout_started = Instant::now();
-        let mut checkout = Checkout::open(folder, &self.cache_dir(state)?)?;
-        let checkout_elapsed = checkout_started.elapsed();
-        let after_checkout = Instant::now();
-        let checked_at = Self::confirm_checkout(&mut state.selection, &checkout)
+        let (mut checkout, checked_at) = self.open_checked(&mut state.selection, &cache, false)
             .inspect_err(|error| Self::reject_checkout(state, error.clone()))?;
-        let verification_elapsed = first_verification + after_checkout.elapsed();
+        let checkout_elapsed = checked_at.duration_since(checkout_started);
+        let verification_elapsed = checkout_started.duration_since(before_checkout) + checked_at.elapsed();
         self.save_selection(&state.selection)?;
         if let Some(config) = &state.selection.config {
             checkout.storage.install_local_config(config)?;
@@ -558,10 +599,11 @@ impl Runtime {
             .selection
             .folder
             .as_deref()
-            .filter(|_| parts)
+            .filter(|_| parts && !state.selection.incremental())
             .map(shared_folder::retention::managed_parts)
             .transpose();
-        let retention_supported = !parts || matches!(managed, Ok(Some(true)));
+        let retention_supported = !state.selection.incremental()
+            && (!parts || matches!(managed, Ok(Some(true))));
         let retention = state
             .selection
             .folder
@@ -636,7 +678,9 @@ impl Runtime {
             workspace_token: state.token.clone(),
             retention_enabled: retention.as_ref().is_ok_and(|value| *value == Some(true)),
             retention_limit: retention_supported.then_some(shared_folder::RETAINED_SNAPSHOTS),
-            retention_warning: if retention_supported {
+            retention_warning: if state.selection.incremental() {
+                Some("Идёт обмен изменёнными частями. Исходная история и резервная копия сохраняются.".into())
+            } else if retention_supported {
                 state.retention_warning.clone().or_else(|| retention.err())
             } else {
                 managed.err().or_else(|| Some(PARTS_RETENTION.into()))
@@ -699,6 +743,11 @@ impl Runtime {
         Ok(())
     }
     pub fn connect(&self, folder: &Path) -> Result<WorkspaceStatus, String> {
+        self.connect_with_recovery(folder, |_| false)
+    }
+
+    pub fn connect_with_recovery(&self, folder: &Path, confirm: impl FnOnce(&str) -> bool)
+        -> Result<WorkspaceStatus, String> {
         let folder = fs::canonicalize(folder).map_err(err)?;
         let mut state = self.state.write().map_err(err)?;
         if state.pending.is_some() {
@@ -725,7 +774,11 @@ impl Runtime {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(err(e)),
         };
-        if state.grants[grant].1 {
+        let create = state.grants[grant].1;
+        if create && self.incremental && (saved.is_some() || Self::pending_location(&cache)?.is_some()) {
+            return Err("Для создания базы нужна ранее не использованная папка.".into());
+        }
+        if create && !self.incremental {
             state.grants.remove(grant);
             if saved.is_some() || Self::pending_location(&cache)?.is_some() {
                 return Err("Эта папка уже использовалась. Для новой базы A/B выберите другую пустую папку.".into());
@@ -768,7 +821,9 @@ impl Runtime {
         }
         // No personal records or local Excel paths are copied into a new team.
         fs::create_dir_all(&cache).map_err(err)?;
-        Self::check_trust(&selection)?;
+        if !self.incremental || pending.is_some() {
+            Self::check_trust(&selection)?;
+        }
         if let Some(pending) = pending {
             // Persist the trusted selection before the existing sync path can
             // verify and publish the original journal.
@@ -778,12 +833,35 @@ impl Runtime {
             Self::select_pending(&mut state, selection, pending);
             return Ok(Self::snapshot(&state));
         }
-        let mut checkout = Checkout::open(&folder, &cache)?;
-        let checked_at = Self::confirm_checkout(&mut selection, &checkout).inspect_err(|error| {
-            if state.selection.folder.as_ref() == Some(&folder) {
-                Self::reject_checkout(&mut state, error.clone());
+        let (mut checkout, checked_at) = match self.open_checked(&mut selection, &cache, create) {
+            Ok(opened) => opened,
+            Err(error) => {
+                let current = state.selection.folder.as_ref() == Some(&folder);
+                if current { Self::reject_checkout(&mut state, error.clone()); }
+                if !self.incremental || create || !selection.incremental()
+                    || !error.starts_with(live::REBUILD) {
+                    return Err(error);
+                }
+                let token_before = state.token.clone();
+                drop(state);
+                if !confirm(&error) { return Err(error); }
+                state = self.state.write().map_err(err)?;
+                Self::checked_workspace(&state, Some(&token_before))?;
+                if state.pending.is_some() || state.grants.get(grant) != Some(&(folder.clone(), false))
+                    || Self::pending_location(&cache)?.is_some() {
+                    return Err("Состояние подключения изменилось. Повторите выбор.".into());
+                }
+                if current {
+                    self.sessions.lock().map_err(err)?.stop()?;
+                    state.checkout = None;
+                    state.token = token();
+                }
+                live::recover(&folder, &cache, selection.highest_generation,
+                    selection.highest_digest.as_deref().ok_or("Нет контрольной записи.")?)?;
+                self.open_checked(&mut selection, &cache, false)?
             }
-        })?;
+        };
+        if create { self.sessions.lock().map_err(err)?.stop()?; }
         if let Some(config) = &selection.config {
             checkout.storage.install_local_config(config)?;
         }
@@ -918,6 +996,13 @@ impl Runtime {
         if state.pending.is_some() {
             return Err("Публикация не подтверждена. Повторите синхронизацию; новые изменения заблокированы.".into());
         }
+        // The other client may have completed the cutover while our
+        // previous open was blocked on the old publication lock.
+        if self.incremental && !state.available && !state.selection.incremental() {
+            self.pull(state)?;
+            state.token = token();
+            return Err("Общая база обновилась. Повторите выбор.".into());
+        }
         let head = match Self::check_trust(&state.selection) {
             Ok(head) => head,
             Err(error) => {
@@ -1032,7 +1117,11 @@ impl Runtime {
             .folder
             .as_ref()
             .ok_or("Общая папка не выбрана.")?;
-        let found = shared_folder::head(folder)?;
+        let found = if state.selection.incremental() {
+            Self::check_trust(&state.selection)?
+        } else {
+            shared_folder::head(folder)?
+        };
         let confirmed = state.selection.highest_generation;
         if found > confirmed {
             return Err("Общая база обновилась. Синхронизируйте её перед сбросом.".into());
@@ -1304,7 +1393,7 @@ impl Runtime {
             .folder
             .as_deref()
             .ok_or("Общая папка не выбрана.")?;
-        if state.selection.parts_checkout && !shared_folder::retention::managed_parts(folder)? {
+        if state.selection.incremental() || (state.selection.parts_checkout && !shared_folder::retention::managed_parts(folder)?) {
             return Err(PARTS_RETENTION.into());
         }
         let result = shared_folder::retention::configure(
@@ -1357,6 +1446,15 @@ impl Runtime {
                 .and_then(|dir| dir.sync_all())
                 .map_err(err)?;
             let candidate = checkout.empty_parts_successor(&cache)?;
+            if state.selection.incremental() {
+                live::reset_changes(&checkout.storage, &candidate.storage)?;
+                let reserve = ReplacementBackup { path, verification };
+                self.publish_candidate_with_reserve(&mut state, candidate,
+                    Some(PendingReserve::Replacement(reserve)),
+                    ChangeReview { remove: true, replace: true, ..Default::default() })?;
+                state.token = token();
+                return Ok(Self::snapshot(&state));
+            }
             (
                 candidate,
                 Some(PendingReserve::Reset { path, verification }),
@@ -1835,7 +1933,7 @@ impl Runtime {
                         .folder
                         .as_deref()
                         .ok_or("Общая папка не выбрана.")?;
-                    if !shared_folder::retention::managed_parts(folder)? {
+                    if !state.selection.incremental() && !shared_folder::retention::managed_parts(folder)? {
                         return Err(
                             "Для этой A/B нет проверенной контрольной записи публикации.".into(),
                         );
@@ -1844,7 +1942,7 @@ impl Runtime {
                 PartsWrite::Allowed => {}
             }
         }
-        let mut candidate = checkout.fork(&self.cache_dir(&state)?)?;
+        let mut candidate = self.fork_for_change(&state, checkout)?;
         candidate.storage.inherit_folder_import(&checkout.storage);
         let (value, reserve) = action(&candidate.storage)?;
         // Only the F-32 manual period route can return a confirmed empty
@@ -1866,6 +1964,12 @@ impl Runtime {
             &mut state,
             candidate,
             reserve.map(PendingReserve::Replacement),
+            ChangeReview {
+                replace: matches!(parts_write, PartsWrite::Allowed | PartsWrite::Reviewed(_))
+                    || access == Access::ManualPeriodWrite,
+                remove: matches!(parts_write, PartsWrite::Reviewed(_)),
+                ..Default::default()
+            },
         )?;
         Ok(value)
     }
@@ -1894,7 +1998,26 @@ impl Runtime {
             .as_ref()
             .filter(|checkout| state.available && checkout.storage.parts_checkout)
             .ok_or("Для записи частей требуется уже активированная общая база F-32.")?;
-        let candidate = checkout.fork(&self.cache_dir(&state)?)?;
+        if state.selection.incremental() {
+            let (change, plan) = live::stage_change(checkout, |tx| {
+                super::read_model::check_revision(tx, revision)?;
+                let change = report_parts::apply_day_part_in_transaction(tx, part,
+                    confirm_other_source, None, None, |visit| part.rows.iter().copied().try_for_each(visit))?;
+                let approved = (change == PartChange::Published).then_some(ChangeReview {
+                    // apply_day_part_in_transaction has checked matching
+                    // file/content and the other-source decision.
+                    other: true, replace: true, ..Default::default()
+                });
+                Ok((change, approved))
+            })?;
+            if let Some(plan) = plan {
+                self.publish_live(&mut state, None, None, ChangeReview::default(), Some(plan))?;
+            } else {
+                self.latest(&mut state)?;
+            }
+            return Ok(change);
+        }
+        let candidate = self.fork_for_change(&state, checkout)?;
         let change = report_parts::apply_day_part(
             &mut candidate.storage.connect()?,
             revision,
@@ -1902,13 +2025,42 @@ impl Runtime {
             confirm_other_source,
         )?;
         if change == PartChange::Published {
-            self.publish_candidate(&mut state, candidate)?;
+            self.publish_candidate_with_reserve(&mut state, candidate, None, ChangeReview {
+                other: confirm_other_source, ..Default::default()
+            })?;
         }
         Ok(change)
     }
 
+    fn fork_for_change(&self, state: &State, checkout: &Checkout) -> Result<Checkout, String> {
+        let candidate = checkout.fork(&self.cache_dir(state)?)?;
+        if state.selection.incremental() {
+            live::watch(&candidate.storage)?;
+        }
+        Ok(candidate)
+    }
+
     fn publish_candidate(&self, state: &mut State, candidate: Checkout) -> Result<(), String> {
-        self.publish_candidate_with_reserve(state, candidate, None)
+        self.publish_candidate_with_reserve(state, candidate, None, ChangeReview::default())
+    }
+
+    fn publish_live(&self, state: &mut State, fork: Option<&Checkout>, reserve: Option<PendingReserve>,
+                    approved: ChangeReview, book: Option<live::Reviewed>) -> Result<(), String> {
+        let candidate = fork.or(state.checkout.as_ref()).ok_or("Нет проверенной базы.")?;
+        let backup = match &reserve {
+            Some(PendingReserve::Replacement(backup)) => Some(backup),
+            None => None,
+            _ => return Err("Для этой базы запрещена публикация старого формата.".into()),
+        };
+        let pin = state.selection.highest_digest.as_deref().ok_or("Нет отметки поколения.")?;
+        let result = live::publish(candidate, state.selection.highest_generation, pin, backup, approved, book)
+            .and_then(|_| self.pull(state).map(|_| ()));
+        if let Err(error) = result {
+            let message = format!("Запись не подтверждена. Сначала обновите данные, не повторяйте импорт. {error}");
+            Self::unavailable(state, message.clone());
+            return Err(message);
+        }
+        Ok(())
     }
 
     fn publish_candidate_with_reserve(
@@ -1916,7 +2068,11 @@ impl Runtime {
         state: &mut State,
         candidate: Checkout,
         reserve: Option<PendingReserve>,
+        approved: ChangeReview,
     ) -> Result<(), String> {
+        if state.selection.incremental() {
+            return self.publish_live(state, Some(&candidate), reserve, approved, None);
+        }
         state.pending = Some(Pending {
             candidate: Some(candidate),
             publication: None,

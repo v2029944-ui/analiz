@@ -383,6 +383,7 @@ struct WorkbookReview<'a> {
 
 enum WorkbookTarget<'a> {
     Shared(&'a Checkout, &'a mut Connection),
+    Incremental(&'a Checkout, &'a Transaction<'a>),
     Personal(&'a Path, &'a Transaction<'a>),
 }
 
@@ -390,7 +391,7 @@ impl WorkbookTarget<'_> {
     fn connection(&self) -> &Connection {
         match self {
             Self::Shared(_, conn) => conn,
-            Self::Personal(_, tx) => tx,
+            Self::Personal(_, tx) | Self::Incremental(_, tx) => tx,
         }
     }
 
@@ -412,7 +413,7 @@ impl WorkbookTarget<'_> {
                 replace_id,
                 rows,
             ),
-            Self::Personal(_, tx) => report_parts::apply_day_part_in_transaction(
+            Self::Personal(_, tx) | Self::Incremental(_, tx) => report_parts::apply_day_part_in_transaction(
                 tx,
                 part,
                 true,
@@ -454,7 +455,7 @@ impl WorkbookReview<'_> {
             })?;
         let mut hash = Sha256::new();
         match &target {
-            WorkbookTarget::Shared(checkout, _) => {
+            WorkbookTarget::Shared(checkout, _) | WorkbookTarget::Incremental(checkout, _) => {
                 hash.update(b"f32-manual-workbook-review-v1\0");
                 serde_json::to_writer(
                     &mut hash,
@@ -771,7 +772,7 @@ impl WorkbookReview<'_> {
                 return Err("Подтвердите замечания к данным Excel.".into());
             }
         }
-        if matches!(target, WorkbookTarget::Shared(..)) {
+        if matches!(target, WorkbookTarget::Shared(..) | WorkbookTarget::Incremental(..)) {
             prepared.validate(cancel).map_err(err)?;
         }
         Ok(review)
@@ -819,7 +820,22 @@ impl Runtime {
         if checkout.snapshot.generation() != generation {
             return Err("Снимок изменился. Обновите список источников.".into());
         }
-        let candidate = checkout.fork(&self.cache_dir(&state)?)?;
+        if state.selection.incremental() {
+            let (_, plan) = live::stage_change(checkout, |tx| {
+                let revision = read_model::revision(tx)?;
+                report_parts::rename_source_in(tx, revision, source_id, name)?;
+                let changed = read_model::revision(tx)? != revision;
+                Ok(((), changed.then(ChangeReview::default)))
+            })?;
+            if let Some(change) = plan {
+                self.publish_live(&mut state, None, None, ChangeReview::default(), Some(change))?;
+                state.token = token();
+            } else {
+                self.latest(&mut state)?;
+            }
+            return Ok(Self::snapshot(&state));
+        }
+        let candidate = self.fork_for_change(&state, checkout)?;
         let mut conn = candidate.storage.connect()?;
         let revision = super::super::read_model::revision(&conn)?;
         report_parts::rename_source(&mut conn, revision, source_id, name)?;
@@ -957,28 +973,34 @@ impl Runtime {
         let checkout = Self::active_parts_checkout(&state)?;
         let cache = self.cache_dir(&state)?;
         let area = StageArea::open(cache.join("parts-manual-import")).map_err(err)?;
-        let candidate = checkout.fork(&cache)?;
+        let live = state.selection.incremental();
+        let candidate = if live { None } else { Some(self.fork_for_change(&state, checkout)?) };
         let cancel = Arc::new(AtomicBool::new(false));
-        let review = with_workbook(
-            &area,
-            source,
-            options,
-            cancel,
-            |prepared, options_key, cancel| {
-                WorkbookReview {
-                    workspace,
-                    source,
-                    selected_id,
-                    options,
-                    replace_legacy,
+        let (review, book) = with_workbook(
+            &area, source, options, cancel, |prepared, options_key, cancel| {
+                let request = WorkbookReview { workspace, source, selected_id, options, replace_legacy };
+                if let Some(fork) = &candidate {
+                    let result = request.inspect(
+                        WorkbookTarget::Shared(checkout, &mut fork.storage.connect()?),
+                        prepared, options_key, expected, cancel)?;
+                    return Ok((result, None));
                 }
-                .inspect(
-                    WorkbookTarget::Shared(checkout, &mut candidate.storage.connect()?),
-                    prepared,
-                    options_key,
-                    expected,
-                    cancel,
-                )
+                live::stage_change(checkout, |tx| {
+                    let review = request.inspect(WorkbookTarget::Incremental(checkout, tx),
+                        prepared, options_key, expected, cancel)?;
+                    // inspect just re-read the workbook, validated the token,
+                    // and enforced acknowledgments for this exact selection.
+                    let approved = expected.filter(|_| review.changed_count != 0).map(|(_, flags)| {
+                        ChangeReview {
+                            replace: flags.replace_part,
+                            remove: replace_legacy && choice.is_some(),
+                            other: review.other_source_count == 0 || flags.accept_other_source,
+                            quality: !review.quality.requires_acknowledgment() || flags.accept_quality,
+                            ambiguous: false,
+                        }
+                    });
+                    Ok((review, approved))
+                })
             },
         )?;
         if expected.is_some() && review.changed_count != 0 {
@@ -1037,7 +1059,14 @@ impl Runtime {
             } else {
                 None
             };
-            self.publish_candidate_with_reserve(&mut state, candidate, reserve)?;
+            if let Some(fork) = candidate {
+                self.publish_candidate_with_reserve(&mut state, fork, reserve, ChangeReview::default())?;
+            } else {
+                let plan = book.ok_or("Не удалось подтвердить изменения книги.")?;
+                self.publish_live(&mut state, None, reserve, ChangeReview::default(), Some(plan))?;
+            }
+        } else if live {
+            self.latest(&mut state)?;
         }
         Ok(review)
     }

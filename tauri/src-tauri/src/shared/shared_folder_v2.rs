@@ -1,12 +1,15 @@
-//! Isolated v2 protocol. No UI, importer, or legacy checkout selects this module.
+//! Immutable fragments for the desktop A/B transport and the isolated protocol tests.
 //! A hard upper bound on leaf size keeps a row change independent of history.
 use super::*;
 
 #[path = "shared_folder_v2_parts.rs"]
 mod parts;
+pub(in crate::storage) use parts::Review as ChangeReview;
 use parts::{author, records};
 #[path = "shared_folder_v2_migration.rs"]
 mod migration;
+#[path = "shared_live.rs"]
+pub(in crate::storage) mod live;
 #[path = "shared_runtime_v2.rs"]
 pub(in crate::storage) mod mounted;
 #[cfg(test)]
@@ -443,7 +446,6 @@ impl Store {
         Self::new(folder, identity)?.initialize()
     }
 
-    #[cfg(test)]
     fn initialize(self) -> Result<Self> {
         let store = self;
         let identity = store.identity;
@@ -1037,7 +1039,6 @@ impl Client {
         Ok(true)
     }
 
-    #[cfg(test)]
     fn sync(&mut self) -> Result<Commit> {
         let _guard = lock_publication(&self.store.folder)?;
         self.receive(None)
@@ -1075,7 +1076,6 @@ impl Client {
         activate(tx, store, self.profile, tip)
     }
 
-    #[cfg(test)]
     fn submit(&mut self, intent: &Intent) -> Result<Commit> {
         if self.store.durable {
             check(self.store.bootstrap.as_ref()==Some(&intent.id()?) && self.local()?.number==1,"use author journal")?;
@@ -1179,6 +1179,10 @@ mod author_tests;
 #[cfg(test)]
 #[path = "tests/shared_folder_v2_migration_tests.rs"]
 mod migration_tests;
+
+#[cfg(test)]
+#[path = "tests/shared_live_tests.rs"]
+mod live_tests;
 
 #[cfg(test)]
 #[path = "tests/shared_runtime_v2_tests.rs"]

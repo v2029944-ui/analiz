@@ -239,11 +239,14 @@ pub(super) fn write_book(path: &Path, org: &str, qty: i64, amount: i64, next: i6
 // Deliberately narrow bridge for the synthetic two-day integer fixture only.
 // No conversion of an arbitrary workbook, catalog, or real profile.
 pub(super) fn source(root: &Path, amount: i64) -> Vec<Edit> {
+    source_in(root, root.join("legacy"), amount)
+}
+
+pub(super) fn source_in(root: &Path, folder: PathBuf, amount: i64) -> Vec<Edit> {
     use crate::storage::shared_runtime::{PartsImportConfirmation, PartsWorkbook, Runtime};
     use analiz_import_core::{LegacyOptions, TripleMapping};
 
     fs::create_dir(root).unwrap();
-    let folder = root.join("legacy");
     fs::create_dir(&folder).unwrap();
     let personal = root.join("private");
     let lease = crate::storage::AppRestoreLock::acquire_parts_only(&personal).unwrap();

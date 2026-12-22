@@ -136,7 +136,12 @@ pub async fn shared_workspace_connect(
         let _ = workspace_token;
         app.state::<Runtime>()
             .desktop_route()?
-            .connect(std::path::Path::new(&folder))
+            .connect_with_recovery(std::path::Path::new(&folder), |error| {
+                let Some(parent) = app.get_webview_window("main") else { return false };
+                let prompt = format!("{error}\n\nВосстановить локальную копию из проверенных данных общей папки «{folder}»? При необходимости будет загружена полная база. Повреждённые файлы сохранятся отдельно. Данные общей папки не изменятся.");
+                app.dialog().message(prompt).parent(&parent)
+                    .buttons(MessageDialogButtons::OkCancel).blocking_show()
+            })
     })
     .await
     .map_err(|e| e.to_string())?

@@ -349,6 +349,11 @@ pub(super) fn import_parts(storage: &mut Storage, wire_copy: &Path) -> Result<()
             if !analytics::index_analysis_report_in(tx, &id, || Ok(()))? {
                 return Err("Не удалось восстановить индекс отчёта F-32.".into());
             }
+            // Restored days must be ready for the same management operations
+            // as a day received incrementally, including confirmed deletion.
+            crate::storage::management::index_management_report_in(
+                tx, &id, &crate::storage::ManagementJob::new(),
+            )?;
         }
         Ok(())
     })?;

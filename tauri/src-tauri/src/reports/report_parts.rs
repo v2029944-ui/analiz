@@ -161,7 +161,7 @@ fn create_quality_table(tx: &Transaction<'_>) -> Result<(), String> {
         .map_err(err)
 }
 
-fn begin_write(conn: &mut Connection, revision: i64) -> Result<Transaction<'_>, String> {
+pub(super) fn begin_write(conn: &mut Connection, revision: i64) -> Result<Transaction<'_>, String> {
     // Foreign-key enforcement is connection-local, including after restart.
     conn.pragma_update(None, "foreign_keys", true)
         .map_err(err)?;

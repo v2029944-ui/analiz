@@ -1,4 +1,4 @@
-//! F-32 projection of the isolated protocol. The source is an offline, private
+//! F-32 projection of the fragment protocol. The source is an offline, private
 //! checkout. The published format never includes an SQLite database or filenames.
 use super::*;
 use crate::storage::{labels, report_parts, valid_date};
@@ -258,7 +258,7 @@ pub(super) fn store(folder: &Path, identity: Identity) -> Result<Store> {
     Ok(store)
 }
 
-// Only installed while creating a new, empty test profile. Ordinary F-32 and
+// Only installed while creating a new, empty projection. Ordinary F-32 and
 // existing databases keep their unconditional invalidation triggers. The
 // permit exists only inside the same IMMEDIATE transaction as the patch.
 // It is scoped to one document and cannot cover an ID or period change.
@@ -325,7 +325,7 @@ pub(super) fn open(store: Store, profile: u64, local: &Path, create: bool) -> Re
         store.counters.borrow_mut().local_writes += data.len() as u64;
         tx.commit().map_err(err)?;
     } else {
-        drop(open_regular(&storage.db_path())?);
+        drop(open_verified_file(&storage.db_path(), true)?);
     }
     storage.mark_parts_checkout()?;
     let db = storage.connect_initialized()?;
@@ -427,7 +427,6 @@ fn local_item(db: &Connection, store: &Store, k: u64) -> Result<Option<Item>> {
 }
 
 // Counters and settings must not re-send the opposite source's identity.
-#[cfg(test)]
 fn catalog_items(meta: &Catalog) -> [Item;6] {
     [Item::Revision(meta.revision),Item::Source(meta.sources[0].clone()),
      Item::Source(meta.sources[1].clone()),Item::Settings(meta.settings.clone()),
@@ -602,7 +601,6 @@ fn pack(prefix: u64, mut h: Header, rows: Vec<Row>, old: &BTreeMap<u64, Item>,
     Ok(result)
 }
 
-#[cfg(test)]
 fn supported(db: &Connection, full: bool) -> Result<()> {
     report_parts_snapshot::validate_parts(db)?;
     if !full {
@@ -638,7 +636,7 @@ fn supported(db: &Connection, full: bool) -> Result<()> {
 
 // Explicit choices belong to the caller's reviewed operation, never the wire.
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub(super) struct Review {
+pub(in crate::storage) struct Review {
     pub replace: bool,
     pub other: bool,
     pub quality: bool,
@@ -648,7 +646,6 @@ pub(super) struct Review {
 
 // The tracked connection is private. An unobserved write from a different
 // connection invalidates the journal. No live source is opened by this code.
-#[cfg(test)]
 pub(super) struct Input {
     pub db: Connection,
     data_version: i64,
@@ -656,27 +653,24 @@ pub(super) struct Input {
     initial: bool,
 }
 
-#[cfg(test)]
 fn version(db: &Connection) -> Result<i64> {
     db.query_row("PRAGMA data_version", [], |r| r.get(0)).map_err(err)
 }
 
-#[cfg(test)]
 impl Input {
-    pub(super) fn start(db: Connection, client: &Client) -> Result<Self> {
-        let base = client.local()?;
-        check(client.store.typed && base.number == 1 && base.root.is_none(), "require empty cutover")?;
-        let data_version = version(&db)?;
-        supported(&db,client.store.records)?;
-        client.store.counters.borrow_mut().storage.full_checks += 1;
-        db.execute_batch(
-            "CREATE TEMP TABLE edits(d TEXT NOT NULL,src TEXT NOT NULL,PRIMARY KEY(d,src)) WITHOUT ROWID;
-             INSERT INTO edits SELECT day,source_id FROM daily_report_parts;"
-        ).map_err(err)?;
+    // Only the disposable writer fork spans multiple Storage connections.
+    // The persistent checkout and the wire never receive these triggers.
+    pub(super) fn watch(db: &Connection, records: bool, initial: bool, temporary: bool) -> Result<()> {
+        let scope = if temporary { "TEMP" } else { "" };
+        db.execute_batch(&format!("CREATE {scope} TABLE edits(d TEXT NOT NULL,src TEXT NOT NULL,
+            PRIMARY KEY(d,src)) WITHOUT ROWID;")).map_err(err)?;
+        if initial {
+            db.execute("INSERT INTO edits SELECT day,source_id FROM daily_report_parts",[]).map_err(err)?;
+        }
         for action in ["INSERT","UPDATE","DELETE"] {
             let row = if action == "DELETE" { "old" } else { "new" };
             db.execute_batch(&format!(
-                "CREATE TEMP TRIGGER gate_kv_{action} BEFORE {action} ON main.kv
+                "CREATE {scope} TRIGGER gate_kv_{action} BEFORE {action} ON main.kv
                  WHEN {row}.name NOT IN ('settings','config','migration_v1')
                  BEGIN SELECT RAISE(ABORT,'unsupported metadata'); END;"
             )).map_err(err)?;
@@ -684,9 +678,9 @@ impl Input {
         for table in ["daily_report_parts", "daily_report_part_quality",
                       "daily_report_part_organizations", "daily_report_part_rows",
                       "reports", "composed_report_days"] {
-            if client.store.records && table=="reports" {
+            if records && table=="reports" {
                 // Ordinary reports may begin on the very same date as a composed day.
-                records::watch_composed(&db)?;
+                records::watch_composed(db, scope)?;
                 continue;
             }
             let (date, source) = match table {
@@ -697,24 +691,39 @@ impl Input {
             for (action, row) in [("INSERT","new"),("DELETE","old"),("UPDATE","old"),("UPDATE","new")] {
                 let id = if source == "''" { "''".to_owned() } else { format!("{row}.{source}") };
                 db.execute_batch(&format!(
-                    "CREATE TEMP TRIGGER log_{table}_{action}_{row} AFTER {action} ON main.{table}
+                    "CREATE {scope} TRIGGER log_{table}_{action}_{row} AFTER {action} ON main.{table}
                      BEGIN INSERT INTO edits VALUES({row}.{date},{id}) ON CONFLICT DO NOTHING; END;"
                 )).map_err(err)?;
             }
         }
-        if client.store.records {
-            records::track(&db)?;
+        if records {
+            records::track(db, initial, scope)?;
         } else {
             for table in ["report_source_diagnostic_links", "metric_report_docs",
                           "metric_report_values", "import_receipts"] {
                 for action in ["INSERT", "UPDATE", "DELETE"] {
                     db.execute_batch(&format!(
-                        "CREATE TEMP TRIGGER block_{table}_{action} BEFORE {action} ON main.{table}
+                        "CREATE {scope} TRIGGER block_{table}_{action} BEFORE {action} ON main.{table}
                         BEGIN SELECT RAISE(ABORT,'unsupported projection'); END;"
                     )).map_err(err)?;
                 }
             }
         }
+        Ok(())
+    }
+
+    pub(super) fn reviewed(db: Connection, base: &Commit) -> Result<Self> {
+        let data_version = version(&db)?;
+        Ok(Self { db, data_version, base: base.id()?, initial: false })
+    }
+
+    pub(super) fn start(db: Connection, client: &Client) -> Result<Self> {
+        let base = client.local()?;
+        check(client.store.typed && base.number == 1 && base.root.is_none(), "require empty cutover")?;
+        let data_version = version(&db)?;
+        supported(&db,client.store.records)?;
+        client.store.counters.borrow_mut().storage.full_checks += 1;
+        Self::watch(&db, client.store.records, true, true)?;
         check(version(&db)? == data_version, "changed offline input")?;
         Ok(Self { db, data_version, base:base.id()?, initial:true })
     }
@@ -723,12 +732,20 @@ impl Input {
         let base = client.local()?;
         check(base.id()? == self.base && version(&self.db)? == self.data_version, "stale input")?;
         let tx = self.db.unchecked_transaction().map_err(err)?;
+        let result = Self::changes(&tx, client, &base, review, self.initial)?;
+        tx.commit().map_err(err)?;
+        check(version(&self.db)? == self.data_version, "changed input")?;
+        Ok(result)
+    }
+
+    pub(super) fn changes(tx: &Transaction<'_>, client: &Client, base: &Commit,
+                          review: Review, initial: bool) -> Result<Option<Intent>> {
         let mut delta = Vec::new();
         let store = &client.store;
-        let previous = if self.initial { None } else { Some(installed_catalog(&client.db,store)?) };
+        let previous = if initial { None } else { Some(installed_catalog(&client.db,store)?) };
         let reuse = store.records && !tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM record_edits WHERE kind=3)",[],|r|r.get::<_,bool>(0)).map_err(err)?;
-        let meta = catalog(&tx,store.records,previous.as_ref().filter(|_|reuse))?;
+        let meta = catalog(tx,store.records,previous.as_ref().filter(|_|reuse))?;
         let prior = if let Some(old) = previous {
             check(old.sources.iter().zip(&meta.sources).all(|(a,b)| a.id == b.id),
                   "source identity changed")?;
@@ -752,9 +769,9 @@ impl Input {
             let src = meta.sources.iter().find(|s| s.id == id).ok_or("foreign source")?;
             let prefix = address(&d, src.slot)?;
             let old = read_group(&client.db,store,prefix)?;
-            let new = if let Some((h,rows)) = read_part(&tx,&d,&id)? {
+            let new = if let Some((h,rows)) = read_part(tx,&d,&id)? {
                 store.counters.borrow_mut().storage.source_rows += rows.len() as u64;
-                if !self.initial {
+                if !initial {
                     let other: bool = tx.query_row(
                         "SELECT EXISTS(SELECT 1 FROM daily_report_parts WHERE day=?1 AND source_id<>?2)",
                         params![d,id], |r| r.get(0)).map_err(err)?;
@@ -800,18 +817,16 @@ impl Input {
                     "SELECT CAST(json AS TEXT) FROM reports WHERE id=?1 AND report_type='day'
                      AND period_start=?2 AND period_end=?2 AND source_name IS NULL",
                     params![rid,d], |r| r.get(0)).map_err(err)?;
-                check(json == report_parts::daily_report_json(&tx,&d,rid)?, "input document diverged")?;
+                check(json == report_parts::daily_report_json(tx,&d,rid)?, "input document diverged")?;
             }
             let value = id.map(|s| Item::Day(d,s));
             if value != local_item(&client.db, store, key)? {
                 delta.push(Change(key,value));
             }
         }
-        if store.records { records::plan(&tx,client,review,self.initial,&mut delta)?; }
+        if store.records { records::plan(tx,client,review,initial,&mut delta)?; }
         drop(changes);
         drop(stmt);
-        tx.commit().map_err(err)?;
-        check(version(&self.db)? == self.data_version, "changed input")?;
         if delta.is_empty() {
             return Ok(None);
         }
@@ -820,10 +835,11 @@ impl Input {
             identity:base.identity, base:base.id()?, edits:Vec::new(), chunks:delta,
             nonce:client.db.query_row("SELECT randomblob(16)", [], |r| r.get(0)).map_err(err)?,
         };
-        intent.validate(&base)?;
+        intent.validate(base)?;
         Ok(Some(intent))
     }
 
+    #[cfg(test)]
     pub(super) fn send(&mut self, client: &mut Client, review: Review) -> Result<Commit> {
         let next = match self.plan(client,review)? {
             Some(plan) => client.submit(&plan)?,
@@ -936,6 +952,12 @@ fn write_day(tx: &Transaction<'_>, store: &Store, d: &str, id: &str,
     let (rows, inspected, written) = Storage::index_composed_day(
         tx, id, d, &json, |n| !existing || delta.selected(n),
     )?;
+    // The normal reports trigger invalidates this metadata even for a
+    // numeric patch. Recreate it for this day in the same transaction.
+    if store.records {
+        use crate::storage::{management, ManagementJob};
+        management::index_management_report_in(tx, id, &ManagementJob::new())?;
+    }
     let mut c = store.counters.borrow_mut();
     c.storage.documents += 1;
     c.storage.document_rows += rows as u64;

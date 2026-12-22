@@ -1,0 +1,584 @@
+//! Desktop A/B transport. An old publisher and the cutover use the same
+//! publication lock. The final directory name is deliberately invalid as a
+//! Preview 8 generation. One no-replace rename both fences and activates.
+use super::*;
+
+#[cfg(test)]
+thread_local! {
+    static BREAK: Cell<&'static str> = const { Cell::new("") };
+    static LAST: RefCell<Option<Counts>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn interrupt(point: &'static str) {
+    BREAK.set(point);
+}
+
+#[cfg(test)]
+pub(super) fn counts() -> Counts {
+    LAST.take().expect("no desktop receiver")
+}
+
+#[cfg(test)]
+fn stop(point: &str) -> Result<()> {
+    if BREAK.get() == point {
+        BREAK.set("");
+        return Err(format!("interrupted at {point}"));
+    }
+    Ok(())
+}
+
+const ENTRY: &str = "analiz-generation-live.snapshot";
+const FLOOR: &str = "analiz-generation-bound.snapshot";
+const SEAL: &str = "activation";
+const BACKUP: &str = "preview8-original.snapshot";
+const DATA: &str = "store";
+const CACHE: &str = "local-parts-v9";
+const RECOVER: &str = "Переход общей базы А/Б не подтверждён. Проверьте связь, права на папку и свободное место. Закройте старые клиенты и повторите подключение. Не удаляйте оригинал, резервную копию или файлы перехода.";
+
+#[derive(Serialize, Deserialize, PartialEq)]
+struct Binding {
+    old: u64,
+    original: Option<Hash>,
+    backup: Option<Hash>,
+    business: Hash,
+    initial: Commit,
+}
+
+impl Binding {
+    fn number(&self, tip: &Commit) -> Result<u64> {
+        tip.number.checked_add(self.old.saturating_sub(1)).ok_or("generation overflow".into())
+    }
+}
+
+fn fixed_dir(parent: &Path, name: &str) -> Result<PathBuf> {
+    let path = parent.join(name);
+    check(directory(&path)? == path, "перенаправление папки недопустимо")?;
+    Ok(path)
+}
+
+fn bytes(path: &Path) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    open_regular(path)?.take(LIMIT as u64 + 1).read_to_end(&mut data).map_err(err)?;
+    check(data.len() <= LIMIT, "повреждена контрольная запись")?;
+    Ok(data)
+}
+
+fn move_once(from: &Path, to: &Path) -> Result<()> {
+    check(!to.try_exists().map_err(err)?, "папка назначения уже существует")?;
+    #[cfg(windows)]
+    move_write_through(from, to).map_err(err)?;
+    #[cfg(not(windows))]
+    fs::rename(from, to).map_err(err)?;
+    files::sync_directory(to.parent().ok_or("не найдена папка")?)
+}
+
+fn integrity(db: &Connection) -> Result<()> {
+    let result: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(err)?;
+    check(result == "ok", "не прошла проверка SQLite")
+}
+
+// The raw transport file is inert. Restore it into a newly initialized,
+// private local schema. Never open SQLite directly on the share.
+fn restore(file: &Path, header: PartsHeader, cache: &Path) -> Result<Hash> {
+    let mut input = open_regular(file)?;
+    check(PartsHeader::read(&mut input)? == header, "заголовок копии отличается")?;
+    let work = tempfile::tempdir_in(cache).map_err(err)?;
+    let mut payload = NamedTempFile::new_in(work.path()).map_err(err)?;
+    header.verify_payload(&mut input, payload.as_file_mut())?;
+    payload.as_file().sync_all().map_err(err)?;
+    let mut storage = Storage::new(work.path().to_owned())?;
+    report_parts_snapshot::import_parts(&mut storage, &payload.into_temp_path())?;
+    let db = storage.connect()?;
+    integrity(&db)?;
+    migration::business(&db, true)
+}
+
+fn reserve(folder: &Path, cache: &Path, size: u64) -> Result<()> {
+    // Conservative preflight. Actual writes and flushes still must succeed.
+    let need = size.saturating_mul(12).saturating_add(16 * 1024 * 1024);
+    check_space(folder, need)?;
+    check_space(cache, need)
+}
+
+fn backup(folder: &Path, stage: &Path, cache: &Path, old: u64) -> Result<(Hash, Hash, Hash)> {
+    let control = checkpoint::read(folder)?.ok_or("нет контрольной записи А/Б")?;
+    check(!control.has_pin(), "завершите предыдущую публикацию в исходном профиле")?;
+    let src = path(folder, old);
+    let mut input = open_regular(&src)?;
+    let header = PartsHeader::read(&mut input)?;
+    check(header.number()? == old, "неверное поколение оригинала")?;
+    check_parts_lineage(folder, header)?;
+    input.rewind().map_err(err)?;
+    reserve(folder, cache, input.metadata().map_err(err)?.len())?;
+    let file = stage.join(BACKUP);
+    let mut out = OpenOptions::new().write(true).create_new(true).open(&file).map_err(err)?;
+    std::io::copy(&mut input, &mut out).map_err(err)?;
+    out.sync_all().map_err(err)?;
+    drop(out);
+    files::sync_directory(stage)?;
+    let digest = migration::digest(&file)?;
+    check(migration::digest(&src)? == digest, "копия не совпала с оригиналом")?;
+    #[cfg(test)]
+    if BREAK.get() == "damaged" {
+        BREAK.set("");
+        fs::write(&file, b"damaged").map_err(err)?;
+    }
+    let proof = restore(&file, header, cache)?;
+    Ok((hex_digest(header.digest), digest, proof))
+}
+
+fn random_id() -> Result<[u8; 16]> {
+    Connection::open_in_memory().map_err(err)?
+        .query_row("SELECT randomblob(16)", [], |r| r.get(0)).map_err(err)
+}
+
+fn seed(stage: &Path, cache: &Path, db: Connection, old: u64,
+        saved: Option<(Hash, Hash, Hash)>) -> Result<Binding> {
+    integrity(&db)?;
+    let proof = migration::business(&db, true)?;
+    if let Some((_, _, expected)) = &saved {
+        check(&proof == expected, "восстановленные данные отличаются от исходных")?;
+    }
+    let identity = Identity { database: random_id()?, epoch: 2 };
+    fs::create_dir(stage.join(DATA)).map_err(err)?;
+    let dir = fixed_dir(stage, DATA)?;
+    let writer = tempfile::tempdir_in(cache).map_err(err)?;
+    let (_, mut client) = parts::open(records::store(&dir, identity)?.initialize()?,
+        1, writer.path(), true)?;
+    client.sync()?;
+    let plan = parts::Input::start(db, &client)?.plan(&client, parts::Review::default())?
+        .ok_or("не удалось сформировать начальное поколение")?;
+    let initial = client.submit(&plan)?;
+    check(initial.number == 2 && initial.root.is_some(), "неполное начальное поколение")?;
+    let fresh = tempfile::tempdir_in(cache).map_err(err)?;
+    let (_, mut other) = parts::open(records::store(&dir, identity)?, 2, fresh.path(), true)?;
+    check(other.sync()? == initial, "версия изменилась при проверке")?;
+    integrity(&other.db)?;
+    check(migration::business(&other.db, false)? == proof,
+        "не совпали источники, отчёты, периоды или настройки после переноса")?;
+    let binding = Binding {
+        old, original: saved.as_ref().map(|s| s.0.clone()),
+        backup: saved.map(|s| s.1), business: proof, initial,
+    };
+    client.store.write(&stage.join(SEAL), &seal(b'9', &binding)?, false, false)?;
+    Ok(binding)
+}
+
+fn empty(cache: &Path) -> Result<(TempDir, Connection)> {
+    let temp = tempfile::tempdir_in(cache).map_err(err)?;
+    let storage = Storage::new(temp.path().to_owned())?;
+    let mut db = storage.connect()?;
+    crate::storage::report_parts::migrate_v4(&mut db)?;
+    Ok((temp, db))
+}
+
+fn transition(folder: &Path, cache: &Path, create: bool,
+              before: impl FnOnce() -> Result<()>) -> Result<()> {
+    let (old, parts) = head_with_format(folder)?;
+    if create {
+        check(old == 0 && !parts, "выберите пустую папку")?;
+        for item in fs::read_dir(folder).map_err(err)? {
+            check(item.map_err(err)?.file_name() == ".analiz-publication.lock", "выберите пустую папку")?;
+        }
+    } else {
+        check(parts && old >= 2, "для перехода нужна проверенная общая база А/Б")?;
+        before()?;
+    }
+    #[cfg(test)]
+    if BREAK.get() == "space" {
+        BREAK.set("");
+        reserve(folder, cache, u64::MAX)?;
+    }
+    reserve(folder, cache, 0)?;
+    let stage = tempfile::Builder::new().prefix(".stage-ab-").tempdir_in(folder).map_err(err)?;
+    let staged = directory(stage.path())?;
+    let binding = if create {
+        let (_temp, db) = empty(cache)?;
+        seed(&staged, cache, db, 0, None)?
+    } else {
+        let saved = backup(folder, &staged, cache, old)?;
+        #[cfg(test)]
+        stop("verified")?;
+        let source = Checkout::open(folder, cache)?;
+        check(source.snapshot.generation == old, "изменился источник")?;
+        seed(&staged, cache, source.storage.connect()?, old, Some(saved))?
+    };
+    check(unseal::<Binding>(b'9', &bytes(&staged.join(SEAL))?)? == binding,
+          "не прошла проверка активации")?;
+    if let Some(expected) = &binding.backup {
+        check(migration::digest(&staged.join(BACKUP))? == *expected
+            && migration::digest(&path(folder, old))? == *expected
+            && !checkpoint::read(folder)?.ok_or("пропала контрольная запись")?.has_pin(),
+            "копия или исходная база изменилась")?;
+    }
+    check(head_with_format(folder)? == (old, parts), "изменилась исходная версия")?;
+    files::sync_directory(&staged)?;
+    #[cfg(test)]
+    stop("ready")?;
+    move_once(&staged, &folder.join(ENTRY))?;
+    // No cleanup after an uncertain rename, especially no fallback to old.
+    let _ = stage.keep();
+    #[cfg(test)]
+    stop("renamed")?;
+    Ok(())
+}
+
+struct Open {
+    binding: Binding,
+    store: Store,
+    tip: Commit,
+}
+
+impl Open {
+    // The second, external monotone witness also prevents an old process
+    // from writing to the legacy history if the active directory vanishes.
+    fn witness(&self, folder: &Path, tip: &Commit) -> Result<()> {
+        let path = folder.join(FLOOR);
+        let pin = hash(&seal(b'9', &self.binding)?);
+        let exists = path.try_exists().map_err(err)?;
+        if exists {
+            let (expected, previous): (Hash, Commit) = unseal(b'F', &bytes(&path)?)?;
+            check(expected == pin, "подмена базы или её контрольной записи")?;
+            previous.validate(tip.identity)?;
+            self.store.successor(&previous, tip)?;
+            if previous == *tip { return Ok(()); }
+        } else {
+            check(tip == &self.binding.initial, "утрачена контрольная запись общей базы")?;
+        }
+        self.store.write(&path, &seal(b'F', &(pin, tip))?, false, exists)
+    }
+
+    // Callers hold the outer publication lock. Reject a missing marker,
+    // another database at this path, or even an equal-numbered fork.
+    fn load(folder: &Path, previous: u64, digest: Option<&str>) -> Result<Self> {
+        let root = fixed_dir(folder, ENTRY)?;
+        let binding: Binding = unseal(b'9', &bytes(&root.join(SEAL))?)?;
+        let initial = &binding.initial;
+        let store = records::store(&fixed_dir(&root, DATA)?, initial.identity)?;
+        let tip = store.tip()?;
+        check(initial.number == 2 && initial.root.is_some()
+            && store.commit(&initial.id()?)? == *initial
+            && valid_hash(&binding.business)
+            && (binding.old == 0 || (binding.old >= 2
+                && binding.original.as_deref().is_some_and(valid_hash)
+                && binding.backup.as_deref().is_some_and(valid_hash))),
+            "неверное начальное поколение")?;
+        if let Some(id) = digest.and_then(|s| s.strip_prefix("p9:")) {
+            let base = store.commit(id)?;
+            check(binding.number(&base)? == previous, "номер поколения не совпадает")?;
+            store.successor(&base, &tip)?;
+        } else {
+            check(previous <= binding.old, "подтверждённая версия не найдена")?;
+            if previous != 0 {
+                let known = if previous == binding.old {
+                    binding.original.clone()
+                } else if let Some(h) = checkpoint::read(folder)?.and_then(|c| c.archived(previous)) {
+                    Some(hex_digest(h.digest))
+                } else {
+                    generation_digest(folder, previous)?
+                };
+                check(known.is_some() && known.as_deref() == digest, "исходная база изменилась")?;
+            }
+            store.successor(initial, &tip)?;
+        }
+        let open = Self { binding, store, tip };
+        open.witness(folder, &open.tip)?;
+        Ok(open)
+    }
+}
+
+pub(in crate::storage) fn current(folder: &Path, previous: u64, digest: &str) -> Result<u64> {
+    let _guard = open_verified_file(&folder.join(".analiz-publication.lock"), true)?;
+    fs2::FileExt::try_lock_exclusive(&_guard).map_err(err)?;
+    let active = Open::load(folder, previous, Some(digest))?;
+    active.binding.number(&active.tip)
+}
+
+fn profile(cache: &Path) -> u64 {
+    let digest = Sha256::digest(cache.as_os_str().as_encoded_bytes());
+    u64::from_le_bytes(digest[..8].try_into().unwrap()).max(1)
+}
+
+fn committed(client: &mut Client, tip: &Commit) -> Result<Commit> {
+    // A lost reply is not permission to repeat an import. Reconcile the
+    // original operation ID before clearing a private journal.
+    if let Some(intent) = pending(&client.db, &client.store)? {
+        let base = client.local()?;
+        intent.validate(&base)?;
+        let id = intent.id()?;
+        if client.store.successor(&base, tip)?.as_deref() == Some(&id) {
+            return client.receive(Some(&id));
+        }
+        let n = client.db.execute("UPDATE state SET pending=NULL WHERE singleton=1 AND pending=?1",
+            [seal(b'J', &intent)?]).map_err(err)?;
+        check(n == 1, "изменился журнал клиента")?;
+        return Err("Предыдущая операция не опубликована. Обновите данные и заново проверьте изменения перед записью.".into());
+    }
+    client.receive(None)
+}
+
+// Only in a brand-new local projection. The private config is not a
+// shared fact. Installing it must neither advance nor roll back the
+// shared revision. A key rename in either direction still counts.
+fn private_config(db: &Connection) -> Result<()> {
+    let tx = db.unchecked_transaction().map_err(err)?;
+    for (action, guard) in [
+        ("insert", "NEW.name<>'config'"),
+        ("update", "OLD.name<>'config' OR NEW.name<>'config'"),
+        ("delete", "OLD.name<>'config'"),
+    ] {
+        tx.execute_batch(&format!(
+            "DROP TRIGGER read_model_kv_{action};
+             CREATE TRIGGER read_model_kv_{action} AFTER {action} ON kv
+             WHEN {guard} BEGIN
+               UPDATE storage_revision SET revision=revision+1 WHERE singleton=1;
+             END;"
+        )).map_err(err)?;
+    }
+    tx.commit().map_err(err)
+}
+
+pub(in crate::storage) const REBUILD: &str = "Не удалось проверить локальную копию А/Б. Выберите эту общую папку повторно для восстановления.";
+
+fn mount(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
+         create: bool, before: impl FnOnce() -> Result<()>) -> Result<Checkout> {
+    let folder = directory(folder)?;
+    let cache = directory(cache)?;
+    separate(&folder, &cache)?;
+    crate::storage::check_local_cache(&cache)?;
+    if !create && !folder.join(ENTRY).try_exists().map_err(err)? {
+        check(!folder.join(FLOOR).try_exists().map_err(err)?, "пропала действующая общая база")?;
+        check(head_with_format(&folder)?.1, "для подключения нужна база А/Б")?;
+    }
+    let _guard = if create { lock_publication(&folder)? } else {
+        let lock = open_verified_file(&folder.join(".analiz-publication.lock"), true)?;
+        fs2::FileExt::try_lock_exclusive(&lock).map_err(err)?;
+        lock
+    };
+    let bound = digest.is_some_and(|s| s.starts_with("p9:"));
+    if !folder.join(ENTRY).try_exists().map_err(err)? {
+        check(!bound && !folder.join(FLOOR).try_exists().map_err(err)?,
+            "активная общая база недоступна, возврат к прежней версии запрещён")?;
+        transition(&folder, &cache, create, before)?;
+    } else {
+        check(!create, "в этой папке уже есть общая база")?;
+    }
+    let open = Open::load(&folder, previous, digest)?;
+    let target = cache.join(CACHE);
+    let profile = profile(&cache);
+    if !target.try_exists().map_err(err)? {
+        check(!bound, REBUILD)?;
+        let temp = tempfile::tempdir_in(&cache).map_err(err)?;
+        let store = records::store(&open.store.folder, open.store.identity)?;
+        let (_, mut receiver) = parts::open(store, profile, temp.path(), true)?;
+        private_config(&receiver.db)?;
+        check(receiver.receive(None)? == open.tip, "база изменилась при подключении")?;
+        integrity(&receiver.db)?;
+        if open.tip == open.binding.initial {
+            check(migration::business(&receiver.db, false)? == open.binding.business,
+                  "не совпали данные проверенной копии")?;
+        }
+        drop(receiver);
+        move_once(temp.path(), &target)?;
+        let _ = temp.keep();
+    }
+    let local = cache::LocalDirectory::persistent(fixed_dir(&cache, CACHE)?);
+    let (storage, mut client) = parts::open(open.store, profile, local.path(), false)
+        .map_err(|reason| format!("{REBUILD} {reason}"))?;
+    #[cfg(test)]
+    if BREAK.get() == "receive" {
+        BREAK.set("");
+        client.store.fault.set(Fault::BeforeLocalCommit);
+    }
+    let tip = committed(&mut client, &open.tip)?;
+    #[cfg(test)]
+    LAST.replace(Some(client.store.take_counts()));
+    let digest = Sha256::digest(encode(b'C', &tip)?).into();
+    let generation = open.binding.number(&tip)?;
+    Ok(Checkout {
+        storage,
+        snapshot: LocalSnapshot { folder, local, generation, digest: Some(digest), reset_missing: false },
+    })
+}
+
+pub(in crate::storage) fn open(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
+    create: bool, before: impl FnOnce() -> Result<()>) -> Result<Checkout> {
+    mount(folder, cache, previous, digest, create, before)
+        .map_err(|e| if e.starts_with(REBUILD) { e } else { format!("{RECOVER} Причина: {e}") })
+}
+
+pub(in crate::storage) struct Reviewed(Intent);
+
+// Never copy the entire projection for a preview, a no-op, or an Excel
+// replacement. Use the normal importer in a rollback-only transaction.
+// A second connection sees the committed projection used for comparison.
+pub(in crate::storage) fn stage_change<T>(checkout: &Checkout,
+    inspect: impl FnOnce(&Transaction<'_>) -> Result<(T, Option<ChangeReview>)>)
+    -> Result<(T, Option<Reviewed>)> {
+    let snapshot = &checkout.snapshot;
+    let folder = &snapshot.folder;
+    let cache = snapshot.local.path().parent().ok_or("нет профиля клиента")?;
+    let expected = snapshot.verified_digest().ok_or("нет исходного поколения")?;
+    let active = {
+        let _guard = lock_publication(folder)?;
+        Open::load(folder, snapshot.generation, Some(&format!("p9:{expected}")))?
+    };
+    check(active.tip.id()? == expected, "Общая база изменилась. Повторите проверку.")?;
+    let (_, base) = parts::open(active.store, profile(cache), snapshot.local.path(), false)?;
+    check(base.local()? == active.tip && pending(&base.db, &base.store)?.is_none(),
+          "нет проверенной исходной версии")?;
+    let mut db = checkout.storage.connect()?;
+    let revision = crate::storage::read_model::revision(&db)?;
+    let tx = crate::storage::report_parts::begin_write(&mut db, revision)?;
+    check(marker(&tx, &base.store, base.profile)?.version.as_ref() == Some(&active.tip),
+        "локальная версия изменилась")?;
+    parts::Input::watch(&tx, true, false, true)?;
+    let (review, approve) = inspect(&tx)?;
+    let changes = if let Some(flags) = approve {
+        let intent = parts::Input::changes(&tx, &base, &active.tip, flags, false)?
+            .ok_or("проверенные изменения не найдены")?;
+        Some(Reviewed(intent))
+    } else {
+        None
+    };
+    tx.rollback().map_err(err)?;
+    Ok((review, changes))
+}
+
+// Only a private candidate prepared by Runtime may cross this boundary. Its
+// business operations have already passed their domain-specific checks,
+// including replacement, removal and cross-source approval. Revalidate
+// the pinned generation, reserve and dependencies under the writer lock.
+pub(in crate::storage) fn publish(candidate: &Checkout, previous: u64, saved: &str,
+    reserve: Option<&ReplacementBackup>, approved: ChangeReview, book: Option<Reviewed>) -> Result<()> {
+    let snapshot = &candidate.snapshot;
+    let folder = &snapshot.folder;
+    let _guard = lock_publication(folder)?;
+    let active = Open::load(folder, previous, Some(saved))?;
+    check(snapshot.generation == previous && active.binding.number(&active.tip)? == previous
+        && snapshot.verified_digest().as_deref() == Some(active.tip.id()?.as_str()),
+        "Общая база изменилась. Обновите данные и повторите проверку.")?;
+    snapshot.check_local_storage(&candidate.storage)?;
+    let cache = snapshot.local.path().parent().ok_or("нет локального профиля")?;
+    let (_, mut writer) = parts::open(records::store(&active.store.folder, active.store.identity)?,
+        profile(cache), &fixed_dir(cache, CACHE)?, false)?;
+    check(writer.local()? == active.tip && pending(&writer.db, &writer.store)?.is_none(),
+        "не завершена предыдущая операция")?;
+    let changes = match book {
+        Some(Reviewed(intent)) => {
+            intent.validate(&active.tip)?;
+            Some(intent)
+        }
+        None => parts::Input::reviewed(candidate.storage.connect()?, &active.tip)?.plan(&writer, approved)?,
+    };
+    if let Some(intent) = changes {
+        if let Some(backup) = reserve { backup.verify()?; }
+        #[cfg(test)]
+        match BREAK.get() {
+            "lost" | "before" => writer.store.fault.set(if BREAK.take() == "lost" {
+                Fault::LostAck
+            } else {
+                Fault::BeforePointer
+            }),
+            _ => {}
+        }
+        let next = writer.submit(&intent)?;
+        active.witness(folder, &next)?;
+    }
+    Ok(())
+}
+
+pub(in crate::storage) fn watch(storage: &Storage) -> Result<()> {
+    parts::Input::watch(&storage.connect()?, true, false, false)
+}
+
+// An explicit, backed-up reset publishes tombstones in the same chain.
+// Never replace the active directory or reuse a previous revision.
+pub(in crate::storage) fn reset_changes(old: &Storage, empty: &Storage) -> Result<()> {
+    let source = old.connect()?;
+    let mut target = empty.connect()?;
+    let tx = target.transaction().map_err(err)?;
+    parts::Input::watch(&source, true, true, true)?;
+    parts::Input::watch(&tx, true, false, false)?;
+    for table in ["edits", "record_edits"] {
+        let mut query = source.prepare(&format!("SELECT * FROM temp.{table}")).map_err(err)?;
+        let mut rows = query.query([]).map_err(err)?;
+        let mut append = tx.prepare(&format!("INSERT INTO {table} VALUES(?1,?2)")).map_err(err)?;
+        while let Some(row) = rows.next().map_err(err)? {
+            let key: rusqlite::types::Value = row.get(0).map_err(err)?;
+            let id: String = row.get(1).map_err(err)?;
+            append.execute(params![key, id]).map_err(err)?;
+        }
+    }
+    for table in ["storage_revision", "metric_catalog_revision"] {
+        let sql = format!("SELECT revision FROM {table} WHERE singleton=1");
+        let revision: i64 = source.query_row(&sql, [], |r| r.get(0)).map_err(err)?;
+        let next = revision.checked_add(1).ok_or("переполнение ревизии")?;
+        tx.execute(&format!("UPDATE {table} SET revision=?1 WHERE singleton=1"), [next]).map_err(err)?;
+    }
+    tx.commit().map_err(err)
+}
+
+// Explicit recovery after a native confirmation. A corrupt *branch* can be
+// repaired from the authenticated root without fetching a single data page.
+// If the facts themselves can no longer be trusted, keep the original files
+// and validate a separate local projection before replacing the directory.
+pub(in crate::storage) fn recover(folder: &Path, cache: &Path, previous: u64, pin: &str) -> Result<()> {
+    let cache = directory(cache)?;
+    separate(folder, &cache)?;
+    crate::storage::check_local_cache(&cache)?;
+    let _guard = lock_publication(folder)?;
+    let open = Open::load(folder, previous, Some(pin))?;
+    let local = cache.join(CACHE);
+    let user = profile(&cache);
+    let mut keep = None;
+    if local.try_exists().map_err(err)? {
+        let old = fixed_dir(&cache, CACHE)?;
+        let mut storage = Storage::new(old.clone())?;
+        storage.mark_parts_checkout()?;
+        if storage.db_path().try_exists().map_err(err)? {
+            drop(open_verified_file(&storage.db_path(), true)?);
+            let mut db = storage.connect_initialized()?;
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+            check(pending(&tx, &open.store)?.is_none(),
+                  "Есть неподтверждённая запись. Локальная база не заменена.")?;
+            let raw: Vec<u8> = tx.query_row(
+                "SELECT marker FROM state WHERE singleton=1 AND length(marker)<=?1",
+                [LIMIT], |r| r.get(0)).map_err(err)?;
+            if let Ok(state) = unseal::<Marker>(open.store.marker_role(), &raw) {
+                check(state.profile == user && state.identity == open.store.identity,
+                      "Найден другой профиль. Замена запрещена.")?;
+                if let Some(last) = state.version {
+                    open.store.successor(&last, &open.tip)?;
+                    if records::check_base(&tx).is_ok()
+                        && state.revision == Some(crate::storage::read_model::revision(&tx)?) {
+                        let root = last.root.as_deref().ok_or("Нет отметки состава базы.")?;
+                        let data = open.store.get(b'N', root)?;
+                        decode::<Node>(b'N', &data)?.at(0, 0)?;
+                        tx.execute("INSERT INTO nodes VALUES(0,0,?1)
+                            ON CONFLICT(depth,prefix) DO UPDATE SET value=excluded.value", [data]).map_err(err)?;
+                        marker(&tx, &open.store, user)?;
+                        integrity(&tx)?;
+                        return tx.commit().map_err(err);
+                    }
+                }
+            }
+        }
+        keep = Some(tempfile::Builder::new().prefix("preserved-ab-")
+            .tempdir_in(&cache).map_err(err)?.keep());
+    }
+    let staging = tempfile::tempdir_in(&cache).map_err(err)?;
+    let (_, mut fresh) = parts::open(open.store, user, staging.path(), true)?;
+    private_config(&fresh.db)?;
+    check(fresh.receive(None)? == open.tip, "изменение версии во время восстановления")?;
+    integrity(&fresh.db)?;
+    migration::business(&fresh.db, false)?;
+    drop(fresh);
+    if let Some(directory) = keep {
+        move_once(&local, &directory.join("original"))?;
+    }
+    move_once(staging.path(), &local)?;
+    let _ = staging.keep();
+    Ok(())
+}

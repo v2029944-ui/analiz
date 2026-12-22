@@ -1,5 +1,4 @@
-//! Isolated complete-record role. The trie, publication lock, commit and journal
-//! belong to the existing protocol. No production database opens this role.
+//! Complete A/B records, including shared settings and dependent documents.
 use super::*;
 use crate::storage::{analytics, management, metric_reports, read_model, ManagementJob};
 use serde_json::Value;
@@ -30,7 +29,6 @@ impl Costs {
     pub(in super::super) fn empty(&self) -> bool { self == &Self::default() }
 }
 
-#[cfg(test)]
 pub(in super::super) fn schema(db:&Connection) -> Result<()> {
     for &(name,fields) in wire::TABLES.iter().chain(report_parts_snapshot::PART_TABLES) {
         let actual:String=db.query_row("SELECT group_concat(name,',') FROM (
@@ -215,19 +213,17 @@ fn owner(db:&Connection,base:u64) -> Result<Option<String>> {
     db.query_row("SELECT id FROM v2_owners WHERE bucket=?1",[base],|r|r.get(0)).optional().map_err(err)
 }
 
-#[cfg(test)]
-pub(super) fn watch_composed(db:&Connection) -> Result<()> {
+pub(super) fn watch_composed(db:&Connection, scope:&str) -> Result<()> {
     for (action,row) in [("INSERT","new"),("DELETE","old"),("UPDATE","old"),("UPDATE","new")] {
-        db.execute_batch(&format!("CREATE TEMP TRIGGER composed_{action}_{row} AFTER {action} ON main.reports
+        db.execute_batch(&format!("CREATE {scope} TRIGGER composed_{action}_{row} AFTER {action} ON main.reports
             WHEN EXISTS(SELECT 1 FROM composed_report_days WHERE report_id={row}.id)
             BEGIN INSERT INTO edits VALUES({row}.period_start,'') ON CONFLICT DO NOTHING; END;")).map_err(err)?;
     }
     Ok(())
 }
 
-#[cfg(test)]
-pub(super) fn track(db:&Connection) -> Result<()> {
-    db.execute_batch("CREATE TEMP TABLE record_edits(kind INTEGER,id TEXT,PRIMARY KEY(kind,id)) WITHOUT ROWID;").map_err(err)?;
+pub(super) fn track(db:&Connection, initial:bool, scope:&str) -> Result<()> {
+    db.execute_batch(&format!("CREATE {scope} TABLE record_edits(kind INTEGER,id TEXT,PRIMARY KEY(kind,id)) WITHOUT ROWID;")).map_err(err)?;
     for (kind,table,column) in [
         (REPORT,"reports","id"),(METRIC,"metric_report_docs","id"),
         (METRIC,"metric_report_values","report_id"),(SETTINGS,"kv","name"),
@@ -238,10 +234,10 @@ pub(super) fn track(db:&Connection) -> Result<()> {
             SETTINGS=>format!("{row}.name='settings'"),
             _=>"1".into(),
         };
-        db.execute_batch(&format!("INSERT OR IGNORE INTO record_edits
-            SELECT {kind},v.{column} FROM main.{table} v WHERE {};",filter("v"))).map_err(err)?;
+        if initial { db.execute_batch(&format!("INSERT OR IGNORE INTO record_edits
+            SELECT {kind},v.{column} FROM main.{table} v WHERE {};",filter("v"))).map_err(err)?; }
         for (action,row) in [("INSERT","new"),("DELETE","old"),("UPDATE","old"),("UPDATE","new")] {
-            db.execute_batch(&format!("CREATE TEMP TRIGGER track_{table}_{action}_{row} AFTER {action} ON main.{table}
+            db.execute_batch(&format!("CREATE {scope} TRIGGER track_{table}_{action}_{row} AFTER {action} ON main.{table}
                 WHEN {} BEGIN INSERT INTO record_edits VALUES({kind},{row}.{column}) ON CONFLICT DO NOTHING; END;",
                 filter(row))).map_err(err)?;
         }
@@ -261,7 +257,6 @@ fn label(s:&str) -> Result<()> {
         .iter().any(|p|lower.contains(p)), "private value")
 }
 
-#[cfg(test)]
 pub(in super::super) fn source(s:&str) -> Result<String> {
     check(!s.contains(['\\','/']) && !s.contains(':') && !s.is_empty(),"local source path")?;
     if [".xlsx",".xls",".xlsm",".csv",".json",".pdf",".xlsb"].iter().any(|x|s.to_lowercase().ends_with(x)) {
@@ -396,7 +391,6 @@ pub(super) fn core_settings(raw:Option<String>) -> Result<Option<String>> {
     }).transpose()
 }
 
-#[cfg(test)]
 fn metric(db:&Connection,id:&str) -> Result<Option<Body>> {
     let doc:Option<(String,String,String,String,usize)>=db.query_row(
         "SELECT kind,start,end,source_name,row_count FROM metric_report_docs WHERE id=?1",[id],
@@ -424,7 +418,6 @@ fn metric(db:&Connection,id:&str) -> Result<Option<Body>> {
     }
 }
 
-#[cfg(test)]
 fn report(db:&Connection,id:&str) -> Result<Option<Body>> {
     let doc:Option<(String,String,String,Option<String>,String)>=db.query_row(
         "SELECT report_type,period_start,period_end,source_name,CAST(json AS TEXT) FROM reports r
@@ -441,7 +434,6 @@ fn report(db:&Connection,id:&str) -> Result<Option<Body>> {
     Ok(Some(Body::Report(kind,start,end,name.as_deref().map(source).transpose()?,text)))
 }
 
-#[cfg(test)]
 fn select(db:&Connection,kind:u64,id:&str) -> Result<Option<Body>> {
     match kind {
         REPORT=>report(db,id),
@@ -462,7 +454,6 @@ fn select(db:&Connection,kind:u64,id:&str) -> Result<Option<Body>> {
     }
 }
 
-#[cfg(test)]
 pub(super) fn plan(db:&Connection, client:&Client, review:Review, initial:bool, delta:&mut Vec<Change>) -> Result<()> {
     let mut stmt=db.prepare("SELECT kind,id FROM record_edits ORDER BY kind,id").map_err(err)?;
     let mut cursor=stmt.query([]).map_err(err)?;

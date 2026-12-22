@@ -26,6 +26,10 @@ impl LocalDirectory {
         })
     }
 
+    pub(super) fn persistent(path: PathBuf) -> Self {
+        Self { path, temporary: None }
+    }
+
     pub(super) fn path(&self) -> &Path {
         &self.path
     }

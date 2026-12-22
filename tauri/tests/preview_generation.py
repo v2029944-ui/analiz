@@ -319,4 +319,13 @@ def run(binary, network, repeats, output):
 if __name__ == "__main__":
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise RuntimeError("Disposable hosted Windows required")
-    run(Path(sys.argv[1]).resolve(strict=True), True, 100, Path(sys.argv[2]))
+    binary = Path(sys.argv[1]).resolve(strict=True)
+    run(binary, True, 100, Path(sys.argv[2]))
+    # Independently exercise the actual desktop workspace (no role injection).
+    import preview_desktop
+    exchange = Path(os.environ["RUNNER_TEMP"]).resolve() / "analiz-upgrade-fixture"
+    share(exchange, True)
+    try:
+        preview_desktop.exercise(binary, exchange)
+    finally:
+        share(exchange, False)

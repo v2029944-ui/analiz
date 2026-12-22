@@ -1314,7 +1314,7 @@ fn check_delete_integrity(conn: &Connection) -> Result<(), String> {
 
 #[path = "management_reports.rs"]
 mod reports;
-pub(super) use reports::{index_startup_batches_in, index_startup_report_in};
+pub(super) use reports::{index_management_report_in, index_startup_batches_in, index_startup_report_in};
 #[path = "unified_settings_io.rs"]
 mod unified_settings_io;
 pub(super) use unified_settings_io::{

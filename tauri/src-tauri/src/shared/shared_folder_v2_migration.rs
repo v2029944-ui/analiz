@@ -61,8 +61,7 @@ fn once(s:&Store,path:&Path,bytes:&[u8])->Result<()> {
     }
 }
 
-#[cfg(test)]
-fn digest(path:&Path)->Result<Hash> {
+pub(super) fn digest(path:&Path)->Result<Hash> {
     let mut h=Sha256::new();
     std::io::copy(&mut open_regular(path)?,&mut h).map_err(err)?;
     Ok(format!("{:x}",h.finalize()))
@@ -101,7 +100,6 @@ fn archive(old:&Path,vault:&Path,copy:bool)->Result<BTreeMap<String,Hash>> {
 
 // Multiplicity, SQLite types and exact REAL bit patterns. Only the documented
 // local fields are excluded. This verification is never run on a normal edit.
-#[cfg(test)]
 pub(super) fn business(db:&Connection,legacy:bool)->Result<Hash> {
     use rusqlite::types::ValueRef;
     records::schema(db)?;
