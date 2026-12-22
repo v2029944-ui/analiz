@@ -28,9 +28,21 @@ pub fn execute_cached_read<T, R: TauriRuntime, M: Manager<R>>(
             action(store).map_err(AnalysisReadError::from)
         })
 }
+// Also used before dispatching either personal or shared workbook commands.
+pub(crate) fn desktop_status(runtime: &Runtime) -> Result<WorkspaceStatus, String> {
+    runtime.desktop_route()?.status()
+}
+
 #[tauri::command]
 pub async fn shared_workspace_status(app: tauri::AppHandle) -> Result<WorkspaceStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || app.state::<Runtime>().status())
+    tauri::async_runtime::spawn_blocking(move || {
+            let rt = app.state::<Runtime>();
+            #[cfg(feature = "ci-webview2")]
+            if let Some(stand) = app.try_state::<crate::isolated_smoke::Stand>() {
+                return stand.status(&rt);
+            }
+            desktop_status(&rt)
+        })
         .await
         .map_err(|e| e.to_string())?
 }
@@ -77,6 +89,8 @@ pub async fn shared_workspace_choose_folder(
     app: tauri::AppHandle,
 ) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app.state::<Runtime>();
+        runtime.desktop_route()?;
         let parent = app
             .get_webview_window("main")
             .ok_or("Главное окно недоступно.")?;
@@ -90,7 +104,6 @@ pub async fn shared_workspace_choose_folder(
             return Ok(None);
         };
         let folder = folder.into_path().map_err(|e| e.to_string())?;
-        let runtime = app.state::<Runtime>();
         if runtime.status()?.parts_only == Some(true)
             && std::fs::read_dir(&folder).map_err(|e| e.to_string())?.next().is_none()
         {
@@ -113,17 +126,39 @@ pub async fn shared_workspace_choose_folder(
 pub async fn shared_workspace_connect(
     app: tauri::AppHandle,
     folder: String,
+    workspace_token: Option<String>,
 ) -> Result<WorkspaceStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(feature = "ci-webview2")]
+        if let Some(stand) = app.try_state::<crate::isolated_smoke::Stand>() {
+            return stand.connect(&app.state::<Runtime>(), workspace_token.as_deref().unwrap_or(""), &folder);
+        }
+        let _ = workspace_token;
         app.state::<Runtime>()
-            .connect(std::path::Path::new(&folder))
+            .desktop_route()?
+            .connect_with_recovery(std::path::Path::new(&folder), |error| {
+                let Some(parent) = app.get_webview_window("main") else { return false };
+                let prompt = format!("{error}\n\nВосстановить локальную копию из проверенных данных общей папки «{folder}»? При необходимости будет загружена полная база. Повреждённые файлы сохранятся отдельно. Данные общей папки не изменятся.");
+                app.dialog().message(prompt).parent(&parent)
+                    .buttons(MessageDialogButtons::OkCancel).blocking_show()
+            })
     })
     .await
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-pub async fn shared_workspace_sync(app: tauri::AppHandle) -> Result<WorkspaceStatus, String> {
-    tauri::async_runtime::spawn_blocking(move || app.state::<Runtime>().sync())
+pub async fn shared_workspace_sync(
+    app: tauri::AppHandle,
+    workspace_token: Option<String>,
+) -> Result<WorkspaceStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(feature = "ci-webview2")]
+        if let Some(stand) = app.try_state::<crate::isolated_smoke::Stand>() {
+            return stand.sync(&app.state::<Runtime>(), workspace_token.as_deref().unwrap_or(""));
+        }
+        let _ = workspace_token;
+        app.state::<Runtime>().desktop_route()?.sync()
+    })
         .await
         .map_err(|e| e.to_string())?
 }
@@ -133,8 +168,14 @@ pub async fn shared_workspace_disconnect(
     workspace_token: Option<String>,
 ) -> Result<WorkspaceStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        app.state::<Runtime>()
-            .disconnect(workspace_token.as_deref())
+        let rt = app.state::<Runtime>();
+        #[cfg(feature = "ci-webview2")]
+        if let Some(stand) = app.try_state::<crate::isolated_smoke::Stand>() {
+            let _guard = stand.session(&rt, workspace_token.as_deref().unwrap_or(""))?;
+            rt.disconnect(workspace_token.as_deref())?;
+            return stand.status(&rt);
+        }
+        rt.desktop_route()?.disconnect(workspace_token.as_deref())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -146,6 +187,7 @@ pub async fn shared_workspace_discard_pending(
 ) -> Result<WorkspaceStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<Runtime>()
+            .desktop_route()?
             .discard_pending(workspace_token.as_deref())
     })
     .await
@@ -360,4 +402,39 @@ pub async fn shared_workspace_rename_parts_source(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+#[test]
+fn native_desktop_status_refuses_isolated_even_without_activation() {
+    use crate::storage::shared_runtime::IsolatedProfile;
+    let stand = tempfile::tempdir().unwrap();
+    let root = stand.path();
+    let ordinary = Runtime::new(root.join("ordinary")).unwrap();
+    assert_eq!(desktop_status(&ordinary).unwrap().workspace_token,
+        ordinary.status().unwrap().workspace_token);
+    let folder = root.join("new");
+    let profile = root.join("profile-1");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::create_dir(&profile).unwrap();
+    let grant = IsolatedProfile {
+        folder: folder.clone(),
+        database: [1; 16],
+        epoch: 1,
+        initial: "a".repeat(64),
+        profile: 1,
+        principal: 1,
+        policy_revision: 1,
+        writable: true,
+    };
+    let rt = Runtime::new_isolated(profile, grant, true).unwrap();
+    assert!(desktop_status(&rt).is_err());
+    assert!(rt.desktop_route().and_then(|r| r.grant(folder.clone())).is_err());
+    assert!(rt.connect(&folder).is_err());
+    rt.grant(folder.clone()).unwrap();
+    assert!(rt.connect(&folder).is_err());
+    assert!(desktop_status(&rt).is_err());
+    let state = rt.status().unwrap();
+    assert_eq!(state.mode, "isolated");
+    assert!(!state.available && state.generation.is_none());
 }

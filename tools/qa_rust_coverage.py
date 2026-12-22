@@ -96,6 +96,23 @@ def workspace_compiler(out):
     return str(wrapper)
 
 
+def merge_profiles(raw, merged):
+    profiles = sorted(raw.glob("*.profraw"))
+    if not profiles:
+        raise RuntimeError("No test profiles generated")
+    # Hundreds of child processes can exceed the Windows CreateProcess limit.
+    # LLVM reads one name per line relative to raw, never build-time profiles.
+    listing = merged.with_suffix(".inputs")
+    with listing.open("x", encoding="utf-8", newline="\n") as output:
+        for profile in profiles:
+            output.write(profile.name + "\n")
+    subprocess.run(
+        [tool("llvm-profdata"), "merge", "-sparse", "-o", merged, "-f", listing],
+        cwd=raw,
+        check=True,
+    )
+
+
 def collect(crate, out):
     out.mkdir(parents=True, exist_ok=False)
     raw = out / "raw"
@@ -107,13 +124,8 @@ def collect(crate, out):
     cmd, binaries = compile_tests(crate, env)
     env["LLVM_PROFILE_FILE"] = str(raw / "%m-%p.profraw")
     subprocess.run(cmd, cwd=crate, env=env, check=True)
-    profiles = sorted(raw.glob("*.profraw"))
-    if not profiles:
-        raise RuntimeError("No test profiles generated")
     merged = out / "tests.profdata"
-    subprocess.run(
-        [tool("llvm-profdata"), "merge", "-sparse", "-o", merged, *profiles], check=True
-    )
+    merge_profiles(raw, merged)
     objects = [arg for binary in binaries[1:] for arg in ("-object", binary)]
     export = subprocess.run(
         [

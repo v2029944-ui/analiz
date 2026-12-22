@@ -13,6 +13,9 @@ use runtime_options::DataModel;
 mod guarded_updater;
 #[path = "commands/native_shared_runtime.rs"]
 mod native_shared_runtime;
+#[cfg(feature = "ci-webview2")]
+#[path = "commands/isolated_smoke.rs"]
+mod isolated_smoke;
 #[cfg(not(feature = "ci-webview2"))]
 #[path = "commands/personal/personal_switch_settings.rs"]
 mod personal_switch_settings;
@@ -899,11 +902,22 @@ fn main() {
                 .as_ref()
                 .map(|(root, _)| root.join("shared-runtime"))
                 .unwrap_or(private_root);
-            let runtime = if parts_only {
-                storage::shared_runtime::Runtime::with_parts_only(root.clone(), private_root, &lease)
+            let desktop = || if parts_only {
+                storage::shared_runtime::Runtime::with_incremental(root.clone(), private_root, &lease)
             } else {
                 storage::shared_runtime::Runtime::with_cache(root.clone(), private_root)
-            }.map_err(std::io::Error::other)?;
+            };
+            #[cfg(not(feature = "ci-webview2"))]
+            let runtime = desktop().map_err(std::io::Error::other)?;
+            #[cfg(feature = "ci-webview2")]
+            let runtime = match isolated_smoke::launch(smoke.as_ref().map(|(r, _)| r.as_path()), parts_only)
+                .map_err(std::io::Error::other)? {
+                Some((runtime, stand)) => {
+                    app.manage(stand);
+                    runtime
+                }
+                None => desktop().map_err(std::io::Error::other)?,
+            };
             #[cfg(feature = "ci-webview2")]
             if !parts_only && personal_smoke.is_some() {
                 runtime.bind_personal_excel(&lease).map_err(std::io::Error::other)?;
@@ -949,6 +963,10 @@ fn main() {
                     } else {
                         builder
                     };
+                    #[cfg(feature = "ci-webview2")]
+                    let builder = if app.try_state::<isolated_smoke::Stand>().is_some() {
+                        builder.initialization_script(include_str!("commands/isolated-panel.js"))
+                    } else { builder };
                     let _window = builder.build()?;
                     #[cfg(windows)]
                     {
@@ -979,6 +997,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             #[cfg(feature = "ci-webview2")]
             personal_switch_smoke::smoke_personal_v2,
+            #[cfg(feature = "ci-webview2")]
+            isolated_smoke::smoke_generation,
             #[cfg(feature = "ci-webview2")]
             personal_switch_smoke::smoke_personal_update_resource,
             #[cfg(feature = "ci-webview2")]

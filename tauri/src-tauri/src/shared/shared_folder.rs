@@ -18,6 +18,9 @@ const ACTIVATION_RESERVE_PROOF: &str = "legacy-reserve.sha256";
 // between publishing this marker and publishing the first F-32 generation.
 const FORMAT_FLOOR: &str = "analiz-generation-format.snapshot";
 pub(super) const RETAINED_SNAPSHOTS: usize = 3;
+// Ordinary desktop activation and legacy transport use distinct entry points.
+#[path = "shared_folder_v2.rs"]
+pub(in crate::storage) mod v2;
 #[path = "shared_folder_checkpoint.rs"]
 mod checkpoint;
 #[path = "shared_folder_files.rs"]
@@ -103,6 +106,10 @@ fn scan_generations(
         let entry = entry.map_err(err)?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
+        // An incomplete v2 store must never be treated as an empty legacy share.
+        if name.eq_ignore_ascii_case("analiz-v2") {
+            return Err("Эта общая база требует клиента нового формата.".into());
+        }
         if recognize_floor && name.eq_ignore_ascii_case(FORMAT_FLOOR) {
             if name != FORMAT_FLOOR || !entry.file_type().map_err(err)?.is_file() {
                 return Err("Маркер формата общей базы повреждён.".into());
@@ -237,6 +244,13 @@ pub(super) fn move_write_through(source: &Path, target: &Path) -> std::io::Resul
 // Paths passed here are a canonical directory plus our own fixed leaf. Check
 // the opened handle before copying a single byte, including on Windows/SMB.
 fn open_regular(path: &Path) -> Result<File, String> {
+    open_verified_file(path, false)
+}
+
+// Private SQLite can have a persistent local analytics connection open
+// for writing. Keep no-follow and deny DELETE sharing on both paths.
+// Immutable transport files continue to deny all concurrent writers.
+fn open_verified_file(path: &Path, _local_sqlite: bool) -> Result<File, String> {
     if !fs::symlink_metadata(path)
         .map_err(err)?
         .file_type()
@@ -254,7 +268,7 @@ fn open_regular(path: &Path) -> Result<File, String> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x00200000).share_mode(1);
+        options.custom_flags(0x00200000).share_mode(if _local_sqlite { 3 } else { 1 });
     }
     let file = options.open(path).map_err(err)?;
     if !file.metadata().map_err(err)?.is_file() || opened_file_path(&file)? != path {

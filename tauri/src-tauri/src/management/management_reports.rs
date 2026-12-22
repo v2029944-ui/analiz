@@ -299,7 +299,7 @@ fn ready(
         Ok(())
     })
 }
-fn index_management_report_in(c: &Connection, id: &str, job: &ManagementJob) -> Result<(), String> {
+pub(in crate::storage) fn index_management_report_in(c: &Connection, id: &str, job: &ManagementJob) -> Result<(), String> {
     label(id)?;
     job.check()?;
     c.execute_batch(

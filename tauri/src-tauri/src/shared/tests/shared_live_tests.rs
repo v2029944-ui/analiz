@@ -1,0 +1,628 @@
+use super::*;
+use crate::storage::{AppRestoreLock, shared_runtime::{
+    Runtime, Access, PartsImportConfirmation, PartsWorkbook,
+}};
+use analiz_import_core::{LegacyOptions, TripleMapping};
+
+fn launch(root: &Path) -> (AppRestoreLock, Runtime) {
+    let personal = root.join("private");
+    let lease = AppRestoreLock::acquire_parts_only(&personal).unwrap();
+    let runtime = Runtime::with_incremental(personal, root.join("cache"), &lease).unwrap();
+    (lease, runtime)
+}
+
+fn connect(client: &Runtime, folder: &Path, create: bool) -> String {
+    client.grant_folder(folder.to_owned(), create).unwrap();
+    let s = client.connect(folder).unwrap();
+    assert!(s.available && s.report_parts && !s.pending, "{:?}", s.error);
+    s.workspace_token
+}
+
+fn amounts(r: &Runtime) -> Vec<f64> {
+    let token = r.status().unwrap().workspace_token;
+    r.execute(Some(&token), Access::Read, |store| {
+        let db = store.connect()?;
+        let mut stmt = db.prepare("SELECT amount FROM daily_report_part_rows
+            JOIN report_data_sources ON source_id=id ORDER BY day,slot,row_no").map_err(err)?;
+        let values = stmt.query_map([], |r| r.get(0)).map_err(err)?
+            .collect::<rusqlite::Result<_>>().map_err(err)?;
+        Ok(values)
+    }).unwrap()
+}
+
+fn replace(writer: &Runtime, path: &Path) {
+    let token = writer.status().unwrap().workspace_token;
+    let source = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+    let options = PartsWorkbook::Legacy { options: LegacyOptions {
+        sheet: "xl/worksheets/sheet1.xml".into(), kind: "day".into(), start: "2024-01-06".into(),
+        organizations: ["СМУ16".into(), "АВТО".into(), "ТРАК".into(), "ЦЕНТР".into()],
+        period_dates: Some(vec!["2024-01-06".into(), "2024-01-07".into()]),
+        mappings: Some((0..2).map(|i| TripleMapping {
+            header_row: 1, work_col: 3 * i + 1, count_col: 3 * i + 2, amount_col: 3 * i + 3,
+        }).collect()),
+    }};
+    tests::write_book(path, "СМУ16", 10, 130, 40);
+    let file = path.to_str().unwrap();
+    let review = writer.preview_parts_import(&token, file, &options, &source).unwrap();
+    let mut flags = PartsImportConfirmation {
+        replace_part: false, accept_other_source: true, accept_quality: true,
+    };
+    assert!(writer.apply_parts_import(&token, file, &options, &source, &review.review_token, &flags).is_err());
+    flags.replace_part = true;
+    writer.apply_parts_import(&token, file, &options, &source, &review.review_token, &flags).unwrap();
+    assert!(writer.apply_parts_import(&token, file, &options, &source, &review.review_token, &flags).is_err());
+    let after = writer.status().unwrap();
+    let token = &after.workspace_token;
+    for _ in 0..2 {
+        let repeated = writer.preview_parts_import(token, file, &options, &source).unwrap();
+        assert_eq!(repeated.changed_count, 0);
+        writer.apply_parts_import(token, file, &options, &source, &repeated.review_token, &flags).unwrap();
+        assert_eq!(writer.status().unwrap().generation, after.generation);
+    }
+}
+
+#[test]
+fn desktop_upgrade_preserves_sources_and_fences_open_legacy_writer() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = base.join("legacy");
+    let old_root = root.path().join("old");
+    let old_personal = old_root.join("private");
+    let lease = AppRestoreLock::acquire_parts_only(&old_personal).unwrap();
+    let old = Runtime::with_parts_only(old_personal, old_root.join("cache"), &lease).unwrap();
+    let token = connect(&old, &folder, false);
+    let old_source = old.parts_import_sources(&token).unwrap()[0].id.clone();
+    let generation = old.status().unwrap().generation.unwrap();
+    let profile = root.path().join("reader");
+    let (lease8, reader8) = launch(&profile);
+    connect(&reader8, &folder, false);
+    assert_eq!(amounts(&reader8), [100.,60.,40.,20.]);
+    assert!(head(&folder).is_err());
+    assert!(old.rename_parts_source(&token, generation, &old_source, "Stale").is_err());
+    let pin = reader8.status().unwrap().generation;
+    drop((reader8, lease8));
+    let (_a, writer) = launch(&root.path().join("writer"));
+    connect(&writer, &folder, false);
+    let (_b, reader) = launch(&profile);
+    assert_eq!(reader.status().unwrap().generation, pin);
+    assert_eq!(amounts(&reader), [100.,60.,40.,20.]);
+    replace(&writer, &base.join("next.xlsx"));
+    assert_eq!(amounts(&writer), [130.,60.,40.,20.]);
+    assert!(reader.sync().unwrap().available);
+    assert_eq!(amounts(&reader), [130.,60.,40.,20.]);
+    let received = live::counts();
+    assert_eq!(received.first_imports, 0);
+    assert_eq!(received.indexed, BTreeSet::from([20240106]));
+    assert_eq!(received.storage.index_writes, 1);
+    assert!(received.data_read > 0 && received.data_files_read < 10);
+    println!("DESKTOP_DELTA {}", serde_json::to_string(&received).unwrap());
+    assert_eq!(reader.status().unwrap().generation, Some(pin.unwrap()+1));
+}
+
+#[test]
+fn desktop_empty_ab_uses_fragments_immediately() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("new");
+    fs::create_dir(&folder).unwrap();
+    let (_a, writer) = launch(&root.path().join("writer"));
+    let token = connect(&writer, &folder, true);
+    assert!(head(&folder).is_err());
+    assert!(!path(&folder, 1).exists());
+    let (_b, reader) = launch(&root.path().join("reader"));
+    connect(&reader, &folder, false);
+    let old = reader.status().unwrap();
+    let id = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+    let n = old.generation.unwrap();
+    writer.rename_parts_source(&token, n, &id, "Объект 1").unwrap();
+    assert!(reader.rename_parts_source(&old.workspace_token, n, &id, "Conflict").is_err());
+    let fresh = reader.sync().unwrap();
+    assert_eq!(fresh.generation, Some(n+1));
+    assert_eq!(reader.parts_import_sources(&fresh.workspace_token).unwrap()[0].name, "Объект 1");
+}
+
+#[test]
+fn desktop_cutover_failure_resumption_and_validated_copy() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("old");
+    fs::create_dir(&base).unwrap();
+    author_tests::source(&base, 0);
+    let folder = directory(&base.join("src/legacy")).unwrap();
+    let original = path(&folder, head(&folder).unwrap());
+    let proof = migration::digest(&original).unwrap();
+    let (_a, runtime) = launch(&root.path().join("user"));
+    runtime.grant_folder(folder.clone(), false).unwrap();
+    for stage in ["space", "damaged", "verified", "ready", "renamed"] {
+        live::interrupt(stage);
+        let message = runtime.connect(&folder).err().expect("cutover must stop");
+        if stage == "space" { assert!(message.contains("Недостаточно")); }
+        if stage == "damaged" { assert!(message.contains("копи")); }
+        if stage == "ready" || stage == "verified" || stage == "renamed" {
+            assert!(message.contains(stage), "{message}");
+        }
+        assert_eq!(migration::digest(&original).unwrap(), proof);
+        assert_eq!(head(&folder).is_ok(), stage != "renamed");
+    }
+    let status = runtime.connect(&folder).unwrap();
+    assert!(status.available);
+    assert_eq!(migration::digest(&folder.join("analiz-generation-live.snapshot/preview8-original.snapshot")).unwrap(), proof);
+    assert!(amounts(&runtime).contains(&60.));
+}
+
+#[test]
+fn desktop_recovery_after_lost_ack_and_local_rollback() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("new");
+    fs::create_dir(&folder).unwrap();
+    let user = root.path().join("writer");
+    let (a, writer) = launch(&user);
+    let token = connect(&writer, &folder, true);
+    let (_b, reader) = launch(&root.path().join("reader"));
+    connect(&reader, &folder, false);
+    let id = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+    let n = writer.status().unwrap().generation.unwrap();
+    live::interrupt("lost");
+    assert!(writer.rename_parts_source(&token, n, &id, "Один").is_err());
+    drop((a, writer));
+    let (_a, writer) = launch(&user);
+    let seen = writer.status().unwrap();
+    assert!(seen.available, "{:?}", seen.error);
+    assert_eq!(seen.generation, Some(n+1));
+    live::interrupt("receive");
+    assert!(!reader.sync().unwrap().available);
+    assert_eq!(reader.sync().unwrap().generation, Some(n+1));
+    live::interrupt("before");
+    assert!(writer.rename_parts_source(&seen.workspace_token, n+1, &id, "Два").is_err());
+    let failed = writer.sync().unwrap();
+    assert!(!failed.available && failed.error.unwrap().contains("не опубликована"));
+    let current = writer.sync().unwrap();
+    assert!(current.available);
+    assert_eq!(current.generation, Some(n+1));
+    assert_eq!(writer.parts_import_sources(&current.workspace_token).unwrap()[0].name, "Один");
+}
+
+#[test]
+fn desktop_delete_and_group_change_preserve_neighbors() {
+    use crate::storage::shared_runtime::ReportIndependentEdit;
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = base.join("legacy");
+    let (lease, writer) = launch(&root.path().join("writer"));
+    let token = connect(&writer, &folder, false);
+    let (_b, reader) = launch(&root.path().join("reader"));
+    connect(&reader, &folder, false);
+    let revision = writer.execute(Some(&token), Access::Read, |s| {
+        s.prepare_management_bootstrap()?;
+        s.revision()
+    }).unwrap();
+    writer.edit_report_independent_settings(Some(&token), revision,
+        ReportIndependentEdit::CreateGroupWithMembers {
+            id: "grp".into(), name: "Работы".into(), works: vec!["Монтаж, м".into()],
+        }).unwrap();
+    let status = writer.status().unwrap();
+    let (revision, id) = writer.execute(Some(&status.workspace_token), Access::Read, |s| {
+        let db = s.connect()?;
+        let id = db.query_row("SELECT report_id FROM composed_report_days WHERE day='2024-01-06'",
+            [], |r| r.get(0)).map_err(err)?;
+        Ok((s.revision()?, id))
+    }).unwrap();
+    writer.delete_workspace_report_reviewed(&lease, Some(&status.workspace_token), revision,
+        status.generation, id, &crate::storage::ManagementJob::new()).unwrap();
+    let now = reader.sync().unwrap();
+    assert!(now.available, "{:?}", now.error);
+    assert_eq!(amounts(&reader), [40.,20.]);
+    let counts = live::counts();
+    assert_eq!(counts.storage.documents_removed, 1);
+    assert_eq!(counts.first_imports, 0);
+    reader.execute(Some(&now.workspace_token), Access::Read, |s| {
+        let snapshot = s.prepare_management_bootstrap()?;
+        assert_eq!((snapshot.reports, snapshot.groups), (1,1));
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn desktop_profile_upgrade_and_warm_reopens() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("previous");
+    tests::source(&base, 100);
+    let folder = base.join("legacy");
+    let profile = base.join("private");
+    let cache = base.join("cache");
+    let mut elapsed = Vec::new();
+    let mut overhead = 0;
+    for i in 0..=100 {
+        let start = std::time::Instant::now();
+        let lease = AppRestoreLock::acquire_parts_only(&profile).unwrap();
+        let runtime = Runtime::with_incremental(profile.clone(), cache.clone(), &lease).unwrap();
+        let state = runtime.status().unwrap();
+        assert!(state.available && state.report_parts, "{:?}", state.error);
+        let counts = live::counts();
+        if i > 0 {
+            elapsed.push(start.elapsed().as_micros());
+            assert_eq!(counts.first_imports + counts.local_commits + counts.root_commits, 0);
+            assert_eq!(counts.data_read + counts.data_written + counts.storage.full_checks, 0);
+            assert!(counts.storage.empty() && counts.records.empty());
+            assert_eq!(counts.day_indexes, 0);
+            overhead += counts.meta_read;
+        }
+        assert_eq!(amounts(&runtime), [100.,60.,40.,20.]);
+        if i == 100 {
+            assert!(runtime.sync().unwrap().available);
+            connect(&runtime, &folder, false);
+            assert_eq!(live::counts().data_read, 0);
+        }
+    }
+    elapsed.sort_unstable();
+    println!("DESKTOP_REOPEN 100 in-process us median={} p95={} receiver_metadata={overhead}",
+        elapsed[49], elapsed[94]);
+}
+
+#[test]
+fn desktop_export_previous_shared_selection() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = if std::env::var("ANALIZ_UPGRADE_FIXTURE").as_deref() == Ok("shared") {
+        let exchange = std::env::temp_dir().join("analiz-upgrade-fixture");
+        assert_eq!(directory(&exchange).unwrap(), directory(&std::env::temp_dir()).unwrap().join("analiz-upgrade-fixture"));
+        exchange.join("before")
+    } else {
+        root.path().join("before")
+    };
+    if std::env::var("ANALIZ_UPGRADE_FIXTURE").as_deref() == Ok("shared")
+        && std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted") {
+        assert_eq!(std::env::var("GITHUB_REPOSITORY").unwrap(), "v2029944-ui/analiz");
+        assert_eq!(std::env::var("GITHUB_ACTIONS").unwrap(), "true");
+        let remote = PathBuf::from(r"\\localhost\analiz-upgrade-fixture\legacy");
+        tests::source_in(&folder, remote, 100);
+    } else {
+        tests::source(&folder, 100);
+    }
+    assert!(folder.join("cache/shared-workspace.json").is_file());
+    println!("Prepared verified legacy A/B workspace for installed Preview");
+}
+
+#[test]
+fn desktop_guarded_reset_preserves_sources_and_backup() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = base.join("legacy");
+    let (_lease, writer) = launch(&root.path().join("user"));
+    let token = connect(&writer, &folder, false);
+    let ids = writer.parts_import_sources(&token).unwrap();
+    assert!(writer.preview_reset("obsolete").is_err());
+    let confirmed = writer.preview_reset(&token).unwrap();
+    let state = writer.reset_shared(&token, &confirmed).unwrap();
+    assert_eq!(state.generation, Some(confirmed.found_generation+1));
+    assert!(amounts(&writer).is_empty());
+    let next = writer.parts_import_sources(&state.workspace_token).unwrap();
+    assert_eq!(ids[0].id, next[0].id);
+    assert_eq!(ids[1].id, next[1].id);
+    assert!(writer.reset_shared(&token, &confirmed).is_err());
+    let backup = fs::read_dir(root.path().join("user/cache/f32-reset-backups"))
+        .unwrap().next().unwrap().unwrap().path().join("before-reset.sqlite3");
+    let db = Connection::open_with_flags(backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    assert_eq!(db.query_row("SELECT count(*) FROM daily_report_part_rows", [], |r| r.get::<_,i64>(0)).unwrap(), 4);
+}
+
+#[test]
+fn desktop_repair_needs_consent_and_never_activates_a_foreign_store() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = directory(&base.join("legacy")).unwrap();
+    let home = root.path().join("user");
+    let (a, client) = launch(&home);
+    connect(&client, &folder, false);
+    drop((a, client));
+    let cache = home.join("cache/shared-cache").join(hash(folder.to_string_lossy().as_bytes()));
+    let db = cache.join("local-parts-v9/reports.sqlite3");
+    let corrupt = Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+    corrupt.execute("UPDATE nodes SET value=x'01' WHERE depth=0", []).unwrap();
+    drop(corrupt);
+    let (_b, client) = launch(&home);
+    assert!(!client.status().unwrap().available);
+    client.grant(folder.clone()).unwrap();
+    assert!(client.connect(&folder).is_err());
+    client.connect_with_recovery(&folder, |_| true).unwrap();
+    assert_eq!(amounts(&client), [100.,60.,40.,20.]);
+    assert_eq!(live::counts().data_read, 0);
+    drop((client, _b));
+    let local = cache.join("local-parts-v9");
+    fs::rename(&local, cache.join("offline")).unwrap();
+    let (_c, client) = launch(&home);
+    assert!(!client.status().unwrap().available);
+    client.grant(folder.clone()).unwrap();
+    assert!(client.connect_with_recovery(&folder, |_| false).is_err());
+    assert!(!local.exists());
+    let confirmed = client.connect_with_recovery(&folder, |_| true).unwrap();
+    assert!(confirmed.available && db.is_file());
+    assert_eq!(amounts(&client), [100.,60.,40.,20.]);
+    fs::rename(&folder, base.join("original")).unwrap();
+    fs::create_dir(&folder).unwrap();
+    let (_d, other) = launch(&root.path().join("peer"));
+    connect(&other, &folder, true);
+    assert!(!client.sync().unwrap().available);
+    client.grant(folder.clone()).unwrap();
+    assert!(client.connect_with_recovery(&folder, |_| panic!("wrong identity")).is_err());
+}
+
+#[test]
+fn preview9_rename_both_contributions_requires_valid_revision_and_backup() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = base.join("legacy");
+    let (lease, writer) = launch(&root.path().join("writer"));
+    let token = connect(&writer, &folder, false);
+    let (_b, reader) = launch(&root.path().join("reader"));
+    connect(&reader, &folder, false);
+    let revision = writer.execute(Some(&token), Access::Read, |s| {
+        s.prepare_management_bootstrap()?;
+        s.revision()
+    }).unwrap();
+    let backup = root.path().canonicalize().unwrap().join("before-rename.sqlite3");
+    let names = ["Юг".into(), "Север".into(), "Запад".into(), "Восток".into()];
+    let rename = |n| writer.rename_organizations(&lease, Some(&token), n, &names, &backup,
+        &crate::storage::ManagementJob::new());
+    assert!(rename(revision-1).is_err());
+    assert!(!backup.exists());
+    rename(revision).unwrap();
+    assert!(backup.is_file());
+    assert!(reader.sync().unwrap().available);
+    assert_eq!(amounts(&reader), [100.,60.,40.,20.]);
+    let token = reader.status().unwrap().workspace_token;
+    reader.execute(Some(&token), Access::Read, |storage| {
+        assert_eq!(storage.connect()?.query_row("SELECT count(*) FROM daily_report_part_rows
+            WHERE organization IN ('Юг','Север','Запад','Восток')",[],|r| r.get::<_,usize>(0)).unwrap(),4);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
+fn preview9_verified_rebuild_preserves_unrepairable_cache() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = directory(&base.join("legacy")).unwrap();
+    let home = root.path().join("reader");
+    let (lease, client) = launch(&home);
+    connect(&client, &folder, false);
+    drop((client,lease));
+    let cache = home.join("cache/shared-cache").join(hash(folder.to_string_lossy().as_bytes()));
+    let db = cache.join("local-parts-v9/reports.sqlite3");
+    // A damaged pending operation cannot be discarded by granting recovery.
+    Connection::open(&db).unwrap().execute_batch("DROP TABLE nodes; UPDATE state SET pending=x'01'").unwrap();
+    {
+        let (_guard, damaged) = launch(&home);
+        damaged.grant(folder.clone()).unwrap();
+        assert!(damaged.connect_with_recovery(&folder, |_| true).is_err());
+        let probe = Connection::open(&db).unwrap();
+        assert_eq!(probe.query_row("SELECT hex(pending) FROM state", [], |r|r.get::<_,String>(0)).unwrap(), "01");
+        // Remove the injected fault from this synthetic fixture only.
+        probe.execute("UPDATE state SET pending=NULL", []).unwrap();
+    }
+    let (_b, client) = launch(&home);
+    assert!(!client.status().unwrap().available);
+    client.grant(folder.clone()).unwrap();
+    assert!(client.connect_with_recovery(&folder, |_| false).is_err());
+    client.connect_with_recovery(&folder, |_| true).unwrap();
+    assert_eq!(amounts(&client), [100.,60.,40.,20.]);
+    assert!(fs::read_dir(cache).unwrap().flatten().any(|f| f.file_name().to_string_lossy()
+        .starts_with("preserved-ab-") && f.path().join("original/reports.sqlite3").is_file()));
+}
+
+#[test]
+fn preview9_confirmed_xlsx_can_replace_two_identical_keys() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("new");
+    fs::create_dir(&folder).unwrap();
+    let (_lease, writer) = launch(&root.path().join("writer"));
+    connect(&writer, &folder, true);
+    let options = PartsWorkbook::Legacy { options: LegacyOptions {
+        sheet: "xl/worksheets/sheet1.xml".into(), kind: "day".into(), start: "2024-01-06".into(),
+        organizations: ["СМУ16".into(), "АВТО".into(), "ТРАК".into(), "ЦЕНТР".into()],
+        period_dates: Some(vec!["2024-01-06".into(), "2024-01-07".into()]),
+        mappings: Some((0..2).map(|i| TripleMapping {
+            header_row: 1, work_col: 3 * i + 1, count_col: 3 * i + 2, amount_col: 3 * i + 3,
+        }).collect()),
+    }};
+
+    for amount in [50,65] {
+        let path = root.path().join(format!("duplicate-{amount}.xlsx"));
+        tests::write_contribution(&path, "СМУ16", 5, amount, 20, true);
+        let file = path.to_str().unwrap();
+        let token = writer.status().unwrap().workspace_token;
+        let source = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+        let review = writer.preview_parts_import(&token, file, &options, &source).unwrap();
+        let mut flags = PartsImportConfirmation {
+            replace_part: false, accept_other_source: false, accept_quality: true,
+        };
+        if amount == 65 {
+            assert!(writer.apply_parts_import(&token,file,&options,&source,&review.review_token,&flags).is_err());
+            flags.replace_part = true;
+        }
+        writer.apply_parts_import(&token,file,&options,&source,&review.review_token,&flags).unwrap();
+    }
+    assert_eq!(amounts(&writer), [65.,65.,20.,20.]);
+}
+
+#[test]
+fn review9_only_confirmed_replacement_of_period_reaches_peer() {
+    use crate::storage::{import_apply_tests, ImportConfirmation, ImportJob};
+    use analiz_import_core::StageArea;
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("new");
+    fs::create_dir(&folder).unwrap();
+    let (_a, writer) = launch(&root.path().join("writer"));
+    connect(&writer, &folder, true);
+    let (_b, reader) = launch(&root.path().join("reader"));
+    connect(&reader, &folder, false);
+    let area = StageArea::open(root.path().join("stage")).unwrap();
+    let source = root.path().join("period.xlsx");
+    for kind in ["week", "month"] {
+        let apply = |n, allow| {
+            import_apply_tests::fixture(&source, n);
+            let start = if kind == "week" { "2024-01-01" } else { "2024-02-01" };
+            let input = import_apply_tests::prepared(&area, &source, kind, start);
+            let token = writer.status().unwrap().workspace_token;
+            writer.execute(Some(&token), Access::ManualPeriodWrite, |store| {
+                let preview = store.preview_import(&input)?;
+                let result = store.apply_import(&input, &preview, ImportConfirmation {
+                    replace_exact: allow, ..Default::default()
+                }, &ImportJob::new(), |_| {})?;
+                Ok(result)
+            })
+        };
+        assert_eq!(apply(2, false).unwrap().reports, 1);
+        let before = reader.sync().unwrap().generation;
+        assert!(apply(3, false).unwrap_err().contains("explicit confirmation"));
+        assert_eq!(reader.sync().unwrap().generation, before);
+        assert_eq!(apply(3, true).unwrap().replaced, 1);
+        let status = reader.sync().unwrap();
+        assert_eq!(status.generation, Some(before.unwrap()+1));
+        reader.execute(Some(&status.workspace_token), Access::Read, |store| {
+            let db = store.connect()?;
+            let totals: (i64,i64) = db.query_row(
+                "SELECT count(DISTINCT id), count(r.row_index) FROM reports d
+                 JOIN report_rows r ON d.id=r.report_id WHERE report_type=?1", [kind],
+                |row| Ok((row.get(0)?,row.get(1)?))).map_err(err)?;
+            assert_eq!(totals, (1,3));
+            Ok(())
+        }).unwrap();
+    }
+}
+
+#[test]
+fn preview9_source_lookup_waits_for_a_short_publication_lock() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("new");
+    fs::create_dir(&folder).unwrap();
+    let (_lease, runtime) = launch(&root.path().join("reader"));
+    let token = connect(&runtime, &folder, true);
+    let generation = runtime.status().unwrap().generation;
+    let lock = lock_publication(&directory(&folder).unwrap()).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(lock);
+    });
+    let sources = runtime.parts_import_sources(&token);
+    release.join().unwrap();
+    assert_eq!(sources.unwrap().len(), 2);
+    assert_eq!(runtime.status().unwrap().generation, generation);
+}
+
+#[test]
+fn reviewed_shared_numeric_edit_keeps_the_other_source_in_the_index() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = directory(&base.join("legacy")).unwrap();
+    let home = root.path().join("writer");
+    let (_a, writer) = launch(&home);
+    let token = connect(&writer, &folder, false);
+    let (_b, reader) = launch(&root.path().join("reader"));
+    connect(&reader, &folder, false);
+    let cache = home.join("cache/shared-cache").join(hash(folder.to_string_lossy().as_bytes()));
+    let db = cache.join("local-parts-v9/reports.sqlite3");
+    assert!(db.is_file());
+    // The workbook stores its diagnostics as JSON. The direct input uses no
+    // diagnostics. Match its representation before testing a numeric-only edit.
+    let id = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+    let rev = writer.execute(Some(&token), Access::Read, |s| s.revision()).unwrap();
+    let baseline = [parts_tests::value("Монтаж, м", Some(10.), Some(100.))];
+    let seed = crate::storage::report_parts::DayPart {
+        day: "2024-01-06", source_id: &id, file_sha256: [54;32],
+        organizations: &["СМУ16"], rows: &baseline,
+    };
+    writer.apply_shared_day_part(Some(&token), rev, &seed, true).unwrap();
+    reader.sync().unwrap();
+    assert_eq!(amounts(&reader), [100.,60.,40.,20.]);
+    Connection::open(db).unwrap().execute_batch(
+        "CREATE TRIGGER protect_other_source BEFORE DELETE ON report_rows
+         WHEN OLD.organization='АВТО' BEGIN SELECT RAISE(ABORT,'unrelated index deletion'); END;"
+    ).unwrap();
+    let revision = writer.execute(Some(&token), Access::Read, |s| s.revision()).unwrap();
+    let rows = [parts_tests::value("Монтаж, м",Some(10.),Some(130.))];
+    let part = crate::storage::report_parts::DayPart {
+        day: "2024-01-06", source_id: &id, file_sha256: [55;32],
+        organizations: &["СМУ16"], rows: &rows,
+    };
+    assert!(writer.apply_shared_day_part(Some(&token), revision + 1, &part, true).is_err());
+    assert_eq!(amounts(&writer), [100.,60.,40.,20.]);
+    writer.apply_shared_day_part(Some(&token), revision, &part, true).unwrap();
+    reader.sync().unwrap();
+    for client in [&writer,&reader] {
+        assert_eq!(amounts(client), [130.,60.,40.,20.]);
+        let token = client.status().unwrap().workspace_token;
+        client.execute(Some(&token), Access::Read, |s| {
+            let db = s.connect()?;
+            assert_eq!(parts_tests::amount(&db,"2024-01-06"),190.);
+            assert_eq!(parts_tests::amount(&db,"2024-01-07"),60.);
+            Ok(())
+        }).unwrap();
+    }
+}
+
+#[test]
+fn reviewed_swap_with_duplicate_work_keys_preserves_each_occurrence_and_backup() {
+    use crate::storage::report_parts::{DayPart,PartRow};
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = base.join("legacy");
+    let home = root.path().join("writer");
+    let (lease, writer) = launch(&home);
+    let token = connect(&writer, &folder, false);
+    let (_b, reader) = launch(&root.path().join("reader"));
+    connect(&reader, &folder, false);
+    let id = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+    let row = |organization,amount| PartRow {
+        organization, work:"Сборка", count:Some(1.), amount:Some(amount),
+    };
+    let part = DayPart {
+        day:"2024-01-06", source_id:&id, file_sha256:[76;32],
+        organizations:&["СМУ16","АВТО"],
+        rows:&[row("СМУ16",1.),row("СМУ16",2.),row("АВТО",3.),row("АВТО",4.)],
+    };
+    let rev = writer.execute(Some(&token), Access::Read, |s| s.revision()).unwrap();
+    writer.apply_shared_day_part(Some(&token),rev,&part,true).unwrap();
+    let token = writer.status().unwrap().workspace_token;
+    let revision = writer.execute(Some(&token), Access::Read, |s| {
+        s.prepare_management_bootstrap()?;
+        s.revision()
+    }).unwrap();
+    let backup = root.path().canonicalize().unwrap().join("before-swap.sqlite3");
+    let names = ["АВТО".into(),"СМУ16".into(),"ТРАК".into(),"ЦЕНТР".into()];
+    let rename = |n| writer.rename_organizations(&lease,Some(&token),n,&names,&backup,
+        &crate::storage::ManagementJob::new());
+    let before = reader.sync().unwrap().generation;
+    assert!(rename(revision-1).is_err());
+    assert!(!backup.exists());
+    assert_eq!(reader.sync().unwrap().generation,before);
+    rename(revision).unwrap();
+    assert_eq!(reader.sync().unwrap().generation,Some(before.unwrap()+1));
+    let verify = |db:&Connection,a:&str,b:&str| {
+        let mut stmt = db.prepare("SELECT organization,amount FROM daily_report_part_rows
+            JOIN report_data_sources ON id=source_id ORDER BY day,slot,row_no").unwrap();
+        let data = stmt.query_map([], |r|Ok((r.get::<_,String>(0)?,r.get::<_,f64>(1)?))).unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert_eq!(data,[(a.into(),1.),(a.into(),2.),(b.into(),3.),(b.into(),4.),
+                         (b.into(),60.),(a.into(),40.),(b.into(),20.)]);
+    };
+    assert!(backup.is_file());
+    verify(&Connection::open_with_flags(&backup,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap(),"СМУ16","АВТО");
+    drop((writer,lease));
+    let (_next,reopened) = launch(&home);
+    for client in [&reopened,&reader] {
+        let token = client.status().unwrap().workspace_token;
+        client.execute(Some(&token),Access::Read,|s| {
+            let db=s.connect()?;
+            verify(&db,"АВТО","СМУ16");
+            assert_eq!(parts_tests::amount(&db,"2024-01-06"),70.);
+            assert_eq!(parts_tests::amount(&db,"2024-01-07"),60.);
+            Ok(())
+        }).unwrap();
+    }
+}

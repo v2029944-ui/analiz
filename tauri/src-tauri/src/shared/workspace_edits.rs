@@ -67,8 +67,8 @@ impl Runtime {
                 lease.rename_personal_ab_organizations(store, expected, names, destination, job)
             });
         }
-        self.execute_inner(workspace, Access::Write, true, |store| {
-            store.unified_rename_organizations(expected, names, destination, job)
+        self.execute_prepared(workspace, Access::Write, PartsWrite::RenameOrganizations, |store| {
+            Ok((store.unified_rename_organizations(expected, names, destination, job)?, None))
         })
     }
 
@@ -548,12 +548,14 @@ impl Runtime {
         if direction == TransferDirection::ToPersonal {
             return copy(&checkout.storage);
         }
-        let mut candidate = checkout.fork(&self.cache_dir(&state)?)?;
+        let mut candidate = self.fork_for_change(&state, checkout)?;
         candidate.storage.inherit_folder_import(&checkout.storage);
         let receipt = copy(&candidate.storage)?;
         state.selection.config = Some(candidate.storage.local_config()?);
         self.save_selection(&state.selection)?;
-        self.publish_candidate(&mut state, candidate)?;
+        self.publish_candidate_with_reserve(&mut state, candidate, None, ChangeReview {
+            replace: true, ..Default::default()
+        })?;
         Ok(receipt)
     }
 }

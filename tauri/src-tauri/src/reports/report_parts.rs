@@ -1,6 +1,6 @@
 //! F-32 schema and projection for verified private checkouts.
 //! Shared updates enter through the dedicated runtime command.
-use super::{analytics, default_settings, err, labels, read_model, valid_date};
+use super::{default_settings, err, labels, read_model, valid_date, Storage};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -161,7 +161,7 @@ fn create_quality_table(tx: &Transaction<'_>) -> Result<(), String> {
         .map_err(err)
 }
 
-fn begin_write(conn: &mut Connection, revision: i64) -> Result<Transaction<'_>, String> {
+pub(super) fn begin_write(conn: &mut Connection, revision: i64) -> Result<Transaction<'_>, String> {
     // Foreign-key enforcement is connection-local, including after restart.
     conn.pragma_update(None, "foreign_keys", true)
         .map_err(err)?;
@@ -316,9 +316,9 @@ pub(super) fn apply_day_part_with_rows(
     Ok(change)
 }
 
-fn part_content_hash(
+pub(super) fn part_content_hash(
     organizations: &BTreeSet<&str>,
-    visit_rows: impl Fn(&mut dyn FnMut(PartRow<'_>) -> Result<(), String>) -> Result<(), String>,
+    visit_rows: impl FnOnce(&mut dyn FnMut(PartRow<'_>) -> Result<(), String>) -> Result<(), String>,
 ) -> Result<[u8; 32], String> {
     // Match the existing fingerprint of (organizations, rows) while streaming
     // the rows of a prepared Excel report from disk.
@@ -381,6 +381,113 @@ pub(super) fn apply_day_part_in_transaction(
     replace_legacy: Option<&str>,
     visit_rows: impl Fn(&mut dyn FnMut(PartRow<'_>) -> Result<(), String>) -> Result<(), String>,
 ) -> Result<PartChange, String> {
+    apply_checked_part(tx, part, confirm_other_source, issues, replace_legacy, false, visit_rows)
+}
+
+// Capture only a small set of edits while the incoming rows are hashed.
+// A structural replacement always follows the normal rebuild path.
+struct NumericPatch {
+    positions: Vec<(usize, Option<f64>, Option<f64>)>,
+}
+
+fn compare_part(
+    tx: &Transaction<'_>, part: &DayPart<'_>, orgs: &BTreeSet<&str>,
+    visit_rows: impl Fn(&mut dyn FnMut(PartRow<'_>) -> Result<(), String>) -> Result<(), String>,
+) -> Result<([u8; 32], Option<NumericPatch>), String> {
+    let mut stmt = tx.prepare_cached(
+        "SELECT row_no,organization,work,count,amount FROM daily_report_part_rows
+         WHERE day=?1 AND source_id=?2 ORDER BY row_no",
+    ).map_err(err)?;
+    let mut current = stmt.query(params![part.day, part.source_id]).map_err(err)?;
+    let mut patch = NumericPatch { positions: Vec::new() };
+    let mut same_shape = true;
+    let mut ordinal = 0usize;
+    let hash = part_content_hash(orgs, |visit| {
+        visit_rows(&mut |row| {
+            visit(row)?;
+            if same_shape {
+                if let Some(old) = current.next().map_err(err)? {
+                    let count: Option<f64> = old.get(3).map_err(err)?;
+                    let amount: Option<f64> = old.get(4).map_err(err)?;
+                    same_shape = old.get::<_, usize>(0).map_err(err)? == ordinal
+                        && old.get_ref(1).map_err(err)?.as_str().map_err(err)? == row.organization
+                        && old.get_ref(2).map_err(err)?.as_str().map_err(err)? == row.work
+                        && count.is_some() == row.count.is_some()
+                        && amount.is_some() == row.amount.is_some();
+                    if same_shape && (count != row.count || amount != row.amount) {
+                        patch.positions.push((ordinal, row.count, row.amount));
+                        same_shape = patch.positions.len() <= 64;
+                    }
+                } else {
+                    same_shape = false;
+                }
+            }
+            ordinal += 1;
+            Ok(())
+        })
+    })?;
+    let numeric = same_shape && !patch.positions.is_empty() && current.next().map_err(err)?.is_none();
+    Ok((hash, numeric.then_some(patch)))
+}
+
+impl NumericPatch {
+    fn apply(
+        self, tx: &Transaction<'_>, part: &DayPart<'_>, digest: &[u8; 32],
+        id: &str, staged: bool,
+    ) -> Result<(), String> {
+        let key = params![part.day, part.source_id];
+        if tx.execute("UPDATE daily_report_parts SET file_sha256=?3,content_sha256=?4
+                       WHERE day=?1 AND source_id=?2",
+                      params![part.day, part.source_id, part.file_sha256, digest]).map_err(err)? != 1 {
+            return Err("Missing numeric contribution".into());
+        }
+        let mut update = tx.prepare_cached("UPDATE daily_report_part_rows SET count=?4,amount=?5
+            WHERE day=?1 AND source_id=?2 AND row_no=?3").map_err(err)?;
+        for (n, count, amount) in &self.positions {
+            if update.execute(params![part.day, part.source_id, n, count, amount]).map_err(err)? != 1 {
+                return Err("Missing numeric position".into());
+            }
+        }
+        if !staged {
+            return rebuild_daily_report(tx, part.day, id);
+        }
+        // The incremental checkout has a guarded update trigger. This is
+        // restricted to a rollback-only reviewed workbook transaction.
+        let offset: usize = tx.query_row(
+            "SELECT count(*) FROM daily_report_part_rows r
+             INNER JOIN report_data_sources s ON r.source_id=s.id
+             WHERE r.day=?1 AND s.slot<(SELECT slot FROM report_data_sources WHERE id=?2)",
+            key, |r| r.get(0),
+        ).map_err(err)?;
+        let json = checked_day_json(tx, part.day, id)?;
+        tx.execute("INSERT INTO v2_document_write VALUES(1,?1)", [id]).map_err(err)?;
+        if tx.execute("UPDATE reports SET json=?1 WHERE id=?2 AND report_type='day'
+            AND period_start=?3 AND period_end=?3 AND source_name IS NULL",
+            params![json.as_bytes(), id, part.day]).map_err(err)? != 1
+            || tx.execute("DELETE FROM v2_document_write WHERE report_id=?1", [id]).map_err(err)? != 1
+            || tx.execute("UPDATE storage_revision SET revision=revision+1 WHERE singleton=1", []).map_err(err)? != 1
+        {
+            return Err("Missing checked report".into());
+        }
+        let (_, examined, _) = Storage::index_composed_day(tx, id, part.day, &json, |n| {
+            n >= offset && self.positions.binary_search_by_key(&(n - offset), |p| p.0).is_ok()
+        })?;
+        if examined != self.positions.len() {
+            return Err("Missing numeric index position".into());
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn apply_checked_part(
+    tx: &Transaction<'_>,
+    part: &DayPart<'_>,
+    confirm_other_source: bool,
+    issues: Option<&str>,
+    replace_legacy: Option<&str>,
+    staged: bool,
+    visit_rows: impl Fn(&mut dyn FnMut(PartRow<'_>) -> Result<(), String>) -> Result<(), String>,
+) -> Result<PartChange, String> {
     if !valid_date(part.day) || part.day.starts_with("0000-") {
         return Err("Укажите точную дату дневного отчёта.".into());
     }
@@ -388,7 +495,7 @@ pub(super) fn apply_day_part_in_transaction(
     if organizations.is_empty() || organizations.len() != part.organizations.len() {
         return Err("Некорректное покрытие подразделений в части отчёта.".into());
     }
-    let content_sha256 = part_content_hash(&organizations, &visit_rows)?;
+    let (content_sha256, patch) = compare_part(tx, part, &organizations, &visit_rows)?;
 
     let source: bool = tx
         .query_row(
@@ -467,6 +574,23 @@ pub(super) fn apply_day_part_in_transaction(
              RETURNING report_id", [part.day], |row| row.get(0),
         ).map_err(err)?,
     };
+    if let Some(patch) = patch {
+        let mut scope = tx.prepare_cached(
+            "SELECT organization FROM daily_report_part_organizations
+             WHERE day=?1 AND source_id=?2 ORDER BY organization",
+        ).map_err(err)?;
+        let prior = scope.query_map(params![part.day, part.source_id], |r| r.get::<_, String>(0))
+            .map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+        let same_quality: bool = tx.query_row(
+            "SELECT (SELECT issues FROM daily_report_part_quality
+                     WHERE day=?1 AND source_id=?2) IS ?3",
+            params![part.day, part.source_id, issues], |r| r.get(0),
+        ).map_err(err)?;
+        if same_quality && prior.iter().map(String::as_str).eq(organizations.iter().copied()) {
+            patch.apply(tx, part, &content_sha256, &report_id, staged)?;
+            return Ok(PartChange::Published);
+        }
+    }
     tx.execute(
         "DELETE FROM daily_report_parts WHERE day=?1 AND source_id=?2",
         params![part.day, part.source_id],
@@ -651,7 +775,28 @@ pub(super) fn rename_part_organizations(
     Ok(())
 }
 
-fn rebuild_daily_report(tx: &Transaction<'_>, day: &str, report_id: &str) -> Result<(), String> {
+pub(super) fn rebuild_daily_report(tx: &Transaction<'_>, day: &str, report_id: &str) -> Result<(), String> {
+    let json = checked_day_json(tx, day, report_id)?;
+    // The streaming indexer used to compare JSON metadata with the persisted
+    // header. Preserve that check even when parsing the generated string directly.
+    let saved = tx.execute(
+        "INSERT INTO reports(id,report_type,period_start,period_end,json)
+         VALUES(?1,'day',?2,?2,?3) ON CONFLICT(id) DO UPDATE SET json=excluded.json
+         WHERE reports.report_type=excluded.report_type
+           AND reports.period_start=excluded.period_start AND reports.period_end=excluded.period_end",
+        params![report_id, day, json.as_bytes()],
+    )
+    .map_err(err)?;
+    if saved != 1 {
+        return Err("JSON metadata differs from columns".into());
+    }
+    Storage::index_composed_day(tx, report_id, day, &json, |_| true)?;
+    Ok(())
+}
+
+pub(super) fn checked_day_json(
+    tx: &Transaction<'_>, day: &str, report_id: &str,
+) -> Result<String, String> {
     // Check both the full total and each covered organization's total for overflow.
     let mut totals = tx
         .prepare(
@@ -676,17 +821,7 @@ fn rebuild_daily_report(tx: &Transaction<'_>, day: &str, report_id: &str) -> Res
     }
     // Preserve row multiplicity and each amount/count pair. The ordinary
     // analytical index then applies the same grouping and partial-amount rules.
-    let json = daily_report_json(tx, day, report_id)?;
-    tx.execute(
-        "INSERT INTO reports(id,report_type,period_start,period_end,json)
-         VALUES(?1,'day',?2,?2,?3) ON CONFLICT(id) DO UPDATE SET json=excluded.json",
-        params![report_id, day, json.as_bytes()],
-    )
-    .map_err(err)?;
-    if !analytics::index_analysis_report_in(tx, report_id, || Ok(()))? {
-        return Err("Не удалось построить индекс составного отчёта.".into());
-    }
-    Ok(())
+    daily_report_json(tx, day, report_id)
 }
 
 pub(super) fn daily_report_json(

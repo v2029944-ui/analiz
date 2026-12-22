@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+import preview_k20
 from shared_period_controls import choose_data, common_period
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -118,6 +119,18 @@ window.__TAURI__.core.invoke=async (name,args={})=>{
  }
  if(name==='native_daily_analysis_compare'){
   const req=args.request;
+  if(f.k20 && req.current.from===f.k20 && req.current.to===f.k20){
+   const base={count:2,amount:16,average:8};
+   const current={count:4,amount:20,average:10,partial_average_quantity:2,summary_average:5};
+   const period={org:'Север',complete:true,periods:1,missing:0,available_reports:1,priced_rows:1,amount_share:100};
+   const before=calendarFixture.metrics({...period,total:base,available_total:base,report_rows:1});
+   const after=calendarFixture.metrics({...period,total:{count:4,amount:null,average:null},
+    available_total:current,report_rows:2,amount_missing_rows:true});
+   const change={amount:measure(16,20),count:measure(2,4),average:measure(8,10)};
+   return {summary:{before,after,...change},organization_ranges:{before:[before],after:[after]},
+    divisions:[{organization:'Север',before:base,after:after.total,...change}],
+    amount_leaders:{up:[],down:[]},count_leaders:{up:[],down:[]}};
+  }
   if(req.data.source_id==='a'&&f.holdA){
    f.holdA=false;
    await new Promise(resolve=>{f.held=resolve;});
@@ -386,6 +399,78 @@ def _check_late_summary_and_trend(page, metric):
         """)
 
 
+def _check_summary_print_date(page):
+    page.emulate_media(media="print")
+    try:
+        page.evaluate("window.dispatchEvent(new Event('beforeprint'))")
+        report = page.locator("#referencePrintDocument")
+        expect(report.locator(".print-organizations")).to_contain_text("Итого")
+        date = report.locator("p").filter(has_text="Дата подготовки:")
+        expect(date).to_have_count(1)
+        expect(date).to_be_visible()
+        expect(date).to_have_css("break-before", "avoid")
+    finally:
+        page.evaluate("window.dispatchEvent(new Event('afterprint'))")
+        page.emulate_media(media="screen")
+
+
+def _check_k20_pdf(page, directory):
+    # This suite substitutes IPC, not the print layout or the generated PDF.
+    if not shutil.which("pdftotext"):
+        raise RuntimeError("K20 PDF verification requires pdftotext")
+    page.evaluate("""async suffix => {
+        const day = dailyFixture.k20 = dailyFixture.year + suffix;
+        await referenceFilters.setMetric('amount');
+        await referenceFilters.openImportedPeriod({kind:'day', from:day, to:day});
+    }""", preview_k20.DAYS[2][4:])
+    path = directory / "k20.pdf"
+    preview_k20.check_view(page, "Север", pdf=path)
+    raw = subprocess.check_output(
+        ["pdftotext", "-enc", "UTF-8", "-layout", str(path), "-"],
+        text=True,
+        encoding="utf-8",
+    )
+    text = " ".join(raw.split())
+    assert "Сводка выполненных работ" in text and "Скачать CSV" not in text, raw
+    assert preview_k20.PAIRED_TEXT in text and preview_k20.KNOWN_TEXT in text, raw
+    assert "8,00 10,00 +2,00 +25,0%" in text, raw
+    # Require a distinct division and footer line, even across page breaks.
+    rows = [
+        " ".join(line.split()) for line in raw.splitlines() if "100,0%" in line.split()
+    ]
+    assert len(rows) == 2 and rows[0].startswith("Север ") and rows[1].startswith("Итого "), rows
+    assert all(row.endswith("20,00 4 100,0% 10,00 +4,00") for row in rows), rows
+    print("Renderer K20 PDF: 8 -> 10 (+25%), known 5, division and footer 10")
+
+
+def _check_k20_csv_choice(page):
+    # The synthetic picker lets the renderer finish two saves. File contents
+    # are checked separately by the installed client's real Rust writer.
+    button = page.locator("#s1 .data-card .card-heading button")
+    choice = page.locator("#summaryPairedCsv")
+    button.press("Tab")
+    expect(choice).to_be_focused()
+    choice.press("Space")
+    expect(choice).to_be_checked()
+    choice.press("Shift+Tab")
+    for count in (1, 2):
+        expect(button).to_be_focused()
+        page.keyboard.press("Enter")
+        page.wait_for_function(
+            "n => dailyFixture.calls.filter(c => c.name === 'native_daily_summary_csv').length >= n",
+            arg=count,
+        )
+        expect(button).to_be_enabled()
+        expect(button).to_be_focused()
+        expect(choice).not_to_be_checked()
+        expect(page.locator("#summaryCsvExplanation")).to_contain_text("прежний CSV")
+    choices = page.evaluate("""() => dailyFixture.calls
+        .filter(c => c.name === 'native_daily_summary_csv')
+        .map(({args}) => [args.pairedAverages ?? null, args.request.scope.current.from])""")
+    day = page.evaluate("dailyFixture.k20")
+    assert choices == [[True, day], [None, day]], choices
+
+
 def _check_summary_exports(page, metric):
     page.evaluate(
         "name=>{dailyFixture.b=name;return unifiedUI.refreshWorkspace()}", RENAMED
@@ -407,6 +492,7 @@ def _check_summary_exports(page, metric):
         expect(active_tab).to_be_focused()
     page.wait_for_function("dailyFixture.prints.at(-1)?.text.includes('60,00')")
     assert RENAMED in page.evaluate("dailyFixture.prints.at(-1).text")
+    _check_summary_print_date(page)
     choice = page.locator("#summaryPairedCsv")
     explanation = page.locator("#summaryCsvExplanation")
     expect(explanation).to_contain_text("прежний CSV")
@@ -998,6 +1084,10 @@ def run():
 
         with closing(_open_page(browser, web, "parts")) as page:
             _check_daily_summary(page)
+
+        with closing(_open_page(browser, web, "personal-parts")) as page:
+            _check_k20_pdf(page, web)
+            _check_k20_csv_choice(page)
 
         with closing(_open_page(browser, web, "parts")) as page:
             first, second = _check_structure(page)

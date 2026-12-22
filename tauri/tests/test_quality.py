@@ -1,7 +1,8 @@
-"""Negative controls for the visual and performance gates."""
+"""Negative controls for the visual, performance and coverage gates."""
 
 import base64
 import json
+import subprocess
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -15,6 +16,47 @@ from playwright.sync_api import sync_playwright
 from quality_performance import READY, shift_period, summarize
 from quality_pixels import SHOTS, compare
 from reference_history_scroll import check_history_wheel
+from tools import qa_rust_coverage
+
+
+class ProfileMerge(unittest.TestCase):
+    def test_all_profiles_reach_llvm_even_above_windows_command_limit(self):
+        with tempfile.TemporaryDirectory(prefix="coverage space ") as tmp:
+            raw = Path(tmp) / "raw"
+            raw.mkdir()
+            for i in range(480):
+                (raw / f"12345678901234567890_0-{1000+i}.profraw").touch()
+            expected = sorted(raw.glob("*.profraw"))
+            self.assertGreater(len(subprocess.list2cmdline(expected)), 32767)
+            (raw / "ignored.txt").touch()
+            (raw.parent / "build.profraw").touch()
+            merged = raw.parent / "tests.profdata"
+            with patch.object(qa_rust_coverage, "tool", return_value="llvm-profdata"), patch.object(
+                qa_rust_coverage.subprocess, "run"
+            ) as run:
+                qa_rust_coverage.merge_profiles(raw, merged)
+                run.assert_called_once()
+                argv = run.call_args.args[0]
+                self.assertTrue(run.call_args.kwargs["check"])
+                self.assertEqual(run.call_args.kwargs["cwd"], raw)
+                self.assertLess(len(subprocess.list2cmdline(argv)), 32767)
+                self.assertEqual(argv[:5], ["llvm-profdata", "merge", "-sparse", "-o", merged])
+                listing = Path(argv[argv.index("-f") + 1])
+                names = listing.read_text(encoding="utf-8").splitlines()
+                self.assertEqual([raw / name for name in names], expected)
+
+    def test_empty_profiles_and_merge_errors_fail_the_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "raw"
+            raw.mkdir()
+            merged = raw.parent / "tests.profdata"
+            with self.assertRaisesRegex(RuntimeError, "No test profiles"):
+                qa_rust_coverage.merge_profiles(raw, merged)
+            (raw / "1-1.profraw").touch()
+            with patch.object(qa_rust_coverage, "tool", return_value="llvm-profdata"), patch.object(
+                qa_rust_coverage.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "merge")
+            ), self.assertRaises(subprocess.CalledProcessError):
+                qa_rust_coverage.merge_profiles(raw, merged)
 
 
 class Measurements(unittest.TestCase):

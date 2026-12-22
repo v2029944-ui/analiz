@@ -55,9 +55,17 @@ jobs:
         run: |
           $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP/preview-coverage"
           $crates = if ('${{ matrix.lane }}' -eq 'coverage_app') { 'import-core', 'src-tauri' } else { 'storage-core' }
+          $checkout = git rev-parse HEAD
+          if ($LASTEXITCODE -or $checkout -cne $env:GITHUB_SHA) { throw 'Unexpected coverage checkout' }
           foreach ($crate in $crates) {
-            python tools/qa_rust_coverage.py $crate coverage-results | Tee-Object -FilePath "$env:RUNNER_TEMP/$crate.log"
+            $log = "$env:RUNNER_TEMP/$crate.log"
+            $report = "coverage-results/$crate/coverage.json"
+            if ((Test-Path -LiteralPath $log) -or (Test-Path -LiteralPath $report)) { throw "Stale coverage for $crate" }
+            python tools/qa_rust_coverage.py $crate coverage-results | Tee-Object -FilePath $log
             if ($LASTEXITCODE) { throw "Coverage failed for $crate" }
+            $digest = (Get-FileHash -LiteralPath $log -Algorithm SHA256).Hash
+            $coverage = (Get-FileHash -LiteralPath $report -Algorithm SHA256).Hash
+            "$crate=$checkout|$env:GITHUB_RUN_ID|$env:GITHUB_RUN_ATTEMPT|${{ matrix.lane }}|$crate|all|$LASTEXITCODE|$digest|$coverage" >> $env:GITHUB_OUTPUT
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         id: reports
@@ -155,6 +163,18 @@ jobs:
           if ($proc.ExitCode) { throw "NSIS returned $($proc.ExitCode)" }
           python tauri/tests/preview_webview.py "$dest\analiz-rabot-preview.exe"
           if ($LASTEXITCODE) { throw "Installed Preview checks failed" }
+      - name: Check two isolated profiles over disposable SMB and 100 restarts each
+        id: generation
+        run: |
+          python tauri/tests/preview_generation.py "$env:RUNNER_TEMP\preview-ui\analiz-rabot-preview.exe" "$env:RUNNER_TEMP\generation-samples.json"
+          if ($LASTEXITCODE) { throw 'Installed generation clients failed' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: samples
+        with:
+          name: Preview-SMB-restarts
+          path: ${{ runner.temp }}/generation-samples.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Require successful steps and fresh evidence
         id: verified
         env:
