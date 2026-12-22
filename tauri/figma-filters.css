@@ -312,16 +312,45 @@
     outline:2px solid var(--text);outline-offset:2px;
   }
   #refRoot .period-calendar .cal-grid button:not([aria-pressed=true]) {color:var(--text)}
-  #refRoot .period-calendar .cal-grid button.adjacent:not([aria-pressed=true]) {
-    color:color-mix(in srgb,var(--text) 25%,var(--muted));
-  }
   #refRoot .period-calendar .cal-grid button[aria-pressed=true] {
     background:var(--accent-fill);color:var(--on-accent);font-weight:700;
+  }
+  /* Keep the month boundary visible even across an uninterrupted selection.
+     Neutral digits, a second surface and the selection rails are independent. */
+  #refRoot .period-calendar .cal-grid {
+    --other-month-ink:#9ea3a9;--other-month-surface:#0e1217;
+    --other-month-picked:color-mix(in srgb,var(--accent-fill) 15%,#141a20);
+    --month-edge:var(--accent-fill);
+  }
+  #refRoot[data-theme=light] .period-calendar .cal-grid {
+    --other-month-ink:#626468;--other-month-surface:#e6e9ed;
+    --other-month-picked:color-mix(in srgb,var(--accent-fill) 10%,white);
+  }
+  #refRoot[data-theme=light][data-palette=industrial] .period-calendar .cal-grid {--month-edge:#866800}
+  #refRoot .period-calendar .cal-grid button.adjacent {
+    color:var(--other-month-ink);background:var(--other-month-surface);
+  }
+  #refRoot .period-calendar .cal-grid button.adjacent[aria-pressed=true] {
+    background:var(--other-month-picked);border:solid var(--month-edge);border-width:3px 0;
+  }
+  #refRoot .period-calendar .cal-grid button.adjacent[aria-pressed=true]:is(:nth-child(7n+1),:not([aria-pressed=true] + *)) {border-inline-start-width:3px}
+  #refRoot .period-calendar .cal-grid button.adjacent[aria-pressed=true]:is(:nth-child(7n),:not(:has(+[aria-pressed=true]))) {border-inline-end-width:3px}
+  #refRoot .period-calendar .cal-grid[data-mode=days] button:disabled {
+    cursor:not-allowed;text-decoration:line-through;opacity:.5;
   }
   #refRoot .period-calendar .cal-grid button:enabled:hover {box-shadow:inset 0 0 0 1px currentColor}
   #refRoot .period-calendar .cal-grid button:focus-visible {outline:2px solid currentColor;outline-offset:-3px}
 }
 @media (forced-colors:active) {
+  #refRoot .period-calendar .cal-grid button.adjacent {text-decoration:underline dotted;text-underline-offset:3px}
+  #refRoot .period-calendar .cal-grid button[aria-pressed=true] {
+    forced-color-adjust:none;background:Highlight;color:HighlightText;
+  }
+  #refRoot .period-calendar .cal-grid button:disabled {
+    color:GrayText;background:Canvas;opacity:1;text-decoration:line-through;
+  }
+  #refRoot .period-calendar .cal-grid button:enabled:hover {outline:1px dashed currentColor;outline-offset:-2px}
+  #refRoot .period-calendar .cal-grid button:focus-visible {outline:2px solid currentColor;outline-offset:-3px}
   /* Keep the folder silhouette in system colors, including high contrast. */
   #refRoot #sheet .work-group-option::before {forced-color-adjust:none;background:CanvasText}
   #refRoot #refNative input[type=checkbox]:not([role=switch],.desktop-switch,.multi-choice input) {appearance:auto}

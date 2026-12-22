@@ -9,6 +9,38 @@ import test_period_dynamics_browser as browser
 from playwright.sync_api import expect
 
 
+def calendar_colors(dialog, selected):
+    """Compare effective sRGB colours, including transparent button surfaces."""
+    return dialog.evaluate("""(dialog,pressed)=>{
+      const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+      function rgb(layers){
+        ctx.clearRect(0,0,1,1);
+        for(const color of layers){ctx.fillStyle=color;ctx.fillRect(0,0,1,1);}
+        const [r,g,b,a]=ctx.getImageData(0,0,1,1).data;
+        if(a!==255)throw Error('Unresolved calendar background');
+        return [r,g,b];
+      }
+      function lum(values){
+        const [r,g,b]=values.map(n=>n/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4);
+        return .2126*r+.7152*g+.0722*b;
+      }
+      function ratio(a,b){
+        const x=lum(a)+.05,y=lum(b)+.05;
+        return Math.max(x/y,y/x);
+      }
+      function read(selector){
+        const cell=dialog.querySelector('.cal-grid button'+selector+':enabled[aria-pressed='+pressed+']');
+        const layers=[];
+        for(let n=cell;n;n=n.parentElement)layers.unshift(getComputedStyle(n).backgroundColor);
+        const style=getComputedStyle(cell),text=rgb([style.color]),bg=rgb(layers);
+        if(style.opacity!=='1')throw Error('Disabled styling on selectable dates');
+        return {text,bg,contrast:ratio(text,bg)};
+      }
+      const main=read(':not(.adjacent)'),other=read('.adjacent');
+      return {main,other,text:ratio(main.text,other.text),background:ratio(main.bg,other.bg)};
+    }""", selected)
+
+
 class WorkspaceContract(unittest.TestCase):
     setUpClass = classmethod(browser.PeriodDynamics.setUpClass.__func__)
     serve = browser.PeriodDynamics.serve
@@ -652,6 +684,79 @@ class Workspace(unittest.TestCase):
                     page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 )
 
+    def assert_calendar_colors(self, dialog, selected, context):
+        values = calendar_colors(dialog, selected)
+        detail = (context, selected, values)
+        # Readability is measured against each cell's own surface. Separate
+        # product thresholds compare month to month, not text against a fill.
+        for key in ("main", "other"):
+            self.assertGreaterEqual(values[key]["contrast"], 4.5, detail)
+        self.assertGreaterEqual(values["text"], 2.0, detail)
+        self.assertGreaterEqual(values["background"], 1.12, detail)
+        gray = values["other"]["text"]
+        self.assertLessEqual(max(gray) - min(gray), 12, detail)
+
+    def test_calendar_month_break_in_week_range_and_keyboard_selection(self):
+        self.open()
+        page = self.page
+        page.emulate_media(reduced_motion="reduce")
+        fold = page.locator("#reportShell .filter-fold")
+        fold.locator("summary").click()
+        trigger = fold.locator(".date-field-trigger").last
+        dialog = page.locator(".period-calendar[open]")
+        page.mouse.move(0, 0)
+        for mode in ("week", "range", "day"):
+            trigger.evaluate("""(anchor,mode)=>{
+              window.calendarAction=null;
+              const apply=(a,b)=>{window.calendarAction=[a,b]};
+              referenceCalendar.open({title:'Период',anchor,initial:'2024-02-02',
+                unit:mode==='week'?'week':'day',apply,
+                range:mode==='range'?{from:'2024-01-31',to:'2024-02-04',apply}:null,
+                allowed:{has:stamp=>stamp!=='2024-01-29'&&stamp!=='2024-02-15'}});
+            }""", mode)
+            outside = dialog.locator('[data-stamp="2024-01-31"]')
+            blocked = dialog.locator('[data-stamp="2024-01-29"]')
+            expect(blocked).to_be_disabled()
+            expect(outside).to_be_enabled()
+            expect(dialog.locator('[data-stamp="2024-02-29"]')).to_be_enabled()
+            if mode != "day":
+                expect(outside).to_have_attribute("aria-pressed", "true")
+                for theme in ("light", "dark"):
+                    for palette in ("minimal", "glass", "neon", "paper", "corporate", "industrial"):
+                        page.evaluate("""([theme,palette])=>{
+                            for(const root of [document.documentElement,refRoot])
+                              Object.assign(root.dataset,{theme,palette,design:palette});
+                        }""", [theme, palette])
+                        self.assert_calendar_colors(dialog, True, (mode, theme, palette))
+                        self.assertTrue(outside.evaluate("""el=>
+                            parseFloat(getComputedStyle(el).borderTopWidth)>=2 &&
+                            parseFloat(getComputedStyle(el).borderBottomWidth)>=2"""))
+            outside.hover()
+            self.assertTrue(outside.evaluate("e=>getComputedStyle(e).boxShadow!=='none'"))
+            dialog.locator('[data-stamp="2024-02-01"]').focus()
+            page.keyboard.press("ArrowLeft")
+            expect(outside).to_be_focused()
+            self.assertTrue(outside.evaluate("""e=>e.matches(':focus-visible') &&
+                getComputedStyle(e).outlineStyle!=='none'"""))
+            if mode == "range":
+                page.emulate_media(forced_colors="active")
+                self.assertTrue(outside.evaluate("""e=>getComputedStyle(e).textDecorationLine.includes('underline')
+                     && getComputedStyle(e).outlineStyle!=='none'"""))
+                page.emulate_media(forced_colors="none")
+                page.keyboard.press("Escape")
+                self.assertIsNone(page.evaluate("window.calendarAction"))
+            else:
+                if mode == "day":
+                    outside.click()
+                else:
+                    page.keyboard.press("Space")
+                expect(dialog.locator(".cal-toolbar")).to_contain_text("Январь")
+                expect(outside).not_to_have_class(re.compile("adjacent"))
+                dialog.locator(".cal-confirm").click()
+                self.assertEqual(page.evaluate("window.calendarAction[0]"), "2024-01-31")
+            expect(dialog).to_have_count(0)
+            expect(trigger).to_be_focused()
+
     def test_calendar_adjacent_month_and_picker_palette(self):
         self.open()
         page = self.page
@@ -681,9 +786,12 @@ class Workspace(unittest.TestCase):
                           for(const n of [document.documentElement,refRoot])
                             Object.assign(n.dataset,{theme,palette,design:palette});
                         }""", [theme, palette])
-                        self.assertTrue(other.evaluate("""el=>getComputedStyle(el).color!==
-                            getComputedStyle(el.parentElement.querySelector(
-                              'button:not(.adjacent)[aria-pressed=false]')).color"""), (theme, palette, month))
+                        self.assert_calendar_colors(dialog, False, (month, theme, palette))
+            dialog.get_by_role("button", name="Назад по календарю").click()
+            self.assertTrue(dialog.evaluate("""(el,month)=>
+                [...el.querySelectorAll('[data-stamp]')].every(b=>
+                  b.classList.contains('adjacent')===!b.dataset.stamp.startsWith(month))
+            """, initial[:7]))
             other.focus()
             page.keyboard.press("ArrowRight")
             expect(other).not_to_be_focused()
