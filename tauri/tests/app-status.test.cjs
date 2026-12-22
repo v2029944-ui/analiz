@@ -47,6 +47,16 @@ test('missing or failed runtime version is truthful and does not throw',async()=
  const failed=setup();failed.loadStatus();failed.version.reject(Error('IPC failed'));await flush();
  assert.match(failed.ids.appVersion.textContent,/недоступна/i);
 });
+test('activity does not read layout to anchor an inactive history panel',async()=>{
+ const ui=setup();ui.ids.refNative={dataset:{panel:'dashboard'}};
+ let reads=0;
+ Object.defineProperty(ui.window,'scrollY',{get(){reads++;return 0;}});
+ ui.loadBridge();ui.loadStatus();
+ const read=ui.window.desktopAPI.nativeReportPage(1,{});
+ ui.runTimers();
+ ui.pending[0].resolve([]);await read;
+ assert.equal(reads,0);
+});
 test('bridge activity remains visible until concurrent reads and writes settle, including rejection',async()=>{
  const ui=setup();ui.loadBridge();ui.loadStatus();ui.version.resolve('1.6.2');
  assert.equal(ui.ids.appActivity.hidden,true);
@@ -133,9 +143,18 @@ test('dismissing an activity notification preserves the operation and resets for
  ui.pending[1].resolve(1);await next;
 });
 
-test('ordinary reads below one second stay busy without flashing a notification',async()=>{
+test('ordinary reads react immediately and show a notification only after 240 ms',async()=>{
  const ui=setup();ui.loadBridge();ui.loadStatus();
- const read=ui.window.desktopAPI.nativeRevision();ui.runTimers(850);
+ const read=ui.window.desktopAPI.nativeRevision();ui.runTimers(239);
+ assert.equal(ui.ids.appActivity.hidden,true);
+ ui.runTimers(240);assert.equal(ui.ids.appActivity.hidden,false);
+ ui.pending[0].resolve(1);await read;ui.runTimers();
+ assert.equal(ui.ids.appActivity.hidden,true);
+});
+
+test('a completed short read never flashes later',async()=>{
+ const ui=setup();ui.loadBridge();ui.loadStatus();
+ const read=ui.window.desktopAPI.nativeRevision();ui.runTimers(200);
  assert.equal(ui.ids.appActivity.hidden,true);
  assert.equal(ui.main.attributes['aria-busy'],'true');
  ui.pending[0].resolve(1);await read;ui.runTimers();

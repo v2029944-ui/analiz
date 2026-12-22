@@ -267,6 +267,7 @@
 
   function navigate(id) {
     if (id !== 's1' && id !== 's2') return;
+    const repeat = active === id && !panel;
     if (panel && (settingsReturn || id !== 's1' || active !== 's1' || !analyticsTabs.includes(panel))) closePanel(false);
     active = id;
     byId('s1').hidden = id !== 's1';
@@ -274,7 +275,7 @@
     disclosures();
     if (active === 's1' && !panel) openPanel(analyticsTab, null, false);
     window.referenceResults.setScreen(active);
-    window.scrollTo(0, 0);
+    if (!repeat) window.scrollTo(0, 0);
   }
 
   function canPrintReport() {
@@ -413,7 +414,7 @@
         tools.scrollIntoView({block:'start'});
       }
     });
-    byId('refImport').addEventListener('click', event => openPanel('upload', event.currentTarget));
+    byId('refImport').addEventListener('click', event => window.unifiedReports.openImport(event.currentTarget));
     initSummaryLayout();
     byId('summaryFilters').addEventListener('click', () => window.referenceFilters.openFilters());
     byId('referenceAdjacentHistory')?.addEventListener('click', event => openPanel('changes', event.currentTarget));

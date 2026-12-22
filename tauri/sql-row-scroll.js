@@ -184,8 +184,20 @@ function observeTables(root){
   track.className='table-horizontal-scroll';track.hidden=true;track.tabIndex=0;
   track.setAttribute('role','region');track.setAttribute('aria-label','Горизонтальная прокрутка таблицы');
   track.append(extent);viewport.before(track);viewport.classList.add('table-scroll-with-track');
-  const sync=(from,to)=>{if(Math.abs(to.scrollLeft-from.scrollLeft)>=1)to.scrollLeft=from.scrollLeft;};
-  const fromTable=()=>sync(viewport,track),fromTrack=()=>sync(track,viewport);
+  // Remember the browser's actual positions after each write (fractional at zoom).
+  // A delayed echo or vertical scroll must not overwrite a newer drag on the other side.
+  let tableLeft=viewport.scrollLeft,trackLeft=track.scrollLeft;
+  function sync(from,to){
+   const left=from.scrollLeft;
+   if(left!==to.scrollLeft){
+    // The two client widths round independently. Always reach the last column.
+    const remaining=from.scrollWidth-from.clientWidth-left;
+    to.scrollLeft=left>0&&remaining<=1/(from.currentCSSZoom||1)?to.scrollWidth:left;
+   }
+   tableLeft=viewport.scrollLeft;trackLeft=track.scrollLeft;
+  }
+  const fromTable=()=>{if(!track.hidden&&viewport.scrollLeft!==tableLeft)sync(viewport,track);};
+  const fromTrack=()=>{if(!track.hidden&&track.scrollLeft!==trackLeft)sync(track,viewport);};
   const alignAuditHeading=table.matches('#groupAuditResults .audit-table')?()=>{
    if(track.hidden){table.style.removeProperty('--audit-heading-inset');return;}
    // The track sticks to the page, while the heading sticks inside the viewport.
@@ -194,18 +206,22 @@ function observeTables(root){
    table.style.setProperty('--audit-heading-inset',inset+'px');
   }:null;
   const refresh=()=>{
+   // ResizeObserver can precede the scroll event for a thumb the user just moved.
+   const dragging=!track.hidden&&track.scrollLeft!==trackLeft&&viewport.scrollLeft===tableLeft;
    const overflow=viewport.scrollWidth-viewport.clientWidth;
    track.hidden=overflow<1||!viewport.clientWidth;
    alignAuditHeading?.();
    if(track.hidden)return;
-   extent.style.width=track.clientWidth+overflow+'px';fromTable();
+   extent.style.width=track.clientWidth+overflow+'px';
+   if(dragging)sync(track,viewport);
+   else sync(viewport,track);
   };
   viewport.addEventListener('scroll',fromTable,{passive:true});
   track.addEventListener('scroll',fromTrack,{passive:true});
   if(alignAuditHeading)window.addEventListener('scroll',alignAuditHeading,{passive:true});
   const size=new ResizeObserver(refresh);size.observe(viewport);size.observe(table);
   tables.set(table,()=>{
-   size.disconnect();viewport.removeEventListener('scroll',fromTable);
+   size.disconnect();viewport.removeEventListener('scroll',fromTable);track.removeEventListener('scroll',fromTrack);
    if(alignAuditHeading){
     window.removeEventListener('scroll',alignAuditHeading);
     table.style.removeProperty('--audit-heading-inset');

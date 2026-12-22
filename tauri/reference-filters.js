@@ -26,11 +26,11 @@ let orgs=new Set(),orgNames=[],allOrgs=true,allNames=true,nameRows=new Map(),exc
 let chartGroupDetails=false;
 let workCountTicket=0,workCountNotice='';
 let kind='week',sourceId=null,sources=[],mode='range',rule='prev',custom=null,customEnd=null,from,to;
-let boundsPending=false,boundsFailed=false,nameMetadata=null,boundsOptions=null,boundsAbort=null;
+let boundsPending=false,boundsFailed=false,nameMetadata=null,boundsOptions=null,appliedBoundsKey=null;
 const scopedData=id=>Object.freeze({source_id:id});
 const scopedWorkspace=()=>window.sharedWorkspace?.state?.daily_source_filters===true;
 const dataName=id=>sources.find(source=>source.id===id)?.name||'Общий итог';
-let dateTicket=0,dateOpener=null;
+let dateTicket=0,dateOpener=null,dateDelay=null,boundsDelay=null;
 function dateFeedback(text,anchor){
  const feedback=one('[data-date-feedback]');
  feedback.hidden=!text;feedback.textContent=text;
@@ -40,6 +40,7 @@ function dateFeedback(text,anchor){
  }
 }
 function finishDateRead(message=''){
+ if(dateDelay!==null){clearTimeout(dateDelay);dateDelay=null;}
  if(dateOpener){
   dateOpener.removeAttribute('aria-busy');
   dateFeedback(message,dateOpener);
@@ -54,32 +55,92 @@ function reportBounds(options){
  const hi=filterPeriod(options.max)[1]||filterPeriod(C.day(options.max,-7))[1];
  return validRange(lo,hi)?{lo,hi}:null;
 }
-function dailyContext(snap,id,range,signal){
- return UI.api.nativeDailyFilterContext({
-  scope:{revision:snap.revision,data:scopedData(id),organizations:[...orgs],range},search:'',page_index:0,limit:1,selected_keys:[]
- },signal);
+// Only this snapshot owns these small reads. Never retain a rejected request
+// or let a response from a replaced workspace repopulate the new cache.
+function boundedReads(limit){
+ const entries=new Map();
+ function drop(key){
+  const entry=entries.get(key);
+  entries.delete(key);
+  entry?.controller?.abort();
+ }
+ function read(key,load){
+  const hit=entries.get(key);
+  if(hit){
+   entries.delete(key);entries.set(key,hit);
+   return hit;
+  }
+  if(entries.size===limit)drop(entries.keys().next().value);
+  const entry={controller:new AbortController()};
+  entries.set(key,entry);
+  entry.pending=(async()=>{
+   try{
+    entry.value=await load(entry.controller.signal);
+    return entry.value;
+   }catch(error){
+    if(entries.get(key)===entry)entries.delete(key);
+    throw error;
+   }finally{entry.controller=null;}
+  })();
+  return entry;
+ }
+ return {read,peek:key=>entries.get(key)?.value,clear:()=>{for(const key of entries.keys())drop(key);}};
 }
-let periodTicket=0,appliedPlan=null,plan=null;
+const boundaries=boundedReads(4),workPages=boundedReads(4),workSelections=boundedReads(4);
+let workView=null,snapshotEpoch=0,snapshotToken=null;
+const workspaceToken=()=>window.sharedWorkspace?.state?.workspace_token;
+function boundsKey(){
+ return JSON.stringify([workspaceToken(),revision,sourceId,[...orgs].sort()]);
+}
+function dailyBounds(){
+ const request={revision,data:scopedData(sourceId),organizations:[...orgs]};
+ return boundaries.read(boundsKey(),async signal=>{
+  const result=await UI.api.nativeDailyBounds(request,signal);
+  if(result?.revision!==request.revision||result.data?.source_id!==request.data.source_id)
+   throw Error('Периоды получены для другого выбора данных.');
+  const {first_day:min,last_day:max,sources}=result;
+  if(!Array.isArray(sources)||!(min===null&&max===null)&&!validRange(min,max))throw Error('Некорректные границы периодов.');
+  return {min,max,sources};
+ });
+}
+function activeBounds(){
+ if(!scopedWorkspace())return boundsOptions;
+ if(!orgs.size)return null;
+ const key=boundsKey();
+ return appliedBoundsKey===key?boundsOptions:boundaries.peek(key);
+}
+let periodTicket=0,appliedPlan=null,plan=null,periodPending=null;
 function periodInput(){
- const bounds=C.valid(boundsOptions?.min)&&C.valid(boundsOptions?.max)?
-  {from:boundsOptions.min,to:boundsOptions.max}:null;
+ const options=activeBounds();
+ const bounds=validRange(options?.min,options?.max)?{from:options.min,to:options.max}:null;
  return {kind,current:{from,to},rule,custom,customEnd,bounds};
 }
 function baseRange(){return [plan?.base.from,plan?.base.to];}
 function withPeriods(accept){
  const request=periodInput(),key=JSON.stringify(request),mine=++periodTicket;
+ if(!boundsFailed)one('[data-retry-periods]').hidden=true;
  if(plan?.key===key)return accept(plan);
- const current=()=>mine===periodTicket&&key===JSON.stringify(periodInput());
+ const token=workspaceToken();
+ const current=()=>mine===periodTicket&&token===workspaceToken();
  const fail=error=>{
   if(!current())return;
   plan=null;
+  one('[data-retry-periods]').hidden=false;
   if(draftStart)one('[data-apply-filters]').disabled=true;
   else {scope=null;window.referenceResults.refresh(null);}
   if(validRange(from,to))paint();
   UI.notice(window.analizUserError?.(error)||error.message||String(error),true);
  };
- return UI.api.nativeFilterPeriods(request).then(result=>{
+ if(periodPending?.key!==key||periodPending.token!==token){
+  const pending={key,token,read:UI.api.nativeFilterPeriods(request)};
+  periodPending=pending;
+  const done=()=>{if(periodPending===pending)periodPending=null;};
+  pending.read.then(done,done);
+ }
+ return periodPending.read.then(result=>{
   if(!current())return;
+  // Opening a calendar can finish a simultaneous bounds read for this draft.
+  if(key!==JSON.stringify(periodInput()))return withPeriods(accept);
   if(!validRange(result?.base?.from,result?.base?.to))return fail(Error('Некорректный ответ календаря.'));
   plan={...result,key};
   return accept(plan);
@@ -105,22 +166,26 @@ async function chooseDate(target,anchor){
   return;
  }
  if(dateOpener===anchor)return;
+ if(snapshotToken!==workspaceToken()||revision!==UI.revision){
+  dateFeedback('Данные изменились. После загрузки откройте календарь повторно.',anchor);
+  return;
+ }
  finishDateRead();dateFeedback('',anchor);
- const mine=++dateTicket,opened=snapshot,openedDraft=draftStart,openedKind=kind,openedMode=mode,openedSource=sourceId;
- const openedOrgs=orgs,workspaceToken=window.sharedWorkspace?.state?.workspace_token;
- const currentFilters=()=>mine===dateTicket&&snapshot===opened&&draftStart===openedDraft&&kind===openedKind&&mode===openedMode&&
-  sourceId===openedSource&&orgs===openedOrgs&&workspaceToken===window.sharedWorkspace?.state?.workspace_token&&!boundsPending&&!boundsFailed;
+ const periodKey=()=>JSON.stringify([kind,mode,rule,custom,customEnd,from,to,sourceId]);
+ const mine=++dateTicket,opened=snapshot,openedDraft=draftStart,openedPeriod=periodKey();
+ const openedOrgs=orgs,token=workspaceToken();
+ const currentFilters=()=>mine===dateTicket&&snapshot===opened&&draftStart===openedDraft&&periodKey()===openedPeriod&&
+  orgs===openedOrgs&&token===workspaceToken()&&revision===UI.revision&&!boundsPending&&!boundsFailed;
  const [baseStart,baseEnd]=baseRange();
  const selected=(target==='base'?baseStart:target==='baseEnd'?baseEnd:target==='end'?to:from)||from;
- let options=boundsOptions;
+ let options=activeBounds();
  try{
-  if(scopedWorkspace()&&orgs.size){
+  if(scopedWorkspace()&&orgs.size&&!options){
    dateOpener=anchor;anchor.setAttribute('aria-busy','true');
-   dateFeedback('Проверяем доступные даты…',anchor);
-   const context=await dailyContext(opened,openedSource,{from:selected,to:selected});
-   if(context.revision!==opened.revision||context.data?.source_id!==openedSource)
-    throw Error('Периоды получены для другого выбора данных.');
-   options={min:context.first_day,max:context.last_day};
+   dateDelay=setTimeout(()=>{
+    if(currentFilters())dateFeedback('Проверяем доступные даты…',anchor);
+   },200);
+   options=await dailyBounds().pending;
   }
  }catch(error){
   if(mine===dateTicket)finishDateRead(currentFilters()?'Не удалось прочитать периоды. '+(window.analizUserError?.(error)||error.message)+' Откройте календарь повторно.':'Периоды изменились. Откройте календарь повторно.');
@@ -131,7 +196,24 @@ async function chooseDate(target,anchor){
  const bounds=reportBounds(options);
  const current=bounds?(selected<bounds.lo?bounds.lo:selected>bounds.hi?bounds.hi:selected):selected;
  const inBounds=value=>!bounds||value>=bounds.lo&&value<=bounds.hi;
- C.open({anchor,title:target==='base'?'Начало базового периода':target==='baseEnd'?'Конец базового периода':mode==='single'?'Период':target==='start'?'Начало диапазона':'Конец диапазона',unit:kind,initial:current,allowed:{has:inBounds},outsideLabel:bounds?'Показать даты без отчётов':null,spanFor:filterPeriod,apply(value,_unit,_weekStart,allowOutside){
+ const base=target==='base'||target==='baseEnd';
+ const range=mode==='range'?{
+  // Preview the existing equal-day base rule. The native plan is authoritative.
+  baseDays:base&&validRange(from,to)?(C.dateOf(to)-C.dateOf(from))/86400000+1:null,
+  from:base?baseStart:from,to:base?baseEnd:to,boundary:target==='end'||target==='baseEnd'?'end':'start',
+  apply(lo,hi,allowOutside,onlyStart=false,onlyEnd=false){
+   if(!currentFilters()){UI.notice('Периоды изменились. Откройте календарь повторно.',true);return;}
+   if(!validRange(lo,hi)||!allowOutside&&(!onlyEnd&&!inBounds(lo)||!onlyStart&&!inBounds(hi)))return;
+   // An automatic equal-day comparison can start mid-month. Editing just
+   // its last date must not silently round the untouched start down.
+   const first=base&&onlyEnd?baseStart:filterPeriod(lo)[0],last=filterPeriod(hi)[1];
+   if(!validRange(first,last))return;
+   if(base){rule='custom';custom=first;customEnd=onlyStart?null:last;}
+   else {from=first;to=last;userDates=true;}
+   return stage();
+  }
+ }:null;
+ C.open({anchor,range,title:target==='base'?'Начало базового периода':target==='baseEnd'?'Конец базового периода':mode==='single'?'Период':target==='start'?'Начало диапазона':'Конец диапазона',unit:kind,initial:current,allowed:{has:inBounds},outsideLabel:bounds?'Показать даты без отчётов':null,spanFor:filterPeriod,apply(value,_unit,_weekStart,allowOutside){
   if(!currentFilters()){UI.notice('Периоды изменились. Откройте календарь повторно.',true);return;}
   if(!C.valid(value)||!allowOutside&&!inBounds(value))return;
   if(target==='base'){rule='custom';custom=filterPeriod(value)[0];customEnd=null;}
@@ -173,6 +255,10 @@ function paint(lo,hi){
  }
  one('[data-compare]').value=rule;
  one('[data-measure]').value=metric;
+ one('[data-clear-one=compare]').hidden=rule==='prev';
+ one('[data-clear-one=source]').hidden=sourceId===null;
+ one('[data-clear-one=works]').hidden=allNames&&!excludedGroups.size;
+ one('[data-clear-one=orgs]').hidden=allOrgs;
  one('#referenceData').textContent=dataName(sourceId);
  one('#referenceData').setAttribute('aria-label','Данные: '+dataName(sourceId));
  one('[data-pick=orgs]').textContent=orgs.size===1?[...orgs][0]:allOrgs&&orgs.size?'Все ('+orgs.size+')':'Выбрано '+orgs.size+' из '+orgNames.length;
@@ -193,14 +279,27 @@ function paint(lo,hi){
  one('.filter-summary').textContent='Сравнение: '+(hasBase?rangeCaption(lo,hi,!sameYear):'период не выбран')+'\u00a0·\u00a0'+summary.join(', ');
  const note=one('.period-length-note');note.hidden=!hasBase||plan.baseDays===plan.days;note.textContent=note.hidden?'':'Интервалы разной длительности. Сравниваются итоги за каждый интервал.';
 }
-let appliedDetailScope;
+let appliedDetailScope,detailRequest=null;
 function syncDetails(){
  if(boundsPending)return;
  const current=scope?.revision===UI.revision?scope:null;
  // Revisiting a tool keeps its local choices until a shared filter actually changes.
  if(current===appliedDetailScope)return;
  appliedDetailScope=current;
- return window.unifiedAnalytics.applyReferenceScope(current);
+ const pending=window.unifiedAnalytics.applyReferenceScope(current);
+ detailRequest=pending;
+ if(pending?.then){
+  const done=()=>{if(detailRequest===pending)detailRequest=null;};
+  pending.then(done,done);
+ }
+ return pending;
+}
+function keepDetailMetrics(previous,current){
+ if(!current||!previous||previous!==appliedDetailScope||previous.metric===current.metric)return false;
+ // A summary-only change must not reset the user's independent chart choices,
+ // restart an identical calculation, or replay it on returning to Details.
+ if(!detailRequest&&!window.unifiedAnalytics?.displayedOverviewScope)return false;
+ return JSON.stringify({...previous,metric:null})===JSON.stringify({...current,metric:null});
 }
 let draftStart=null,draftReset=false;
 function filterState(){
@@ -220,6 +319,7 @@ function stage(){
 let heldDraft=null;
 function dirtyDraft(){
  return Boolean(draftStart)&&(draftReset||Object.entries(filterState()).some(([key,value])=>{
+  if(key==='userDates'||rule!=='custom'&&(key==='custom'||key==='customEnd'))return false;
   const previous=draftStart[key];
   return value instanceof Map||value instanceof Set?!sameKeys(value,previous):value!==previous;
  }));
@@ -251,8 +351,7 @@ function paintDraft(){
  paint(...baseRange());
  const unchanged=!dirtyDraft();
  one('[data-cancel-filters]').hidden=unchanged;
- apply.disabled=boundsPending||!snapshot||boundsFailed&&sourceId===draftStart.sourceId||
-  !draftReset&&unchanged;
+ apply.disabled=boundsPending||!snapshot||boundsFailed&&sourceId===draftStart.sourceId||unchanged;
  const status=one('[data-filter-draft-status]');
  status.hidden=apply.disabled;
  status.textContent=apply.disabled?'':'Нажмите «Применить», чтобы обновить результаты'+(!sameKeys(orgs,draftStart.orgs)&&orgs.size&&orgs.size<=3?' · '+[...orgs].join(', '):'');
@@ -260,13 +359,14 @@ function paintDraft(){
 function discardDraft(){
  if(!draftStart)return;
  ++periodTicket;plan=appliedPlan;
+ if(plan&&!boundsFailed)one('[data-retry-periods]').hidden=true;
  ({kind,sourceId,mode,rule,custom,customEnd,from,to,userDates,metric,orgs,allOrgs,allNames,nameRows,excludedGroups,chartGroupDetails}=draftStart);
  draftStart=null;draftReset=false;one('[data-cancel-filters]').hidden=true;
  one('[data-apply-filters]').disabled=true;
  one('[data-filter-draft-status]').hidden=true;
 }
 function applyDraft(){
- if(!draftStart||one('[data-apply-filters]').disabled)return;
+ if(!draftStart||one('[data-apply-filters]').disabled||!dirtyDraft())return;
  const reload=sourceId!==draftStart.sourceId||!sameKeys(orgs,draftStart.orgs)&&scopedWorkspace();
  if(draftReset)window.referenceResults.resetSelection?.();
  const worksChanged=!sameWorkSelection(draftStart);
@@ -284,6 +384,7 @@ function publish(appliedInOverview=false){
 }
 function publishResolved(appliedInOverview){
  const [baseFrom,baseTo]=baseRange();
+ const previous=scope;
  appliedPlan=plan;
  paint(baseFrom,baseTo);
  scope=revision===null?null:Object.freeze({revision,type:'day',displayType:kind,source:'daily',overviewMode:mode,
@@ -299,11 +400,14 @@ function publishResolved(appliedInOverview){
  window.unifiedReports?.refreshCalendarScope?.(scope);
  const result=window.referenceResults.refresh(scope);
  // The overview can publish its own work selection without replaying every shared control.
- if(appliedInOverview===true&&window.referenceDetail?.active==='overviewPanel')appliedDetailScope=scope;
+ if((appliedInOverview===true&&window.referenceDetail?.active==='overviewPanel')||keepDetailMetrics(previous,scope))appliedDetailScope=scope;
  else if(detailPanels.includes(window.referenceDetail?.active))void syncDetails();
  return result;
 }
-function setMetric(value){if(value!=='amount'&&value!=='count')return;metric=value;return publish();}
+function setMetric(value){
+ if(value!=='amount'&&value!=='count'||scope&&metric===value&&!boundsFailed)return;
+ metric=value;return publish();
+}
 function openImportedPeriod(range){
  if(!range||range.kind!=='day'||!validRange(range.from,range.to))return false;
  discardDraft();
@@ -321,6 +425,12 @@ function countSelection(page,exclusions){
  return {total:counts.total,selected:counts.total-counts.selected};
 }
 function selectedWorkRows(){return allNames?excludedGroups:nameRows;}
+function selectedWorks(keys){
+ // This read is independent of dates and sources. The backend takes only
+ // the workspace, revision and exact ordered selection of catalog keys.
+ const key=JSON.stringify([workspaceToken(),revision,keys]);
+ return workSelections.read(key,()=>UI.api.unifiedSelectedNameOptions(revision,keys)).pending;
+}
 function refreshWorkCount(){
  const mine=++workCountTicket,opened=snapshot,selection=selectedWorkRows(),exclusions=excludedGroups;
  workCountNotice='';
@@ -330,7 +440,7 @@ function refreshWorkCount(){
  }
  const label=one('[data-pick=works]'),keys=[...selection.keys()];
  label.textContent=workCountNotice='Подсчёт работ…';
- Promise.resolve().then(()=>UI.api.unifiedSelectedNameOptions(opened.revision,keys)).then(page=>{
+ selectedWorks(keys).then(page=>{
   if(mine!==workCountTicket||opened!==snapshot)return;
   const counts=countSelection(page,exclusions);
   if(counts)workCounts=counts;
@@ -361,16 +471,21 @@ function setOrganizations(values,fromDialog=false){
  return fromDialog?stage():snapshot&&scopedWorkspace()?readBounds(snapshot,true):publish();
 }
 function close(box){box.closest('dialog')?.close();}
-function listShell(title,anchor,described){
+function listShell(title,anchor,described,initialSearch){
  const content=window.referenceDesktop.dialog(title,anchor);
  const box=make('div');box.className='filter-list-dialog';content.append(box);
  if(described)box.append(make('p',described));
- const query=make('input');query.type='search';query.setAttribute('aria-label','Найти в списке');
  const actions=make('div'),list=make('div'),count=make('output'),pages=make('div');
  actions.className='filter-list-actions';list.className='filter-checkboxes';pages.className='filter-list-actions';
- const label=make('label',title==='Подразделения'?'Поиск':'Поиск по названиям');
- label.className='filter-search-label';query.id='referenceFilterQuery';label.htmlFor=query.id;
- box.append(count,label,query,actions,list,pages);return {box,query,actions,list,count,pages};
+ box.append(count);
+ let query;
+ if(initialSearch!==undefined){
+  query=make('input');query.type='search';query.value=initialSearch;query.id='referenceFilterQuery';
+  const label=make('label','Поиск по названиям');label.className='filter-search-label';label.htmlFor=query.id;
+  box.append(label,query);
+  if(C.clearButton)actions.append(C.clearButton(query,'Очистить поиск работ'));
+ }
+ box.append(actions,list,pages);return {box,query,actions,list,count,pages};
 }
 function checkbox(list,text,checked,change,textClass){
  const label=make('label'),input=make('input');input.type='checkbox';input.checked=checked;
@@ -378,25 +493,42 @@ function checkbox(list,text,checked,change,textClass){
  input.onchange=()=>change(input);label.append(input,caption);list.append(label);return input;
 }
 function chooseOrgs(anchor){
- const {box,query,actions,list,count}=listShell('Подразделения',anchor);
- const opened=snapshot,selected=new Set(orgs);
- query.placeholder='Введите название подразделения';
- const visible=()=>orgNames.filter(o=>o.toLocaleLowerCase('ru').includes(query.value.trim().toLocaleLowerCase('ru')));
- const all=button('Выбрать все',()=>{visible().forEach(x=>selected.add(x));draw();});
- const none=button('Снять выбор',()=>{visible().forEach(x=>selected.delete(x));draw();});
- const update=()=>count.textContent='Выбрано '+selected.size+' из '+orgNames.length;
- actions.append(all,none);
- function draw(){
-  const items=visible();list.replaceChildren();for(const name of items)checkbox(list,name,selected.has(name),input=>{if(input.checked)selected.add(name);else selected.delete(name);update();});
-  if(!items.length)list.append(make('p',orgNames.length?'Совпадений нет.':'Список пуст.'));
-  all.textContent=query.value.trim()?'Выбрать найденные':'Выбрать все';all.disabled=none.disabled=!items.length;update();
+ const {box,actions,list,count}=listShell('Подразделения',anchor);
+ const opened=snapshot,epoch=snapshotEpoch,names=orgNames,selected=new Set(orgs);
+ const update=()=>count.textContent='Выбрано '+selected.size+' из '+names.length;
+ const rows=names.map(name=>checkbox(list,name,selected.has(name),input=>{
+  if(input.checked)selected.add(name);else selected.delete(name);
+  update();
+ }));
+ function toggleAll(checked){
+  selected.clear();
+  rows.forEach((input,i)=>{
+   input.checked=checked;
+   if(checked)selected.add(names[i]);
+  });
+  update();
  }
- query.oninput=draw;const apply=button('Применить',()=>{if(!opened||opened!==snapshot){UI.notice('Данные изменились. Откройте выбор повторно.',true);close(box);return;}close(box);setOrganizations([...selected],true);});window.referenceDesktop.setDialogApply(apply);draw();if(!query.hidden)query.focus();
+ const all=button('Выбрать все',()=>toggleAll(true));
+ const none=button('Снять выбор',()=>toggleAll(false));
+ actions.append(all,none);
+ if(!rows.length)list.append(make('p','Список пуст.'));
+ all.disabled=none.disabled=!rows.length;
+ const apply=button('Применить',()=>{
+  if(!opened||opened!==snapshot||epoch!==snapshotEpoch||snapshotToken!==workspaceToken()||revision!==UI.revision){
+   UI.notice('Данные изменились. Откройте выбор повторно.',true);close(box);return;
+  }
+  close(box);setOrganizations([...selected],true);
+ });
+ window.referenceDesktop.setDialogApply(apply);
+ update();(rows[0]||apply).focus();
 }
 function chooseWorks(anchor){
- const {box,query,actions,list,count,pages}=listShell('Работы и группы',anchor,'Выбор применяется к подробной аналитике и итогам по выборке в сводке. Общие итоги и «Анализ изменений» охватывают все работы выбранных подразделений. Для поиска работы в изменениях используйте поле над таблицей.');
+ if(!snapshot||snapshotToken!==workspaceToken()||revision!==UI.revision){UI.notice('Данные изменились. Откройте выбор повторно.',true);return;}
+ const opened=snapshot,epoch=snapshotEpoch,token=workspaceToken(),selected=new Map(nameRows),exclusions=new Map(excludedGroups);
+ const context=JSON.stringify([boundsKey(),kind,mode,rule,from,to,custom,customEnd]);
+ const saved=workView?.context===context?workView:null;
+ const {box,query,actions,list,count,pages}=listShell('Работы и группы',anchor,'Выбор применяется к подробной аналитике и итогам по выборке в сводке. Общие итоги и «Анализ изменений» охватывают все работы выбранных подразделений. Для поиска работы в изменениях используйте поле над таблицей.',saved?.query??'');
  query.placeholder='Найти работу';query.setAttribute('aria-label',query.placeholder);list.dataset.sqlScrollHost='reference-work-options';
- const opened=snapshot,selected=new Map(nameRows),exclusions=new Map(excludedGroups);
  let tableRows=null;
  if(window.referenceDetail?.active==='chartPanel'){
   const label=make('label','Строки таблицы по работам');
@@ -408,17 +540,24 @@ function chooseWorks(anchor){
   tableRows.value=chartGroupDetails?'details':'groups';
   label.append(tableRows);box.prepend(label);
  }
- let everything=allNames,rows=[],index=0,ticket=0,matchingTotal=0,hasUnselectable=false,fullList=false;
+ let everything=allNames,rows=[],index=0,ticket=0,matchingTotal=0,hasUnselectable=false,fullList=saved?.fullList??false;
  const limit=50,entries=new WeakMap(),omission=make('p'),selectionProblem=statusLine('');
  const individualHint=statusLine('Чтобы выбрать отдельные работы, нажмите «Снять выбор», затем отметьте нужные строки.');
  individualHint.hidden=selectionProblem.hidden=true;
  box.append(individualHint,selectionProblem);
- let branchId=0,searchTimer=null;
+ let branchId=0,searchTimer=null,loadingTimer=null,view=null;
  const dialog=box.closest('dialog');
  const open=()=>box.isConnected&&dialog?.open!==false;
- const current=()=>open()&&opened===snapshot;
+ const current=()=>open()&&epoch===snapshotEpoch&&opened===snapshot&&token===workspaceToken()&&opened?.revision===UI.revision;
+ list.onscroll=()=>{if(current()&&view)view.scrollTop=list.scrollTop;};
+ function stopLoading(){
+  if(loadingTimer!==null){clearTimeout(loadingTimer);loadingTimer=null;}
+  list.removeAttribute('aria-busy');
+  list.inert=false;
+ }
  function cancelSearch(){
   ++ticket;
+  stopLoading();
   if(searchTimer!==null){clearTimeout(searchTimer);searchTimer=null;}
  }
  dialog?.addEventListener?.('close',()=>{
@@ -435,7 +574,7 @@ function chooseWorks(anchor){
   if(!keys.length){count.textContent=format({selected:everything?workCounts.total:0,total:workCounts.total});return;}
   count.textContent='Подсчёт работ…';
   const fallback=exclusions.size?allText:'Не удалось подсчитать работы';
-  UI.api.unifiedSelectedNameOptions(opened.revision,keys).then(page=>{
+  selectedWorks(keys).then(page=>{
    if(mine!==countTicket||!current())return;
    const counts=countSelection(page,exclusions);
    count.textContent=counts?format(counts):fallback;
@@ -455,7 +594,7 @@ function chooseWorks(anchor){
   if(query.value.trim()&&!everything){for(const row of rows)selected.delete(row.key);}else{everything=false;selected.clear();exclusions.clear();}
   updateSelection();
  });
- const listing=button('Показать весь список',()=>{
+ const listing=button(fullList?'Сначала группы':'Показать весь список',()=>{
   if(!current())return;
   cancelSearch();
   fullList=!fullList;
@@ -465,7 +604,7 @@ function chooseWorks(anchor){
  });
  actions.append(all,clear,listing);
  const apply=button(draftStart?'Готово':'Применить',()=>{
-  if(!opened||opened!==snapshot){UI.notice('Данные изменились. Откройте выбор повторно.',true);close(box);return;}
+  if(!current()){UI.notice('Данные изменились. Откройте выбор повторно.',true);close(box);return;}
   if(tableRows)chartGroupDetails=tableRows.value==='details';
   close(box);updateWorks(everything,selected,exclusions,false,true);
  });window.referenceDesktop.setDialogApply(apply);
@@ -481,12 +620,18 @@ function chooseWorks(anchor){
   if(action)list.append(action);
  }
  function showLoading(keepPage=false){
+  if(loadingTimer!==null)return;
+  view=null;
   all.disabled=clear.disabled=apply.disabled=true;
-  if(keepPage)list.append(statusLine('Загрузка списка…'));
-  else showStatus('Загрузка списка…');
+  list.setAttribute('aria-busy','true');
+  list.inert=keepPage;
+  if(!keepPage){window.sqlRowScroll.reset(list);list.replaceChildren();}
+  loadingTimer=setTimeout(()=>{
+   if(current())list.append(statusLine('Загрузка списка…'));
+  },220);
  }
  function onSnapshotChange(){
-  if(!open()||opened===snapshot)return;
+  if(!open()||current())return;
   cancelSearch();
   selectionProblem.hidden=true;
   all.disabled=clear.disabled=apply.disabled=query.disabled=listing.disabled=true;
@@ -537,7 +682,8 @@ function chooseWorks(anchor){
    const group=row.kind==='group';
    // Older flat catalogs only support filtering by the whole group.
    if(insideGroup&&!opened.work_group_hierarchy){
-    host.append(make('p',row.name,'work-picker-member'));
+    const member=make('p',row.name);member.className='work-picker-member';
+    host.append(member);
     continue;
    }
    const line=row.has_children?make('div'):host;
@@ -629,38 +775,61 @@ function chooseWorks(anchor){
    return load(i,true);
   }});
  }
- async function load(requested,keepPage=false){
-  const mine=++ticket;showLoading(keepPage);
+ async function load(requested,keepPage=false,scrollTop=0){
+  if(!current())return;
+  const mine=++ticket;
   try{
    const term=query.value.trim();
-   const page=!opened?{rows:[],total_rows:0}:fullList
-    ?await UI.api.unifiedNameOptionsAtPage(opened.revision,term,requested,limit)
-    :await UI.api.unifiedWorkPickerAtPage(opened.revision,term,requested);
+   const key=JSON.stringify([context,fullList,term,requested,limit]);
+   const read=workPages.read(key,async()=>{
+    const page=fullList
+     ?await UI.api.unifiedNameOptionsAtPage(opened.revision,term,requested,limit)
+     :await UI.api.unifiedWorkPickerAtPage(opened.revision,term,requested);
+    if(!Array.isArray(page?.rows)||page.rows.length>limit||!Number.isSafeInteger(page.total_rows)||
+      page.total_rows<page.rows.length)throw Error('Некорректная страница списка работ.');
+    return page;
+   });
+   if(!read.value)showLoading(keepPage);
+   const page=read.value??await read.pending;
    if(mine!==ticket||!current())return;
+   stopLoading();
    rows=page.rows;matchingTotal=page.total_rows;hasUnselectable=page.has_omitted_names===true;index=requested;draw();
+   view=workView={context,query:query.value,index,fullList,scrollTop};
+   list.scrollTop=scrollTop;
   }catch(error){
    if(mine===ticket&&current()){
+    stopLoading();
     showStatus('Не удалось открыть список. '+(window.analizUserError?.(error)||error.message),
      button('Повторить загрузку',()=>load(requested)));
    }
   }
  }
- query.oninput=()=>{
+ function search(immediate,composing=false){
+  if(!current())return;
   cancelSearch();
   selectionProblem.hidden=true;
+  if(immediate)return load(0);
   showLoading();
+  if(composing)return;
   searchTimer=setTimeout(()=>{
    searchTimer=null;
    if(current())void load(0);
   },180);
+ }
+ query.oncompositionstart=()=>search(false,true);
+ query.oninput=event=>search(!query.value.trim()&&!event?.isComposing,event?.isComposing);
+ query.oncompositionend=()=>search(!query.value.trim());
+ query.onkeydown=event=>{
+  if(event.key==='Enter'&&!event.isComposing){
+   event.preventDefault();
+   if(searchTimer!==null)void search(true);
+  }
  };
- void load(0);query.focus();
+ void load(saved?.index??0,false,saved?.scrollTop);query.focus();
 }
 async function readBounds(snap,forceClear=false){
  ++periodTicket;
- const mine=++lastTicket,workspaceToken=window.sharedWorkspace?.state?.workspace_token;
- boundsAbort?.abort();
- const control=new AbortController();boundsAbort=control;
+ const mine=++lastTicket,token=workspaceToken();
  setBoundsPending(true);
  if(forceClear){
   window.unifiedReports?.refreshCalendarScope?.(null);
@@ -668,24 +837,23 @@ async function readBounds(snap,forceClear=false){
   window.unifiedAnalytics?.applyReferenceScope(null);
  }
  window.referenceResults.beginScopeChange(snap.revision,forceClear);
- const current=()=>mine===lastTicket&&UI.revision===snap.revision&&workspaceToken===window.sharedWorkspace?.state?.workspace_token;
+ const current=()=>mine===lastTicket&&UI.revision===snap.revision&&token===workspaceToken();
  try{
-  const context=scopedWorkspace()&&orgs.size?dailyContext(snap,sourceId,{from:from||today(),to:from||today()},control.signal):null;
+  const context=scopedWorkspace()&&orgs.size?dailyBounds().pending:null;
   const registry=scopedWorkspace()&&!orgs.size?UI.api.nativePartsImportSources():null;
   const daily=scopedWorkspace()?null:UI.api.unifiedPeriodOptions(snap.revision,'day',null,null,1);
   const selectedKeys=[...selectedWorkRows().keys()];
   const selection=JSON.stringify(selectedKeys);
   if(nameMetadata?.selection!==selection){
-   const request=selectedKeys.length?UI.api.unifiedSelectedNameOptions(snap.revision,selectedKeys):UI.api.unifiedNameOptions(snap.revision,'',null,1);
+   const request=selectedKeys.length?selectedWorks(selectedKeys):UI.api.unifiedNameOptions(snap.revision,'',null,1);
    const cached={selection,request};nameMetadata=cached;
    Promise.resolve(request).catch(()=>{if(nameMetadata===cached)nameMetadata=null;});
   }
   const [selected,metadata,availableSources,names]=await Promise.all([daily,context,registry,nameMetadata.request]);
   if(!current())return;
-  if(metadata&&(metadata.revision!==snap.revision||metadata.data?.source_id!==sourceId))
-   throw Error('Периоды получены для другого выбора данных.');
   sources=metadata?.sources??availableSources??[];
-  boundsOptions=metadata?{min:metadata.first_day,max:metadata.last_day}:selected;
+  boundsOptions=metadata??selected;
+  appliedBoundsKey=metadata?boundsKey():null;
   latestDay=boundsOptions?.max??null;nameCount=names.total_rows;
   workCounts=names.work_counts||null;workCountNotice='';
   if(selectedKeys.length){
@@ -718,6 +886,7 @@ async function readBounds(snap,forceClear=false){
 function setBoundsPending(busy){
  boundsPending=busy;
  const blocked=busy||boundsFailed||!snapshot;
+ for(const control of many('[data-clear-one]'))control.disabled=blocked;
  for(const b of [...many('[data-date]'),...many('[data-shift]'),one('[data-period-selection]'),one('[data-base-start]'),one('[data-base-end]'),one('[data-compare]'),one('[data-measure]'),one('[data-pick=orgs]'),one('[data-pick=works]')])b.disabled=blocked;
  const dataButton=one('#referenceData');
  dataButton.disabled=busy||!snapshot||!sources.length;
@@ -726,8 +895,13 @@ function setBoundsPending(busy){
  one('.filter-reset').disabled=busy||!snapshot;
  for(const anchor of [...many('[data-date]'),one('[data-base-start]'),one('[data-base-end]')])anchor.setAttribute('aria-describedby','referencePeriodStatus dateFeedback');
  const reason=one('[data-period-status]');
- reason.textContent=boundsFailed?'Не удалось загрузить периоды.':busy||!snapshot?'Загрузка периодов…':!latestDay?(sourceId?'Нет дневных отчётов от выбранного источника.':'Нет дневных отчётов.'):'';
+ if(boundsDelay!==null){clearTimeout(boundsDelay);boundsDelay=null;}
+ reason.textContent=busy||!snapshot?'':boundsFailed?'Не удалось загрузить периоды.':!latestDay?(sourceId?'Нет дневных отчётов от выбранного источника.':'Нет дневных отчётов.'):'';
  reason.hidden=!reason.textContent;
+ if(busy)boundsDelay=setTimeout(()=>{
+  boundsDelay=null;
+  reason.textContent='Загрузка периодов…';reason.hidden=false;
+ },200);
  one('[data-apply-filters]').disabled=true;
  const retry=one('[data-retry-periods]');retry.hidden=!boundsFailed;retry.disabled=busy;
  for(const id of [...detailPanels,'analyticsDetails','changeDetails']){
@@ -741,13 +915,20 @@ function configure(snap){
  heldDraft=null;discardDraft();
  ++dateTicket;
  ++periodTicket;
- boundsAbort?.abort();boundsOptions=null;
+ boundaries.clear();appliedBoundsKey=boundsOptions=null;periodPending=null;plan=appliedPlan=null;
+ appliedDetailScope=undefined;detailRequest=null;
+ const priorToken=snapshotToken;
+ snapshotToken=workspaceToken();
+ ++snapshotEpoch;workPages.clear();workSelections.clear();workView=null;
  if(!scopedWorkspace()){sourceId=null;sources=[];}
  // A new shared generation can keep the same catalog. A different database can
  // reuse a group key for unrelated work even when the numeric revisions match.
  const workspace=window.sharedWorkspace?.state;
  const key=workspace?.mode==='shared'?workspace.folder:null;
- if(workspaceKey!==key){
+ // A new lease at an equal or older revision may be a restored copy
+ // at the same path. Never transfer its predecessor's source and keys.
+ const uncertain=priorToken!==snapshotToken&&(!key||!snap||snap.revision<=revision);
+ if(workspaceKey!==key||uncertain){
   sourceId=null;sources=[];allNames=true;nameRows.clear();excludedGroups.clear();allOrgs=true;chartGroupDetails=false;
  }
  workspaceKey=key;
@@ -763,7 +944,8 @@ function configure(snap){
  return readBounds(snap);
 }
 function reset(){
- if(draftStart)draftReset=true;else window.referenceResults.resetSelection?.();
+ if(draftStart)draftReset=Boolean(window.referenceResults.hasSelectionChanges);
+ else window.referenceResults.resetSelection?.();
  const changedSource=sourceId!==null;
  sourceId=null;kind='week';mode='range';rule='prev';metric='amount';custom=null;customEnd=null;userDates=false;
  allNames=true;nameRows=new Map();excludedGroups=new Map();chartGroupDetails=false;if(!draftStart)refreshWorkCount();orgs=new Set(orgNames);allOrgs=true;
@@ -941,9 +1123,24 @@ function init(){
  const measure=one('[data-measure]');measure.onchange=()=>{metric=measure.value;stage();};
  const org=one('[data-pick=orgs]'),work=one('[data-pick=works]');
  org.onclick=()=>chooseOrgs(org);work.onclick=()=>chooseWorks(work);
+ const clear=(name,anchor,resetOne)=>{
+  const control=one('[data-clear-one='+name+']');
+  control.onclick=()=>{
+   if(control.disabled||control.hidden||boundsPending||boundsFailed||!snapshot)return;
+   anchor.focus({preventScroll:true});
+   return resetOne();
+  };
+ };
+ clear('orgs',org,()=>setOrganizations(orgNames,true));
+ clear('works',work,()=>setWorks(true,[],false,true));
+ clear('compare',compare,()=>{rule='prev';custom=customEnd=null;return stage();});
+ clear('source',one('#referenceData'),()=>{
+  sourceId=null;userDates=true;
+  return draftStart?stage():readBounds(snapshot,true);
+ });
  const native=document.getElementById('refNative');if(native)syncFields=C.enhance(native);
  one('.filter-reset').onclick=reset;
- one('[data-retry-periods]').onclick=()=>snapshot&&readBounds(snapshot);
+ one('[data-retry-periods]').onclick=()=>snapshot&&(boundsFailed?readBounds(snapshot):stage());
  UI.onSnapshot(configure);paint(...baseRange());setBoundsPending(false);
  if(UI.snapshot)void configure(UI.snapshot);
 }

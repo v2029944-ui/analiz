@@ -28,9 +28,9 @@ from shared_period_controls import common_filters, common_period
 ROOT = Path(__file__).resolve().parents[2]
 
 
-class PeriodDynamics(unittest.TestCase):
+class PreparedDesktop(unittest.TestCase):
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls, **launch_options):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         # Windows can return an 8.3 alias for TEMP. Compare canonical paths in serve().
@@ -49,7 +49,8 @@ class PeriodDynamics(unittest.TestCase):
         cls.addClassCleanup(playwright.stop)
         cls.browser = playwright.chromium.launch(
             executable_path=os.environ.get("ANALIZ_QA_BROWSER")
-            or shutil.which("chromium")
+            or shutil.which("chromium"),
+            **launch_options,
         )
         cls.addClassCleanup(cls.browser.close)
 
@@ -106,6 +107,62 @@ class PeriodDynamics(unittest.TestCase):
                 full_page=True,
                 clip=self.panel.bounding_box(),
             )
+
+
+class WideChartTable(PreparedDesktop):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass(
+            ignore_default_args=["--hide-scrollbars"],
+            args=["--disable-features=OverlayScrollbar"],
+        )
+
+    def test_scroll_wide_detail_table(self):
+        from reference_table_scroll import check_tables
+
+        check_tables(self)
+
+
+class PeriodDynamics(PreparedDesktop):
+    def test_history_mode_stays_put_while_the_delayed_activity_bar_opens_and_closes(self):
+        page = self.page
+        page.set_viewport_size({"width": 1440, "height": 710})
+        page.evaluate("""() => {
+            const invoke=__TAURI__.core.invoke.bind(__TAURI__.core);
+            __TAURI__.core.invoke=async (cmd,args)=>{
+                if(cmd!=='unified_changes_page')return invoke(cmd,args);
+                if(window.holdHistory)await new Promise(done=>window.releaseHistory=done);
+                return {rows:[],total_rows:0,missing_examples:[],
+                    summary:{grown:0,fallen:0,new:0,gone:0,rows:0,totals:{rows:0,missing_pairs:0}}};
+            };
+            referenceDesktop.openPanel('changes');
+        }""")
+        expect(page.locator("#changes")).to_have_attribute("data-empty", "filtered")
+        options = page.locator("#changesMoreOptions")
+        if not options.evaluate("e=>e.open"):
+            options.locator(":scope > summary").click()
+        mode = page.locator("#changesMode")
+        activity = page.locator("#appActivity")
+        for offset in (0, 60):
+            with self.subTest(offset=offset):
+                expect(activity).to_be_hidden()
+                start = mode.evaluate("""async (field,offset)=>{
+                    field.focus({preventScroll:true});
+                    window.scrollTo(0,document.scrollingElement.scrollHeight-innerHeight-offset);
+                    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+                    window.holdHistory=true;
+                    return field.getBoundingClientRect().top;
+                }""", offset)
+                target = "all" if mode.input_value() != "all" else "strong"
+                mode.select_option(target)
+                expect(activity).to_be_visible()
+                expect(mode).to_be_focused()
+                during = mode.bounding_box()["y"]
+                page.evaluate("window.holdHistory=false;window.releaseHistory()")
+                expect(activity).to_be_hidden()
+                expect(mode).to_be_focused()
+                self.assertAlmostEqual(during, start, delta=1)
+                self.assertAlmostEqual(mode.bounding_box()["y"], start, delta=0.5)
 
     def test_missing_week_waits_for_calendar_response(self):
         page = self.page
@@ -399,6 +456,156 @@ class PeriodDynamics(unittest.TestCase):
         expect(self.panel).to_have_attribute("data-empty", "selection")
         expect(output.locator("table")).to_have_count(0)
         expect(trends.locator("table")).to_have_count(0)
+
+    def test_paired_calendars_keep_drafts_local_and_commit_one_read(self):
+        page = self.page
+        page.evaluate("""() => {
+          const invoke=__TAURI__.core.invoke.bind(__TAURI__.core);
+          window.pairReads={audit:[],quality:[]};
+          __TAURI__.core.invoke=async(command,args)=>{
+            if(command==='unified_quality_page'){
+              pairReads.quality.push(args);
+              return {issues:[],counts:{},periods:{},total:0};
+            }
+            if(command==='unified_management_page')return {rows:[],total:0,grouped:0};
+            if(command==='unified_group_audit_page'){
+              pairReads.audit.push(args);
+              return {rows:[{name:'Работа А',active:null}],total:1,
+                coverage:{complete:false,periods:7,missing:28},counts:{all:1,ungrouped:1}};
+            }
+            return invoke(command,args);
+          };
+        }""")
+        dialog = page.locator(".period-calendar[open]")
+        dates = dialog.locator(".cal-range input")
+        start, end = dates.nth(0), dates.nth(1)
+        confirm = dialog.locator(".cal-confirm")
+
+        fold = common_filters(page)
+        base = fold.locator("[data-base-start]")
+        base.click()
+        start.fill("2024-01-10")
+        expect(end).to_have_value("2024-01-13")
+        expect(dialog.locator("output")).to_contain_text("равная длительность")
+        page.keyboard.press("Escape")
+        expect(base).to_be_focused()
+        expect(fold.locator("[data-apply-filters]")).to_be_disabled()
+
+        page.locator("#refImport").click()
+        page.locator("#unifiedUploadQuality").click()
+        page.locator(".quality-extra-filters summary").click()
+        page.wait_for_function("pairReads.quality.length>0")
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        trigger = page.locator("#qualityFromCalendar")
+        trigger.press("Enter")
+        self.assertEqual(errors, [])
+        expect(dates).to_have_count(2)
+        start.fill("2024-02-03")
+        end.fill("2024-02-01")
+        expect(confirm).to_be_disabled()
+        expect(dialog.locator("output")).to_contain_text("позже")
+        end.fill("2024-02-04")
+        expect(confirm).to_be_enabled()
+        self.assertEqual(page.evaluate("pairReads.quality.length"), 1)
+        end.press("Enter")
+        expect(dialog).to_have_count(0)
+        expect(trigger).to_be_focused()
+        self.assertEqual(page.evaluate("pairReads.quality.length"), 2)
+        self.assertEqual(page.evaluate("[qualityFrom.value,qualityTo.value]"),
+                         ["2024-02-03", "2024-02-04"])
+        page.get_by_role("button", name="Очистить конец диапазона").press("Space")
+        self.assertEqual(page.evaluate("[qualityFrom.value,qualityTo.value]"),
+                         ["2024-02-03", ""])
+        self.assertEqual(page.evaluate("pairReads.quality.length"), 3)
+
+        # Confirming an untouched, open-ended filter cannot issue another read.
+        last = page.locator("#qualityToCalendar")
+        last.press("Space")
+        expect(start).to_have_value("2024-02-03")
+        expect(end).to_have_value("")
+        end.press("Enter")
+        expect(dialog).to_have_count(0)
+        expect(last).to_be_focused()
+        self.assertEqual(page.evaluate("pairReads.quality.length"), 3)
+        last.press("Enter")
+        start.fill("2024-02-29")
+        end.fill("2024-02-29")
+        expect(confirm).to_be_enabled()
+        end.press("Escape")
+        expect(last).to_be_focused()
+        self.assertEqual(page.evaluate("[qualityFrom.value,qualityTo.value]"),
+                         ["2024-02-03", ""])
+        self.assertEqual(page.evaluate("pairReads.quality.length"), 3)
+        last.press("Enter")
+        start.fill("")
+        end.fill("")
+        expect(confirm).to_be_enabled()
+        confirm.evaluate("(el) => {el.click(); el.click()}")
+        expect(dialog).to_have_count(0)
+        self.assertEqual(page.evaluate("[qualityFrom.value,qualityTo.value]"), ["", ""])
+        self.assertEqual(page.evaluate("pairReads.quality.length"), 4)
+        self.assertEqual(errors, [])
+
+        page.locator("#refSettings").click()
+        page.locator('.tool-tabs [data-section="groups"]').click()
+        page.locator("#groupAuditPanel > summary").click()
+        page.wait_for_function("pairReads.audit.length>0")
+        before = page.evaluate("pairReads.audit.length")
+        trigger = page.locator("#groupAuditToCalendar")
+        trigger.click()
+        expect(dialog.locator(".is-current input")).to_have_attribute("aria-label", "Конец диапазона")
+        start.fill("2024-02-02")
+        end.fill("2024-02-03")
+        self.assertEqual(page.evaluate("pairReads.audit.length"), before)
+        confirm.click()
+        expect(trigger).to_be_focused()
+        self.assertEqual(page.evaluate("pairReads.audit.length"), before + 1)
+        self.assertEqual(page.evaluate("[groupAuditFrom.value,groupAuditTo.value]"),
+                         ["2024-02-02", "2024-02-03"])
+        trigger.click()
+        end.fill("2024-02-04")
+        dialog.get_by_role("button", name="Отмена", exact=True).click()
+        self.assertEqual(page.evaluate("pairReads.audit.length"), before + 1)
+        self.assertEqual(page.evaluate("groupAuditTo.value"), "2024-02-03")
+
+    def test_extra_metric_range_updates_both_fields_with_one_change(self):
+        page = self.page
+        page.locator("#refImport").click()
+        page.locator("#uploadSourceFolder").click(timeout=5000)
+        page.locator("#additionalMetrics > summary").click(timeout=5000)
+        page.evaluate("""() => {
+            window.metricRanges = [];
+            for(const input of [metricKindFrom,metricKindTo])
+              input.addEventListener('change',()=>metricRanges.push([metricKindFrom.value,metricKindTo.value]));
+        }""")
+        trigger = page.locator("#metricKindToCalendar")
+        trigger.press("Enter")
+        dialog = page.locator(".period-calendar[open]")
+        dates = dialog.locator(".cal-range input")
+        expect(dates).to_have_count(2)
+        dates.nth(0).fill("2024-02-28")
+        dates.nth(1).fill("2024-02-29")
+        self.assertEqual(page.evaluate("metricRanges"), [])
+        dates.nth(0).press("Enter")
+        expect(trigger).to_be_focused()
+        self.assertEqual(page.evaluate("metricRanges"), [["2024-02-28", "2024-02-29"]])
+        expect(page.locator("#metricKindStatus")).to_contain_text("Проверьте файл заново")
+
+        clear = dialog.get_by_role("button", name="Очистить дату", exact=True)
+        trigger.press("Enter")
+        expect(clear).to_be_visible()
+        clear.click()
+        expect(dates.nth(0)).to_have_value("2024-02-28")
+        expect(dates.nth(1)).to_have_value("")
+        dialog.get_by_role("button", name="Отмена", exact=True).click()
+        expect(page.locator("#metricKindTo")).to_have_value("2024-02-29")
+        self.assertEqual(page.evaluate("metricRanges.length"), 1)
+        for boundary, result in [("From", ["", "2024-02-29"]), ("To", ["", ""])]:
+            page.locator(f"#metricKind{boundary}Calendar").click()
+            clear.click()
+            dialog.get_by_role("button", name="Подтвердить", exact=True).click()
+            self.assertEqual(page.evaluate("[metricKindFrom.value,metricKindTo.value]"), result)
 
     def test_report_and_group_controls_align_without_extra_frames(self):
         page = self.page

@@ -54,15 +54,15 @@ def label_colors(label):
     }
 
 
-def _measure_choice_contrast(page, label, checkbox, search, checked, forced):
+def _measure_choice_contrast(page, label, checkbox, select_all, checked, forced):
     expect(checkbox).to_be_checked(checked=checked)
     label.locator("span").hover()
     hover = label_colors(label)
     assert hover["hovered"], hover
     page.mouse.move(0, 0)
-    # Move from search through the two bulk actions onto the first row.
-    search.focus()
-    for _ in range(3):
+    # Tab from Select All through Clear to the first checkbox.
+    select_all.focus()
+    for _ in range(2):
         page.keyboard.press("Tab")
     expect(checkbox).to_be_focused()
     assert checkbox.evaluate("""node => node.matches(':focus-visible') &&
@@ -207,7 +207,7 @@ def check_organization_contrast(page, fold, output):
     sheet = page.locator("#sheet")
     label = sheet.locator(".filter-checkboxes > label").first
     checkbox = label.get_by_role("checkbox")
-    search = sheet.get_by_role("searchbox")
+    select_all = sheet.get_by_role("button", name="Выбрать все", exact=True)
     committed = page.evaluate("referenceFilters.scope")
     expect(apply).to_be_disabled()
     evidence = []
@@ -218,16 +218,17 @@ def check_organization_contrast(page, fold, output):
             forced == "active"
         )
         picker.click()
-        expect(search).to_be_focused()
+        expect(sheet.locator('input[type="search"]')).to_have_count(0)
+        expect(checkbox).to_be_focused()
         expect(checkbox).to_be_enabled()
         if width == 1016 and color == "light" and forced == "none":
             page.keyboard.press("Tab")
             check_marks(page, label, output)
-            expect(search).to_be_visible()
+            expect(select_all).to_be_visible()
         initial = checkbox.is_checked()
         for checked in (initial, not initial):
             hover, tab = _measure_choice_contrast(
-                page, label, checkbox, search, checked, forced
+                page, label, checkbox, select_all, checked, forced
             )
             evidence.append(
                 {

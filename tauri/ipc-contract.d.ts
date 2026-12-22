@@ -66,6 +66,12 @@ export interface NativeDynamicsGridArgs {
   request: DynamicsGridRequest;
 }
 
+export interface NativeDailyBoundsArgs {
+  request: DailyBoundsRequest;
+  workspaceToken?: string | null;
+  control?: TauriIpcChannel<string> | null;
+}
+
 export interface NativeDailyFilterContextArgs {
   request: DailyFilterContextRequest;
   workspaceToken?: string | null;
@@ -552,6 +558,12 @@ export interface DailyFilterScope {
   range: RangeQuery;
 }
 
+export interface DailyBoundsRequest {
+  revision: number;
+  data: DailyDataScope;
+  organizations: Array<string>;
+}
+
 export interface DailyFilterContextRequest {
   scope: DailyFilterScope;
   search: string;
@@ -576,6 +588,14 @@ export interface DailyFilterName {
   name: string;
   kind: string;
   available: boolean;
+}
+
+export interface DailyBounds {
+  revision: number;
+  data: DailyDataScope;
+  sources: Array<PartsSource>;
+  first_day: string | null;
+  last_day: string | null;
 }
 
 export interface DailyFilterContext {
@@ -1517,6 +1537,7 @@ export interface IpcCommands {
   native_period_span: { args: NativePeriodSpanArgs; result: PeriodSpan };
   native_filter_periods: { args: NativeFilterPeriodsArgs; result: FilterPeriods };
   native_dynamics_grid: { args: NativeDynamicsGridArgs; result: DynamicsGrid };
+  native_daily_bounds: { args: NativeDailyBoundsArgs; result: DailyBounds };
   native_daily_filter_context: { args: NativeDailyFilterContextArgs; result: DailyFilterContext };
   native_quality_matrix_page: { args: QualityMatrixPageArgs; result: QualityMatrixPage };
   native_quality_matrix_reports: { args: QualityMatrixReportsArgs; result: QualityMatrixReportsPage };

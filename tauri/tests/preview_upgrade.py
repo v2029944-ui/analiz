@@ -13,8 +13,8 @@ from pathlib import Path
 from preview_webview import CONFIG
 from windows_smoke import NativeConfirmations
 
-PREVIOUS = "2.0.0-preview.6"
-PIN = "18c44d892b24907194be3149a71d26c3755ac8ac8757fc5c036fd8b45fb73247"
+PREVIOUS = "2.0.0-preview.7"
+PIN = "9737e436e7361343fdf0503e3fd201a444068a99e6a3b54a409fc4691ba6513e"
 REPO = "v2029944-ui/analiz"
 FILE = "Analiz-rabot-Preview-Windows-x64-setup.exe"
 
@@ -141,7 +141,7 @@ def main():
     version = json.loads(CONFIG.read_text(encoding="utf8"))["version"]
     dest = root / "preview-upgrade"
     exe = dest / "analiz-rabot-preview.exe"
-    previous = root / "published-six.exe"
+    previous = root / f"published-{PREVIOUS}.exe"
     docs = Path(powershell("[Environment]::GetFolderPath('MyDocuments')"))
     db = docs / "Анализ работ 2.0 Preview AB" / "reports.sqlite3"
     assert docs.is_absolute() and not dest.exists() and not previous.exists()

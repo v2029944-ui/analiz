@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 from playwright.sync_api import expect
-from reference_data_smoke import apply_filter_edits, choose_calendar_date
+from reference_data_smoke import choose_calendar_date
 from reference_print_periods import _check_button, _csv_rows, _number
-from shared_period_controls import common_filters, common_period
+from shared_period_controls import choose_data, common_filters, common_period
 from windows_smoke import (
     api,
     assert_rejected,
@@ -54,20 +54,6 @@ def workbook(path, organization, amounts, *, control_amounts=None):
     ]
     path.write_bytes(quality_evidence_xlsx(rows))
     return path
-
-
-def choose_data(page, name):
-    data = common_filters(page).locator("#referenceData")
-    data.focus()
-    data.press("Enter")
-    option = page.locator("#sheet").get_by_role("button", name=name, exact=True)
-    option.focus()
-    option.press("Enter")
-    apply_filter_edits(page)
-    expect(data).to_have_text(name)
-    page.wait_for_function(
-        "name => referenceFilters.scope?.dataLabel === name", arg=name
-    )
 
 
 def expect_amount(page, value):

@@ -1087,6 +1087,7 @@ fn main() {
             native_period_span,
             native_report_year,
             native_dynamics_grid,
+            native_daily_bounds,
             native_daily_filter_context,
             native_daily_source_rollup,
             native_changes_page,

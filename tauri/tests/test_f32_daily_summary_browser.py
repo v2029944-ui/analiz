@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
-from shared_period_controls import common_period
+from shared_period_controls import choose_data, common_period
 
 ROOT = Path(__file__).resolve().parents[2]
 DESKTOP = "\n".join(
@@ -89,9 +89,18 @@ const measure=(base,current)=>({base,current,delta:base==null||current==null?nul
 window.__TAURI__.core.invoke=async (name,args={})=>{
  f.calls.push({name,args});
  if(name==='shared_workspace_status'||name==='shared_workspace_sync')return {...status};
+ if(name==='native_filter_periods'&&f.delayPeriods){
+  f.delayPeriods=false;
+  f.applyPending=document.querySelector('[data-apply-filters]').disabled;
+  await new Promise(done=>setTimeout(done,350));
+ }
  if(name==='native_read_revision')return f.revision;
  if(name==='native_settings_bootstrap')return {revision:f.revision,org_names:['Север'],reports:mode==='empty'?1:3,groups:0};
  if(name==='native_parts_import_sources')return sources();
+ if(name==='native_daily_bounds'){
+  const {revision,data}=args.request;
+  return {revision,data,sources:sources(),first_day:first,last_day:second};
+ }
  if(name==='native_daily_filter_context'){
   const {scope}=args.request;
   return {revision:scope.revision,data:scope.data,sources:sources(),first_day:first,last_day:second,days:[]};
@@ -881,6 +890,19 @@ def _check_frequency(page, first, second):
     expect(row.locator("td").nth(2)).to_have_text("100,0%")
 
 
+def _check_pending_source(page):
+    amount = page.locator("#s1 .metric-value").first
+    expect(amount).to_have_text("190,00")
+    choose_data(page, "Общий итог")
+    page.evaluate("dailyFixture.delayPeriods=true")
+    choose_data(page, "A")
+    assert page.evaluate("dailyFixture.applyPending")
+    expect(amount).to_have_text("130,00")
+    choose_data(page, "A")
+    choose_data(page, "B", keyboard=False)
+    expect(amount).to_have_text("60,00")
+
+
 def _check_personal_sources(page):
     expect(page.locator("#referenceData")).to_be_enabled()
     expect(page.locator("#referenceData")).to_have_text("Общий итог")
@@ -890,9 +912,9 @@ def _check_personal_sources(page):
     _pick(page, "B")
     expect(page.locator("#s1 .metric-value").first).to_have_text("60,00")
     request = page.evaluate(
-        'dailyFixture.calls.findLast(c=>c.name==="native_daily_filter_context").args'
+        'dailyFixture.calls.findLast(c=>c.name==="native_daily_bounds").args'
     )
-    assert request["request"]["scope"]["data"] == {"source_id": "b"}, request
+    assert request["request"]["data"] == {"source_id": "b"}, request
     assert request["workspaceToken"] == "daily-workspace", request
 
 
@@ -971,6 +993,9 @@ def run():
             executable_path=os.environ.get("ANALIZ_QA_BROWSER")
             or shutil.which("chromium")
         )
+        with closing(_open_page(browser, web, "parts")) as page:
+            _check_pending_source(page)
+
         with closing(_open_page(browser, web, "parts")) as page:
             _check_daily_summary(page)
 

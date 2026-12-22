@@ -1,123 +1,7 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-
-async function fixture(storage = new Map(), width = 1440, timers = {setTimeout,clearTimeout}) {
-  const elements = new Map();
-  const lists = new Map();
-  function element(tag) {
-    return {tag,value:'',dataset:{}, options: [], style: {setProperty() {},removeProperty() {}}, classList: {toggle() {}},
-      append(...children) { this.options.push(...children); }, prepend(...children) { this.options.unshift(...children); },
-      replaceChildren(...children) { this.options = children; },
-      querySelector(selector) {
-        return selector==='[aria-pressed=true]'?this.options.find(child=>child.attrs?.['aria-pressed']==='true'):null;
-      },
-      querySelectorAll(selector) {
-        return this.options.flatMap(child=>[
-          ...(selector==='input[type=checkbox]'&&child.tag==='input'&&child.type==='checkbox'?[child]:[]),
-          ...(child.querySelectorAll?.(selector)||[])
-        ]);
-      },
-      attrs:{}, isConnected: true, focus() {}, closest() {return {close(){}};},
-      addEventListener() {}, hasAttribute(name) {return name in this.attrs;}, setAttribute(name,value) {this.attrs[name]=value;}, removeAttribute(name) {delete this.attrs[name];}, getBoundingClientRect() { return {height: 40}; }, getClientRects() { return [this.getBoundingClientRect()]; },
-    };
-  }
-  function one(selector) {
-    if (!elements.has(selector)) elements.set(selector, element());
-    return elements.get(selector);
-  }
-  one('.filter-fold').querySelector = one;
-  const panel = one('#reportShell');
-  panel.querySelector = one;
-  panel.querySelectorAll = selector => {
-    const n = {'[data-date]':2, '[data-shift]':2}[selector] || 0;
-    if (!lists.has(selector)) lists.set(selector, Array.from({length:n}, element));
-    return lists.get(selector);
-  };
-  one('#sharedHeader').querySelector = () => ({getBoundingClientRect: () => ({left:Math.max(32,(width-1480)/2+32)})});
-  one('#refRoot').getBoundingClientRect = () => ({left:0});
-  const document = {createElement: element, getElementById: id => id === 'refNative' ? null : one('#'+id)};
-  const calls = [], seen = [], notices = [];
-  const weeks = ['2026-11-04','2026-11-06','2026-11-16'];
-  const window = {addEventListener() {}, referenceResults: {beginScopeChange() {},failScopeChange() {},refresh(scope) {seen.push(scope);}}};
-  const choices=[{key:'group:1',kind:'group',name:'Ремонт'},{key:'work:p',kind:'work',name:'Покраска'}];
-  let dialog,modal;
-  window.referenceDesktop={dialog(){
-    const listeners=new Map();
-    modal={open:true,addEventListener(name,fn){listeners.set(name,fn);},close(){this.open=false;listeners.get('close')?.();}};
-    dialog=element();
-    dialog.append=child=>{child.closest=()=>modal;dialog.options.push(child);};
-    return dialog;
-  },setDialogApply(action){dialog.append(action);}};
-  window.sqlRowScroll={attach(){},reset(){}};
-  function checkboxInDialog(text) {
-    const visit=node=>node.options.some(child=>child.textContent===text)?node.options[0]:node.options.map(visit).find(Boolean);
-    return visit(dialog);
-  }
-  function findInDialog(text) {
-    const visit=node=>node.textContent===text||node.attrs?.['aria-label']===text?node:node.options.map(visit).find(Boolean);
-    return visit(dialog);
-  }
-  const ui = window.unifiedUI = {revision:1, notice(message) {notices.push(message);}, onSnapshot(fn) {this.configure = fn;}, api:{
-    ...require('../../tests/fixtures/calendar-transport.js'),
-    async nativeDailyFilterContext({scope}){
-      const id=scope.data.source_id;
-      calls.push(['scope',id,scope.revision]);
-      if(id==='b'&&ui.hold)await ui.hold;
-      if(id==='b'&&ui.fail)throw Error('fixture');
-      const last=id==='b'?'2025-02-01':'2026-11-29';
-      return {revision:scope.revision,data:scope.data,sources:ui.sources||[{id:'a',name:'Первый'},{id:'b',name:'Второй'}],
-        first_day:id==='b'?'2024-12-01':'2024-01-03',last_day:last};
-    },
-    async unifiedNameOptions() { calls.push('catalog');return {total_rows:choices.length}; },
-    async unifiedWorkPickerAtPage(revision,search,page,parent){
-      calls.push(['picker',revision,search,page,parent]);
-      const rows=parent?ui.groupMembers:choices;
-      return {total_rows:rows.length,rows,has_omitted_names:ui.hiddenNames===true};
-    },
-    async unifiedSelectedNameOptions(rev,keys){return {total_rows:choices.length,rows:choices.filter(row=>keys.includes(row.key))};},
-    async unifiedPeriodOptions(revision,kind,group,after,limit,day) {
-      calls.push([kind,day]);
-      if(kind==='week'&&ui.hold)await ui.hold;
-      if (kind === 'week' && ui.fail) throw Error('fixture');
-      if (day) return {rows:weeks.filter(start=>start<=window.referenceCalendar.period(day,'month')[1] && day<=window.referenceCalendar.day(start,6))
-        .map(start=>({start,end:window.referenceCalendar.day(start,6)}))};
-      return ui.periodOptions?.[kind]||{
-        min:{day:'2024-01-03',week:weeks[0],month:'2024-12-01'}[kind],
-        max:{day:'2026-11-29',week:weeks.at(-1),month:'2025-02-01'}[kind]
-      };
-    }
-  }};
-  window.localStorage={getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)};
-  const getComputedStyle=()=>({getPropertyValue:key=>({
-    '--filter-sidebar-min-width':'208px','--filter-sidebar-max-width':'272px','--filter-sidebar-gap':'12px',
-    '--filter-at-side':one('#refRoot').dataset.filterSidebar?'1':''
-  })[key]||''});
-  const observer=class {observe(){}};
-  const ctx={window,document,AbortController,getComputedStyle,matchMedia:()=>({matches:width<=680}),ResizeObserver:observer,IntersectionObserver:observer,...timers};
-  const run = name => vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../'+name+'.js'),'utf8'),ctx);
-  run('analysis-summary');
-  run('native-period-selection');
-  run('reference-calendar');
-  let draft;
-  window.referenceCalendar={...window.referenceCalendar,open:options=>{draft=options;}};
-  run('reference-filters');
-  const controls = window.referenceFilters;
-  const date = panel.querySelectorAll('[data-date]')[0];date.dataset={date:'start'};
-  panel.querySelectorAll('[data-shift]')[1].dataset.shift='1';
-  controls.init();await ui.configure({revision:1,org_names:['A']});
-  const activate=async()=>{window.sharedWorkspace={state:{mode:'shared',folder:'/fixture',daily_source_filters:true,workspace_token:'f32'}};
-    await ui.configure({revision:1,org_names:['A']});};
-  const source=async name=>{
-    const n=one('#referenceData');n.onclick({currentTarget:n});findInDialog(name).onclick();
-    await new Promise(r=>setImmediate(r));
-  };
-  const selectPeriod=value=>{const n=one('[data-period-selection]');n.value=value;return n.onchange();};
-  return {selectPeriod, controls, calls, ui, activate, source, seen, notices, one, panel, choices, window, findInDialog, checkboxInDialog, closeDialog:()=>modal.close(), draft:()=>draft, open:()=>{date.onclick();return draft;}};
-}
+const fixture = require('./reference-filters.fixture.cjs');
 
 
 test('weekly filters retain complete calendar weeks for both daily ranges',async()=>{
@@ -177,7 +61,10 @@ test('pending named bounds disable date shifts and preserve the applied date win
   assert.deepEqual(dates.map(key=>controls.scope[key]),previous);
   assert.equal(controls.scope.data.source_id,'b');
   assert.equal(next.disabled,false);
-  await source('Первый');ui.fail=true;await source('Второй');
+  await source('Первый');
+  // A previously successful B is reusable until the snapshot changes.
+  await ui.configure({revision:1,org_names:['A']});
+  ui.fail=true;await source('Второй');
   assert.equal(next.disabled,true);
   ui.fail=false;await one('[data-retry-periods]').onclick();
   assert.deepEqual(dates.map(key=>controls.scope[key]),previous);
@@ -328,7 +215,7 @@ test('deselecting a group leaves thousands of other works in scope and passes on
   assert.deepEqual([...controls.scope.excludedGroupKeys],[groupRow.key]);
   assert.deepEqual([...controls.scope.selectedKeys],[]);
   assert.deepEqual([...controls.scope.selectedNames],[]);
-  assert.deepEqual(requests,[[1,[groupRow.key]],[1,[groupRow.key]]]);
+  assert.deepEqual(requests,[[1,[groupRow.key]]],'applying reuses the exact selection already counted in the picker');
   assert.equal(one('[data-pick=works]').textContent,'Выбрано 5800 из 5870 работ');
 });
 
@@ -805,6 +692,20 @@ test('work picker distinguishes names with and without a trailing comma and sele
   assert.deepEqual([...controls.scope.selectedNames],['Ремонт,']);
 });
 
+test('flat catalogs style read-only group members without making them selectable', async () => {
+  const {one,ui,choices,findInDialog}=await fixture();
+  choices[0].has_children=true;
+  ui.groupMembers=[{kind:'work',key:'work:first',name:'Монтаж'}];
+  await ui.configure({revision:1,org_names:['A'],work_group_hierarchy:false});
+  one('[data-pick=works]').onclick();
+  await new Promise(resolve=>setImmediate(resolve));
+  findInDialog('Состав группы «Ремонт»').onclick();
+  await new Promise(resolve=>setImmediate(resolve));
+  const member=findInDialog('Монтаж');
+  assert.equal(member.className,'work-picker-member');
+  assert.equal(member.options.length,0);
+});
+
 test('work picker loads group members only on expansion and inherits selection', async () => {
   const {one,ui,calls,choices,findInDialog,checkboxInDialog,controls} = await fixture();
   choices[0].has_children=true;
@@ -875,11 +776,15 @@ test('work picker keeps the old group page during loading and returns to the gro
 });
 
 test('work picker coalesces typing and invalidates outstanding reads before the delay',async()=>{
-  const pending=new Map();
+  const pending=new Map(),loading=new Map();
   let nextTimer=0;
   const {one,ui,findInDialog,closeDialog}=await fixture(new Map(),1440,{
-    setTimeout(run,delay){assert.equal(delay,180);pending.set(++nextTimer,run);return nextTimer;},
-    clearTimeout(id){pending.delete(id);}
+    setTimeout(run,delay){
+      if(delay===220||delay===200)loading.set(++nextTimer,run);
+      else {assert.equal(delay,180);pending.set(++nextTimer,run);}
+      return nextTimer;
+    },
+    clearTimeout(id){pending.delete(id);loading.delete(id);}
   });
   const calls=[];
   let releaseInitial;
@@ -890,6 +795,9 @@ test('work picker coalesces typing and invalidates outstanding reads before the 
   };
   one('[data-pick=works]').onclick();
   const search=findInDialog('Найти работу');
+  assert.equal(findInDialog('Загрузка списка…'),undefined);
+  assert.equal(loading.size,1);
+  loading.values().next().value();
   assert.equal(findInDialog('Загрузка списка…').attrs.role,'status');
   assert.equal(findInDialog('Применить').disabled,true);
   assert.deepEqual(calls,[[1,'',0]]);
@@ -898,6 +806,7 @@ test('work picker coalesces typing and invalidates outstanding reads before the 
     search.oninput({});
   }
   assert.equal(pending.size,1);
+  assert.equal(loading.size,1);
   assert.deepEqual(calls,[[1,'',0]]);
   releaseInitial({rows:[{key:'work:old',kind:'work',name:'Старая работа'}],total_rows:1});
   await new Promise(resolve=>setImmediate(resolve));
@@ -912,15 +821,22 @@ test('work picker coalesces typing and invalidates outstanding reads before the 
   assert.equal(pending.size,1);
   closeDialog();
   assert.equal(pending.size,0);
+  assert.equal(loading.size,0);
 });
 
 test('work picker offers reopening after a snapshot change and discards the old response',async()=>{
-  const {ui,one,findInDialog}=await fixture();
+  let timer;
+  const {ui,one,findInDialog}=await fixture(new Map(),1440,{
+    setTimeout(run,delay){assert.ok(delay===200||delay===220);timer=run;return 1;},
+    clearTimeout(){timer=null;}
+  });
   let release;
   ui.api.unifiedWorkPickerAtPage=()=>new Promise(resolve=>{release=resolve;});
   one('[data-pick=works]').onclick();
+  timer();
   assert.ok(findInDialog('Загрузка списка…'));
   await ui.configure(null);
+  assert.equal(timer,null);
   assert.equal(findInDialog('Открыть список заново').disabled,true);
   ui.revision=2;
   await ui.configure({revision:2,org_names:['A']});
@@ -971,7 +887,7 @@ test('all four date anchors explain a replaced snapshot during opening and allow
   for(const date of ['base','baseEnd','start','end']){
    if(single&&['baseEnd','end'].includes(date))continue;
    const {one,controls,ui,activate,source,selectPeriod,panel,draft}=await fixture();
-   await activate();await source('Второй');await selectPeriod(single?'day:single':'day:range');
+   await activate();controls.openFilters();await source('Второй');await selectPeriod(single?'day:single':'day:range');
    const anchor=date.startsWith('base')?one(date==='base'?'[data-base-start]':'[data-base-end]'):panel.querySelectorAll('[data-date]')[date==='end'?1:0];
    if(!date.startsWith('base'))anchor.dataset.date=date;
    let finish;ui.hold=new Promise(r=>finish=r);
@@ -982,6 +898,7 @@ test('all four date anchors explain a replaced snapshot during opening and allow
    assert.notEqual(anchor.attrs['aria-busy'],'true');
    assert.match(one('[data-date-feedback]').textContent,/повторно/);
    assert.equal(controls.scope,before);
+   controls.openFilters();await source('Второй');
    ui.fail=true;await anchor.onclick();
    assert.match(one('[data-date-feedback]').textContent,/Не удалось/);
    ui.fail=false;await anchor.onclick();assert.ok(draft());

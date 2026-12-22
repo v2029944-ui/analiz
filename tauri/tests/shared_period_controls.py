@@ -1,5 +1,6 @@
 """Drive the shared period disclosure from a detail tab."""
 
+from playwright.sync_api import expect
 from reference_data_smoke import (
     apply_filter_edits,
     choose_calendar_date,
@@ -15,6 +16,30 @@ def common_filters(page):
             trigger = page.locator("#summaryFilters")
         trigger.click()
     return fold
+
+
+def choose_data(page, name, *, keyboard=True):
+    data = common_filters(page).locator("#referenceData")
+    expect(data).to_be_enabled()
+    if keyboard:
+        data.focus()
+        data.press("Enter")
+    else:
+        data.click()
+    option = page.locator("#sheet").get_by_role("button", name=name, exact=True)
+    # A new draft disables Apply until the period request resolves.
+    # Choosing the active source again can legitimately leave it disabled.
+    changed = option.get_attribute("aria-pressed") != "true"
+    if keyboard:
+        option.focus()
+        option.press("Enter")
+    else:
+        option.click()
+    apply_filter_edits(page, required=changed)
+    expect(data).to_have_text(name)
+    page.wait_for_function(
+        "name => referenceFilters.scope?.dataLabel === name", arg=name
+    )
 
 
 def common_period(page, unit, start, end=None, base=None):

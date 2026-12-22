@@ -501,7 +501,23 @@ fn daily_source_filter_context_keeps_bounds_calendar_and_selection_on_the_same_c
             "selected_keys":["work:Распил","group:g","work:Только недельная"]
         })).unwrap();
 
+        let bounds = |r: &DailyFilterContextRequest, control: Option<&AnalysisReadControl>| {
+            store.analysis_daily_bounds(&crate::storage::DailyBoundsRequest {
+                revision: r.scope.revision,
+                data: r.scope.data.clone(),
+                organizations: r.scope.organizations.clone(),
+            }, control)
+        };
+        let verify = |r: &DailyFilterContextRequest, full: &crate::storage::DailyFilterContext| {
+            let basic = bounds(r, None).unwrap();
+            assert_eq!(basic.revision, full.revision);
+            assert_eq!(basic.data, full.data);
+            assert_eq!(basic.first_day, full.first_day);
+            assert_eq!(basic.last_day, full.last_day);
+            assert_eq!(serde_json::to_value(&basic.sources).unwrap(), serde_json::to_value(&full.sources).unwrap());
+        };
         let combined = store.analysis_daily_filter_context(&request, None)?;
+        verify(&request, &combined);
         assert_eq!(combined.revision, revision);
         assert_eq!(combined.data, request.scope.data);
         assert_eq!(combined.sources[0].id, first);
@@ -515,6 +531,7 @@ fn daily_source_filter_context_keeps_bounds_calendar_and_selection_on_the_same_c
 
         request.scope.data.source_id = Some(first.clone());
         let only_first = store.analysis_daily_filter_context(&request, None)?;
+        verify(&request, &only_first);
         assert_eq!(only_first.first_day.as_deref(), Some(DAY));
         assert!(only_first.selected.iter().any(|row| row.key == "work:Распил" && row.available));
         assert!(only_first.selected.iter().any(|row| row.key == "group:g" && row.available));
@@ -530,6 +547,7 @@ fn daily_source_filter_context_keeps_bounds_calendar_and_selection_on_the_same_c
 
         request.scope.data.source_id = Some(second.clone());
         let only_second = store.analysis_daily_filter_context(&request, None)?;
+        verify(&request, &only_second);
         assert_eq!((only_second.first_day.as_deref(), only_second.last_day.as_deref()), (Some(DAY), Some(DAY)));
         assert!(only_second.days.iter().all(|day| day.covered_organizations == 0 && day.missing_organizations == 2));
         assert!(only_second.organizations.iter().all(|org| org.covered_days == 0));
@@ -548,10 +566,12 @@ fn daily_source_filter_context_keeps_bounds_calendar_and_selection_on_the_same_c
         assert_eq!(unassigned_first.days[0].covered_organizations, 0);
         request.scope.data.source_id = None;
         let unassigned_total = store.analysis_daily_filter_context(&request, None)?;
+        verify(&request, &unassigned_total);
         assert_eq!(unassigned_total.days[0].covered_organizations, 1);
         request.scope.range = range("2024-01-08", "2024-01-14");
         request.scope.data.source_id = None;
         let week_only = store.analysis_daily_filter_context(&request, None)?;
+        verify(&request, &week_only);
         assert!(week_only.days.iter().all(|day| day.covered_organizations == 0));
         assert_eq!(week_only.candidate_count, 0);
         assert!(store.unified_calendar(revision, 2024)?.days.iter().any(|day|
@@ -592,9 +612,11 @@ fn daily_source_filter_context_keeps_bounds_calendar_and_selection_on_the_same_c
 
         let control = AnalysisReadControl::default();
         control.cancel();
+        assert_eq!(bounds(&request, Some(&control)).unwrap_err(), AnalysisReadError::Cancelled);
         assert_eq!(store.analysis_daily_filter_context(&request, Some(&control)).unwrap_err(),
             AnalysisReadError::Cancelled);
         request.scope.revision -= 1;
+        assert_eq!(bounds(&request, None).unwrap_err(), AnalysisReadError::StaleRevision);
         assert_eq!(store.analysis_daily_filter_context(&request, None).unwrap_err(), AnalysisReadError::StaleRevision);
         assert_eq!(read_head(&folder)?, Some(before));
         assert_eq!(store.revision()?, revision);
