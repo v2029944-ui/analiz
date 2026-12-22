@@ -805,3 +805,47 @@ input.desktop-switch:disabled {opacity:.5;cursor:default}
  #refRoot #reportShell .filter-edit-label {font-size:var(--figma-small-size)}
 }
 }
+
+/* Date edits stay local to the dialog until both endpoints are confirmed. */
+.period-calendar .cal-range {
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;
+}
+.period-calendar .cal-range label {
+ display:grid;gap:3px;min-width:0;color:var(--text);font-weight:600;
+}
+.period-calendar .cal-range input {
+ min-width:0;width:100%;box-sizing:border-box;line-height:1.3;
+ color:var(--text);background:var(--field-bg);font:inherit;padding:5px 4px;
+ border:1px solid var(--border);border-radius:6px;
+}
+.period-calendar .cal-range .is-current input {border-color:currentColor;box-shadow:inset 0 -2px currentColor}
+.period-calendar .cal-range input:focus-visible {outline:2px solid currentColor;outline-offset:1px}
+.period-calendar .cal-range input::-webkit-calendar-picker-indicator {display:none}
+@media(max-width:340px){.period-calendar .cal-range {grid-template-columns:minmax(0,1fr)}}
+
+#refRoot .filter-clear-label {display:flex;justify-content:space-between;align-items:center;gap:4px}
+#refRoot .range-filter-slot {position:relative;min-width:0}
+#refRoot .range-filter-slot > label {display:grid;min-width:0}
+#refRoot .range-filter-slot > .filter-clear-one {position:absolute;inset-inline-end:0;top:0}
+#refRoot :is(.filter-clear-label,.filter-list-actions,.range-filter-slot,.quality-search-control) .filter-clear-one,
+#refRoot #refNative button.filter-clear-one {
+ flex:0 0 auto;padding:0;margin:0;line-height:1;font-size:16px;font-weight:600;
+ min-height:20px;min-width:22px;height:20px;width:22px;
+ background:transparent;color:var(--text);border:1px solid currentColor;border-radius:5px;cursor:pointer;
+}
+#refRoot .filter-clear-one[hidden] {display:none}
+#refRoot button.filter-clear-one:hover {text-decoration:underline}
+#refRoot button.filter-clear-one:focus-visible {outline:2px solid currentColor;outline-offset:2px}
+#refRoot #refNative .quality-search-control {display:flex;align-items:center;gap:4px;min-width:0}
+#refRoot #refNative .quality-search-control input {flex:1;min-width:0}
+#refRoot #toolsPage #refNative #upload .quality-extra-filters[open] .quality-search-field {
+ display:grid;align-content:start;min-width:0;gap:6px;line-height:20px;margin:0;padding:0;
+}
+#refRoot #toolsPage #refNative #upload .quality-extra-filters[open] .quality-search-control input {
+ height:auto;min-height:var(--quality-control-height);margin:0;
+}
+#refRoot .audit-search-block > .audit-work-search {display:flex;align-items:flex-end;gap:4px;min-width:0}
+#refRoot .audit-work-search > label {min-width:0;flex:1}
+#refRoot #refNative .audit-work-search button.filter-clear-one {min-height:44px;width:36px}
+#refRoot #refNative .quality-filter-source:not([hidden]) {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#refRoot #refNative .quality-filter-source > span {min-width:0;overflow-wrap:anywhere}

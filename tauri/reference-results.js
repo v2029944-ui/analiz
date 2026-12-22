@@ -351,7 +351,7 @@ function showDivisionChart({scope:s,result,organizations}){
 }
 function summaryRetry(s,ticket){
  const retry=button('Повторить расчёт',async()=>{
-  if(retry.disabled||s!==scope||generation!==ticket||!usable(scope)||$('#s1').getAttribute('aria-busy')==='true')return;
+  if(retry.disabled||s!==scope||generation!==ticket||!usable(scope)||!checkContext()||$('#s1').getAttribute('aria-busy')==='true')return;
   retry.disabled=true;
   document.getElementById('sheet')?.close?.();
   setBusy('#s1',true);
@@ -361,10 +361,10 @@ function summaryRetry(s,ticket){
  retry.className='button secondary';
  return retry;
 }
-async function refreshSummary(s,ticket){
- const current=()=>ticket===generation&&scope===s;
+async function refreshSummary(s,ticket,ready){
+ const current=()=>ticket===generation&&scope===s&&matchesContext(displayedContext);
  try{
-  const [result,organizations]=await window.analysisSummary.read(api,s,true);
+  const [result,organizations]=ready?[ready.result,ready.organizations]:await window.analysisSummary.read(api,s,true);
   if(!current())return;
   if(!result?.summary?.after||!Array.isArray(result.divisions)||!Array.isArray(organizations))throw Error('Некорректный результат SQL-сводки.');
   const comparable=result.divisions.filter(r=>s.organizations.includes(r.organization)&&completeDivisionSide(r,'before')&&completeDivisionSide(r,'after')).map(r=>r.organization);
@@ -381,11 +381,14 @@ async function refreshSummary(s,ticket){
   }
   drawDivisions(summaryData);
   showDivisionChart(summaryData);
-  void suggestWeeklyReports(s,after,current);
+  if(!ready){
+   const week=++weeklyTicket;
+   void suggestWeeklyReports(s,after,()=>week===weeklyTicket&&matchesContext(displayedContext));
+  }
  }catch(error){if(current()){captions(s,['#s1']);shownSummaryRevision=null;summaryData=null;writeTable($('#s1 table'),divisionHeaders(s?.metric||'amount'),[]);summaryLeaders(null,s.metric);summaryCards(null,{summary:{}},0,0);$('#s1 .quality-notice').hidden=false;const problem=$('#s1 .quality-notice span');
   problem.textContent='Не удалось рассчитать сводку: '+textError(error);
   problem.append(summaryRetry(s,ticket));}}
- finally{if(current()){
+ finally{if(ticket===generation&&scope===s&&checkContext()){
   if(!summaryData)window.analizWorkspace?.showChart(null);
   setBusy('#s1',false);
  }}
@@ -403,7 +406,7 @@ function selectionCaption(s,print=false){
  }
  return compact?'Выбрано позиций: '+names.length:names.join(' · ');
 }
-async function refreshSelectedSummary(s,ticket){
+async function refreshSelectedSummary(s,ticket,ready){
  const root=$('#selectedWorkSummary');
  if(s.allNames!==false&&!s.excludedGroupKeys?.length)return;
  const selection=workSelection(s),names=s.selectedNames||[],excluded=s.excludedGroupKeys?.length||0;
@@ -415,10 +418,11 @@ async function refreshSelectedSummary(s,ticket){
  }
  caption.textContent=selectionCaption(s);
  root.setAttribute('aria-busy','true');
- const request=new AbortController();selectedSummaryAbort=request;
- const current=()=>ticket===generation&&scope===s;
+ const request=selectedSummaryAbort||new AbortController();selectedSummaryAbort=request;
+ const current=()=>ticket===generation&&scope===s&&matchesContext(displayedContext);
  try{
-  const {summary}=await window.analysisSummary.compare(api,s,selection,false,request.signal);
+  if(!ready&&!selectedRead)selectedRead=window.analysisSummary.compare(api,s,selection,false,request.signal);
+  const {summary}=ready||await selectedRead;
   if(!current())return;
   if(!summary?.before||!summary?.after)throw Error('Некорректный результат SQL-сводки.');
   const {before,after}=summary;
@@ -439,9 +443,10 @@ async function refreshSelectedSummary(s,ticket){
   const coverage=!hasReports(after)?'За выбранный период нет пригодных отчётов.':
    incomplete(after)||incomplete(before)?'Итоги по доступным данным. Пропуски не считаются нулём.':'';
   status.textContent=[coverage,amountComparisonNote(summary),averageNote].filter(Boolean).join(' ');
+  selectedComparison={summary};
  }catch(error){
   if(current())status.textContent='Не удалось рассчитать итоги по выборке. '+textError(error);
- }finally{if(selectedSummaryAbort===request){selectedSummaryAbort=null;root.setAttribute('aria-busy','false');updatePrintButtons('#s1');}}
+ }finally{if(ticket===generation&&selectedSummaryAbort===request){selectedRead=null;selectedSummaryAbort=null;root.setAttribute('aria-busy','false');updatePrintButtons('#s1');}}
 }
 function summaryRequest(s){
  return {revision:s.revision,reportType:s.type,from:s.from,to:s.to,baseFrom:s.baseFrom,baseTo:s.baseTo,organizations:s.organizations.slice(),metric:s.metric,percent:0,minCount:0,minAmount:0,kind:'all',search:'',sort:'name',page:0};
@@ -524,22 +529,26 @@ function pageControls(total,captured,count){
  window.sqlRowScroll.attach(root,{index:captured.page,size:CHANGES_PAGE_SIZE,total,count,footer,label:'Страницы анализа изменений',go:i=>{if(changeRequest!==captured)return false;page=i;return refreshChanges();}});
 }
 async function refreshChanges({debounceSearch=false,retrying=false}={}){
- if(scopeBlocked)return;
+ if(scopeBlocked||!checkContext())return;
  if(csvJob?.tab==='s2')csvJob.control.abort();
  printAbort?.abort();changesAbort?.abort();clearTimeout(searchTimer);
  const active=document.activeElement;
  const focusAnchor=active?.closest?.('#s2 .kpi, #s2 .pager-footer button');
  const s=scope,ticket=++changesTicket,mine=generation;changeData=null;changeRequest=null;setBusy('#s2',true);
- const current=()=>scope===s&&mine===generation&&ticket===changesTicket;
+ const current=()=>scope===s&&mine===generation&&ticket===changesTicket&&matchesContext(displayedContext);
  if(!usable(s)){clearChanges(null,'Выберите периоды и подразделения.');setBusy('#s2',false);return;}
  if(shownChangesRevision!==s.revision)clearChanges(s,'',{retry:retrying});
  announceChanges('Загрузка изменений…');
  const captured=request(s),control=new AbortController();changesAbort=control;
+ const job={scope:s,key:JSON.stringify(captured),control};changesPending=job;
+ const start=()=>job.promise=loadChanges(s,captured,current,focusAnchor,control).finally(()=>{
+  if(changesPending===job)changesPending=null;
+ });
  if(debounceSearch){
-  searchTimer=setTimeout(()=>loadChanges(s,captured,current,focusAnchor,control),150);
+  searchTimer=setTimeout(start,150);
   return;
  }
- return loadChanges(s,captured,current,focusAnchor,control);
+ return start();
 }
 async function loadChanges(s,captured,current,focusAnchor,control){
  try{
@@ -583,7 +592,7 @@ async function loadChanges(s,captured,current,focusAnchor,control){
   pageControls(result.total,captured,result.rows.length);$('#s2 [data-export-changes]').disabled=result.total===0;
  }catch(error){if(current()){captions(s,['#s2']);clearChanges(s,'Не удалось рассчитать изменения: '+textError(error),{retry:true});}}
  finally{
-  if(changesAbort===control)changesAbort=null;
+  if(changesAbort===control){changesAbort=null;checkContext();}
   if(current()){
   setBusy('#s2',false);
   // Chromium drops focus while an ancestor is inert. Restore it only after unlocking.
@@ -647,10 +656,10 @@ function restoreOutputFocus(origin){
  }
 }
 async function saveCsv(anchor,title,s,tab,resultCurrent,write){
- if(csvJob||screen!==tab)return;
+ if(csvJob||screen!==tab||!checkContext())return;
  const pane=activePanel(),token=s.workspaceToken??workspaceToken(),mine=generation;
  const current=()=>scope===s&&generation===mine&&screen===tab&&activePanel()===pane&&
-  token===workspaceToken()&&resultCurrent();
+  token===workspaceToken()&&matchesContext(displayedContext)&&resultCurrent();
  const hadFocus=document.activeElement===anchor;
  const job={tab,control:new AbortController()};csvJob=job;
  if(tab==='s1'&&pairedCsv)pairedCsv.disabled=true;
@@ -664,6 +673,7 @@ async function saveCsv(anchor,title,s,tab,resultCurrent,write){
  finally{
   if(csvJob===job){
    csvJob=null;
+   if(scope===s&&generation===mine)checkContext();
    anchor.disabled=tab==='s1'?!summaryData:!changeData?.total;
    if(tab==='s1'&&pairedCsv){
     pairedCsv.disabled=anchor.disabled;
@@ -811,7 +821,7 @@ function detachPrint(root){
  if(!$('#referencePrintDocument'))delete document.body.dataset.referencePrint;
 }
 function printReady(s,tab,data,captured){
- return usable(s)&&data&&(tab==='s1'?data.scope===s&&!selectedSummaryAbort:captured)&&
+ return usable(s)&&matchesContext(displayedContext)&&data&&(tab==='s1'?data.scope===s&&!selectedSummaryAbort:captured)&&
   $('#'+tab)?.getAttribute('aria-busy')!=='true'&&(s.workspaceToken??workspaceToken())===workspaceToken();
 }
 // A WebView2 print accelerator can bypass keydown. beforeprint is synchronous:
@@ -851,7 +861,7 @@ async function printScreen(anchor,shortcut=false){
  const s=scope,mine=generation,tab=screen,data=tab==='s1'?summaryData:changeData,captured=changeRequest,ticket=changesTicket;
  if(!printReady(s,tab,data,captured)){notify('Дождитесь загрузки данных.');return;}
  const token=s.workspaceToken??workspaceToken(),pane=activePanel();
- const current=()=>scope===s&&generation===mine&&screen===tab&&token===workspaceToken()&&pane===activePanel()&&
+ const current=()=>scope===s&&generation===mine&&screen===tab&&token===workspaceToken()&&matchesContext(displayedContext)&&pane===activePanel()&&
   (tab==='s1'?summaryData===data:changeData===data&&changeRequest===captured&&changesTicket===ticket);
  printing=true;if(tab==='s2')printAbort=new AbortController();anchor.disabled=true;let root;
  try{
@@ -888,7 +898,7 @@ function init(){if(initialized)return;initialized=true;
  window.addEventListener?.('beforeprint',prepareNativePrint);
  window.addEventListener?.('afterprint',finishNativePrint);
  for(const root of ['#s1','#s2']){const quality=$(root+' .quality-notice button');if(quality){quality.textContent='Проверить отчёты';quality.addEventListener('click',e=>openQuality(e.target));}for(const n of all(root+' button')){if(n.textContent.includes('Печать'))n.addEventListener('click',()=>printScreen(n));}}
- $('#summaryImport')?.addEventListener('click',event=>window.referenceDesktop.openPanel('upload',event.target));
+ $('#summaryImport')?.addEventListener('click',event=>window.unifiedReports?.openImport?window.unifiedReports.openImport(event.currentTarget):window.referenceDesktop.openPanel('upload',event.target));
  const summaryExport=$('#s1 .data-card button');
  if(summaryExport){
   summaryExport.addEventListener('click',exportSummary);summaryExport.disabled=true;
@@ -921,11 +931,38 @@ function init(){if(initialized)return;initialized=true;
  for(const n of all('#s2 button'))if(n.textContent==='Как читать результаты?')n.addEventListener('click',()=>{const root=resultDialog('Как читать результаты?',n);root.append(el('p','Сравниваются одинаковые подразделения с пригодными отчётами за оба выбранных интервала. Одна позиция — работа в одном подразделении. Пропуски не считаются нулём. Замечание импорта само по себе не исключает отчёт; проверьте его источник.'),el('p','Карточки категорий фильтруют таблицу. Поиск и сортировка действуют на таблицу; карточки и крупнейшее изменение относятся ко всей сопоставимой выборке. Процент при нулевой базе не рассчитывается.'));});
  changeLabels(null);sensitivityCaption();captions(null);summaryCards(null,{summary:{}},0,0);clearChanges(null,'Выберите периоды и подразделения.');
 }
-function invalidateScope(value){
+// Retain only the successful result that is still displayed. The amount
+// and count leaders are both returned by the same comparison. An explicit
+// refresh with unchanged metric is a real read, even at the same revision.
+let displayedContext=null,selectedComparison=null,selectedRead=null,changesPending=null,weeklyTicket=0;
+function contextFor(value){
+ const ui=window.unifiedUI;
+ return {snapshot:ui?.snapshot,revision:ui?.revision,generation:ui?.generation,token:workspaceToken(),
+  key:JSON.stringify({...value,metric:null})};
+}
+function matchesContext(context){
+ return context&&context.snapshot===window.unifiedUI?.snapshot&&
+  context.revision===window.unifiedUI?.revision&&context.generation===window.unifiedUI?.generation&&context.token===workspaceToken();
+}
+// A replacement can arrive before the owner starts its next refresh.
+// Release only the current generation. A late operation must never unlock a newer one.
+function checkContext(){
+ if(!usable(scope)||matchesContext(displayedContext))return true;
+ failScopeChange('Данные изменились. Обновите выборку.');
+ return false;
+}
+function canReuse(value,next){
+ return scope&&(!summaryData||summaryData.scope===scope)&&!scopeBlocked&&
+  scope.metric!==value.metric&&matchesContext(displayedContext)&&
+  displayedContext.key===next.key&&(!value.workspaceToken||value.workspaceToken===next.token);
+}
+function invalidateScope(value,reuse=false){
+ selectedComparison=null;changesPending=null;displayedContext=null;
  printAbort?.abort();changesAbort?.abort();
  csvJob?.control.abort();
- const weekNote=$('#summaryWeeklyReports');if(weekNote){weekNote.hidden=true;weekNote.replaceChildren();}
- selectedSummaryAbort?.abort();selectedSummaryAbort=null;selectedSummaryRows=null;
+ const weekNote=$('#summaryWeeklyReports');if(weekNote&&!reuse){weekNote.hidden=true;weekNote.replaceChildren();}
+ if(!reuse){weeklyTicket++;selectedSummaryAbort?.abort();selectedSummaryAbort=null;selectedRead=null;}
+ selectedSummaryRows=null;
  $('#selectedWorkSummary').hidden=true;
  $('#selectedWorkSummary').setAttribute('aria-busy','false');
  $('#selectedWorkSummaryScope').textContent=$('#selectedWorkSummaryStatus').textContent='';
@@ -967,7 +1004,11 @@ function failScopeChange(message){
  setBusy('#s1',false);setBusy('#s2',false);
 }
 function refresh(value){
- scopeBlocked=false;invalidateScope(value);
+ const next=value?contextFor(value):null;
+ const reuse=value&&canReuse(value,next);
+ const ready=reuse?summaryData:null,selected=reuse?selectedComparison:null;
+ scopeBlocked=false;invalidateScope(value,reuse);
+ displayedContext=next;
  const available=usable(scope);
  if(!available||shownSummaryRevision!==scope.revision)clearSummary(available?scope:null,available);
  if(!available||shownChangesRevision!==scope.revision){
@@ -978,10 +1019,9 @@ function refresh(value){
  if(empty)empty.hidden=!emptyDatabase;
  setBusy('#s1',available&&!emptyDatabase);setBusy('#s2',available&&screen==='s2');
  if(!available)return Promise.resolve();
- const tasks=emptyDatabase?[]:[refreshSummary(scope,generation),refreshSelectedSummary(scope,generation)];if(screen==='s2')tasks.push(refreshChanges());return Promise.all(tasks);
+ const tasks=emptyDatabase?[]:[refreshSummary(scope,generation,ready),refreshSelectedSummary(scope,generation,selected)];if(screen==='s2')tasks.push(refreshChanges());return Promise.all(tasks);
 }
 function setScreen(id){
- const reopening=screen!=='s2'&&id==='s2';
  const returning=screen==='s2'&&id==='s1';
  if(screen!==id){
   printAbort?.abort();
@@ -992,11 +1032,21 @@ function setScreen(id){
   }
  }
  screen=id==='s2'?'s2':'s1';$('#s1').hidden=screen!=='s1';$('#s2').hidden=screen!=='s2';
+ if(!checkContext())return Promise.resolve();
  if(returning&&!scopeBlocked&&summaryData&&summaryData.scope===scope)showDivisionChart(summaryData);
  if(screen!=='s2'){$('#referenceChangesStatus').textContent='';return Promise.resolve();}
- if(reopening&&usable(scope)&&changeRequest&&JSON.stringify(changeRequest)===JSON.stringify(request(scope)))return Promise.resolve();
+ if(usable(scope)&&matchesContext(displayedContext)){
+  const key=JSON.stringify(request(scope));
+  if(changeData&&changeRequest&&JSON.stringify(changeRequest)===key)return Promise.resolve();
+  if(changesPending?.scope===scope&&changesPending.key===key&&!changesPending.control.signal.aborted)return changesPending.promise;
+ }
  return refreshChanges();
 }
 function resetSelection(){kind='significant';page=0;percent=30;minCount=5;minAmount=1000;clearTimeout(searchTimer);$('#s2 input[placeholder]').value='';$('#s2 [data-sort]').value='delta';sensitivityCaption();}
-window.referenceResults=Object.freeze({init,refresh,setScreen,resetSelection,beginScopeChange,failScopeChange,printShortcut});
+window.referenceResults=Object.freeze({init,refresh,setScreen,resetSelection,beginScopeChange,failScopeChange,printShortcut,
+ get hasSelectionChanges(){
+  return kind!=='significant'||page!==0||percent!==30||minCount!==5||minAmount!==1000||
+   Boolean($('#s2 input[placeholder]')?.value)||($('#s2 [data-sort]')?.value||'delta')!=='delta';
+ }
+});
 })();

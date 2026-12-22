@@ -406,6 +406,8 @@
     nativeFilterPeriods:request=>checkedCall('native_filter_periods',{request},null),
     /** @param {IpcCommands['native_dynamics_grid']['args']['request']} request */
     nativeDynamicsGrid:request=>checkedCall('native_dynamics_grid',{request},null),
+    /** @param {IpcCommands['native_daily_bounds']['args']['request']} request @param {AbortSignal} [signal] */
+    nativeDailyBounds:(request,signal)=>checkedCancellableCall('native_daily_bounds',{request},signal),
     /** @param {IpcCommands['native_daily_filter_context']['args']['request']} request @param {AbortSignal} [signal] */
     nativeDailyFilterContext:(request,signal)=>checkedCancellableCall('native_daily_filter_context',{request},signal),
     /** @param {IpcCommands['native_daily_source_rollup']['args']['request']} request @param {AbortSignal} [signal] */

@@ -100,11 +100,10 @@ pub(super) fn range_workspace(
     prepare_workspace(c, expected, s, Some(q))
 }
 
-fn prepare_workspace(
+pub(super) fn check_workspace_inputs(
     c: &Connection,
     expected: i64,
     s: &AnalysisScope,
-    range: Option<&RangeQuery>,
 ) -> Result<(), String> {
     check_revision(c, expected)?;
     check_metadata_bounds(c)?;
@@ -129,6 +128,16 @@ fn prepare_workspace(
     if !settings {
         return Err("Analysis settings unindexed; backfill settings".into());
     }
+    Ok(())
+}
+
+fn prepare_workspace(
+    c: &Connection,
+    expected: i64,
+    s: &AnalysisScope,
+    range: Option<&RangeQuery>,
+) -> Result<(), String> {
+    check_workspace_inputs(c, expected, s)?;
     group_scope(c, s.names.as_deref())?;
     c.execute_batch("CREATE TEMP TABLE an_candidates(org TEXT,start TEXT,end TEXT,report_id TEXT,warned INTEGER,PRIMARY KEY(org,start,report_id)) WITHOUT ROWID;
  CREATE TEMP TABLE an_issues(report_id TEXT,org TEXT,kind TEXT,other_report_id TEXT,PRIMARY KEY(report_id,org,kind,other_report_id)) WITHOUT ROWID;

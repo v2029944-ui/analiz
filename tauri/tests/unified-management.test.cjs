@@ -17,7 +17,7 @@ class Node{
  fire(type='click',event={}){return this.events[type]?.({preventDefault(){},stopPropagation(){},...event});}
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-function mount({groupPanel=false}={}){
+function mount({groupPanel=false,referenceCalendar}={}){
  const html=fs.readFileSync(path.resolve(__dirname,'../../index.html'),'utf8'),nodes={};for(const [,id]of html.matchAll(/id="([^"]+)"/g))nodes[id]=new Node();
  if(groupPanel){nodes.refNative=new Node();nodes.refNative.dataset.panel='groups';}
  const body=new Node(),groupsParent=new Node(),backupPanel=new Node(),backupActions=new Node(),backupLabel=new Node();body.append(groupsParent,backupPanel);groupsParent.append(nodes.groupList,nodes.groupSearchCount,nodes.groupCoverage,nodes.groupEditor,nodes.groupAuditPanel);
@@ -30,7 +30,7 @@ function mount({groupPanel=false}={}){
   chooseSqliteBackupPath:async()=>{pickers.push('backup');return backup;},unifiedClearReports:async(...args)=>{writes.push(['clear',...args]);return {revision:8};},unifiedRenameOrganizations:async(...args)=>{writes.push(['org',...args]);return {revision:8};},chooseGroupsImport:async()=>source,unifiedGroupsPreview:async()=>({hash:'hash',groups:2,works:3}),unifiedGroupsImport:async(...args)=>{writes.push(['import',...args]);return {revision:8};},chooseXlsx:async()=>source,unifiedCatalogPreview:async()=>({hash:'catalog-hash',catalog:3}),unifiedCatalogApply:async(...args)=>{writes.push(['catalog',...args]);return {revision:8};},chooseRestoreBackupPath:async()=>source,nativeRestorePreview:async()=>({verification:'a'.repeat(64),reportCount:2}),chooseRestoreDestination:async()=>{pickers.push('restore');return backup;},nativeRestoreCopy:async(...args)=>{writes.push(['copy',...args]);return {verification:'a'.repeat(64),reportCount:2};},nativeRestoreSchedule:async(...args)=>{writes.push(['schedule',...args]);return {restartRequired:true,reportCount:2};},nativeRestoreCancel:async()=>{writes.push(['cancel']);return true;},nativeBackupSqlite:async(...args)=>{writes.push(['backup',...args]);return 7;}};
  const UI={api,$:id=>nodes[id],el:(tag,text,cls)=>Object.assign(new Node(tag,text),{className:cls}),revision:null,state:{reports:[],settings:{orgNames:['А','Б','В','Г']}},notice:(...x)=>messages.push(x),onSnapshot:fn=>snapshots.push(fn),onView:(view,fn)=>views[view]=fn,onScope:fn=>scopes.push(fn),setPeriodInput:(id,kind,date)=>{nodes[id].value=date;},range:(kind,from,to,source)=>({displayType:kind,from,to,source}),scope:{revision:7,displayType:'day',source:'daily',organizations:['А'],selectedNames:['Only selected'],from:'2024-01-01',to:'2024-01-31'},request:scope=>scope,refresh:async()=>snapshot(8)};
  const sharedWorkspace={state:{mode:'personal',workspace_token:'personal',available:true,pending:false}};
- const window={sharedWorkspace,sqlRowScroll:require('./scroll-window-fixture.cjs'),unifiedUI:UI,confirm:text=>{questions.push(text);return confirm;},prompt:(...args)=>{questions.push(args[0]);return prompt;},crypto:{randomUUID:()=> 'new-id'}};
+ const window={sharedWorkspace,referenceCalendar,sqlRowScroll:require('./scroll-window-fixture.cjs'),unifiedUI:UI,confirm:text=>{questions.push(text);return confirm;},prompt:(...args)=>{questions.push(args[0]);return prompt;},crypto:{randomUUID:()=> 'new-id'}};
  function snapshot(revision,reports=12,work_group_hierarchy=false,groups){UI.revision=revision;UI.snapshot={revision,reports,work_group_hierarchy,groups};for(const fn of snapshots)fn(UI.snapshot);}
  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../analysis-summary.js'),'utf8'),{window});
  const searchTimers=new Map();
@@ -724,7 +724,7 @@ test('audit can select every matching page and assign 15 000 works after excludi
  m.api.unifiedGroupAuditAssign=async(...args)=>{assignments.push(args);return {revision:8};};
  m.snapshot(7);m.views.groups();m.nodes.groupAuditPanel.open=true;await m.nodes.groupAuditPanel.fire('toggle');await tick();
  const list=m.nodes.worksList,check=()=>list.querySelectorAll('input')[0];
- m.nodes.workSearch.value='Работа';await m.nodes.workSearch.fire('input');
+ m.nodes.workSearch.value='Работа';await m.nodes.workSearch.fire('input');await m.finishSearch();
  assert.equal(actionByText(list,'Переместить').parentNode.tagName,'td');
  assert.ok(list.querySelectorAll('th').some(node=>node.textContent==='Выполнения'));
  await actionByText(list,'Выбрать все найденные (15001)').fire();
@@ -756,7 +756,7 @@ test('one click selects only ungrouped works across pages and preserves the othe
  m.api.unifiedGroupAuditAssign=async(...args)=>{assignments.push(args);return {revision:8};};
  m.snapshot(7);m.views.groups();m.nodes.groupAuditPanel.open=true;await m.nodes.groupAuditPanel.fire('toggle');
  const list=m.nodes.worksList;
- m.nodes.workSearch.value='Работа';await m.nodes.workSearch.fire('input');
+ m.nodes.workSearch.value='Работа';await m.nodes.workSearch.fire('input');await m.finishSearch();
  const activity=list.querySelectorAll('select').find(node=>node.id==='groupAuditActivity');
  activity.value='active';await activity.fire('change');
  await actionByText(list,'Выбрать все без группы').fire();
@@ -861,7 +861,7 @@ test('audit distinguishes page, all, cancelled assignment and changed filters ac
  m.snapshot(7);m.views.groups();m.nodes.groupAuditPanel.open=true;await m.nodes.groupAuditPanel.fire('toggle');
  const press=name=>actionByText(list,name).fire(),checks=()=>list.querySelectorAll('input');
  for(const search of ['','узел']){
-  m.nodes.workSearch.value=search;await m.nodes.workSearch.fire('input');
+  m.nodes.workSearch.value=search;await m.nodes.workSearch.fire('input');await m.finishSearch();
   for(const group of ['all','ungrouped']){
    if(group==='ungrouped')await press('Без группы (9000)');
    for(const state of ['any','active','inactive','unknown']){
@@ -895,4 +895,95 @@ test('audit distinguishes page, all, cancelled assignment and changed filters ac
  await tick();m.snapshot(8);await tick();stale.resolve();await late;
  assert.ok(checks().every(c=>!c.checked));
  assert.equal(writes.length,0);
+});
+
+function responsiveAudit(){
+ let apply;
+ const m=mount({groupPanel:true,referenceCalendar:{
+  bindRange(from,to,done){apply=(first,last)=>{from.value=first;to.value=last;return done();};}
+ }});
+ const {workSearch:input,worksList:list,groupAuditPanel:panel}=m.nodes,calls=[];
+ const open=()=>{panel.open=true;return panel.fire('toggle');};
+ const close=()=>{panel.open=false;return panel.fire('toggle');};
+ const enter=()=>input.fire('keydown',{key:'Enter'});
+ const type=value=>{input.value=value;return input.fire('input');};
+ const page=search=>({rows:[{name:search||'все',active:true}],total:51});
+ m.api.unifiedGroupAuditPage=async(request,mode,search,offset,limit)=>{
+  calls.push({from:request.from,to:request.to,mode,search,offset,limit});
+  return page(search);
+ };
+ const scope=change=>{
+  m.UI.scope={...m.UI.scope,...change};for(const callback of m.scopes)callback(m.UI.scope);
+ };
+ m.snapshot(7);m.views.groups();scope({});
+ return {m,open,close,input,list,enter,type,calls,page,scope,apply};
+}
+test('audit typing coalesces edits and IME, clear and Enter run once without stale selection or stale pagination',async()=>{
+ const {m,open,input,list,enter,type,calls}=responsiveAudit();
+ await open();await list.scrollWindow.go(1);
+ const pager=list.scrollWindow,all=actionByText(list,'Выбрать все найденные (51)');
+ await all.fire();
+ const assign=actionByText(list,'Назначить группу…');
+ for(const char of 'ремонт')await type(input.value+char);
+ assert.equal(calls.length,2);assert.equal(pager.go(0),false);await assign.fire();
+ assert.equal(m.body.querySelectorAll('dialog').length,0);
+ await m.finishSearch();assert.equal(calls.length,3);
+ assert.deepEqual(calls.at(-1),{from:'2024-01-01',to:'2024-01-31',mode:'all',search:'ремонт',offset:0,limit:50});
+ assert.equal(list.querySelectorAll('input')[0].checked,false);
+ await input.fire('compositionstart');await type('з');await enter();await m.finishSearch();assert.equal(calls.length,3);
+ input.value='заправка';await input.fire('compositionend');await type('заправка');await m.finishSearch();
+ assert.equal(calls.length,4);assert.equal(calls.at(-1).search,'заправка');
+ await type('вставка');await enter();assert.equal(calls.at(-1).search,'вставка');
+ await enter();await m.finishSearch();assert.equal(calls.length,5);
+ await type('');assert.equal(calls.at(-1).search,'');await m.finishSearch();assert.equal(calls.length,6);
+});
+test('audit retains current page, checked rows and custom dates on reopen, cancels hidden search and refreshes only changed scope',async()=>{
+ const {m,open,close,list,type,calls,scope,apply}=responsiveAudit();
+ await open();
+ await apply('2024-01-04','2024-01-27');
+ assert.equal(calls.length,2);assert.equal(calls[1].from,'2024-01-04');assert.equal(calls[1].to,'2024-01-27');
+ await list.scrollWindow.go(1);
+ const check=list.querySelectorAll('input')[0];check.checked=true;await check.fire('change');
+ await close();await open();scope({metric:'amount'});await tick();
+ assert.equal(calls.length,3);assert.equal(list.querySelectorAll('input')[0],check);assert.ok(check.checked);
+ await type('л');await close();await m.finishSearch();assert.equal(calls.length,3);
+ await open();assert.equal(calls.length,4);assert.equal(calls.at(-1).search,'л');assert.equal(calls.at(-1).offset,0);
+ m.nodes.groupAuditFrom.value='2024-01-03';await m.nodes.groupAuditFrom.fire('change');
+ assert.equal(calls.at(-1).from,'2024-01-03');assert.equal(calls.at(-1).to,'2024-01-27');assert.equal(calls.length,5);
+ m.nodes.groupAuditTo.value='';await m.nodes.groupAuditTo.fire('change');
+ assert.equal(calls.at(-1).to,'2024-01-31');assert.equal(calls.length,6);
+ await type('уход');m.nodes.refNative.dataset.panel='upload';await m.finishSearch();assert.equal(calls.length,6);
+ scope({organizations:['Б']});await tick();assert.equal(calls.length,6);
+ m.nodes.refNative.dataset.panel='groups';m.views.groups();await tick();assert.equal(calls.length,7);
+ scope({data:{source_id:'Б'}});await tick();assert.equal(calls.length,8);
+});
+test('audit parallel open, late replies, errors, invalid ranges and same-revision workspace changes',async()=>{
+ const {m,list,open,close,type,enter,page,apply}=responsiveAudit(),first=deferred();
+ let reads=0;
+ m.api.unifiedGroupAuditPage=async(_request,_mode,search)=>{
+  if(++reads===1)return first.promise;
+  if(reads===3)throw Error('повторить');
+  return page(search);
+ };
+ const one=open();await close();const two=open();assert.equal(reads,1);
+ await type('новый');await enter();first.resolve(page('старый'));await Promise.all([one,two]);
+ assert.equal(reads,2);assert.ok(list.querySelectorAll('span').some(n=>n.textContent==='новый'));
+ assert.ok(!list.querySelectorAll('span').some(n=>n.textContent==='старый'));
+ m.sharedWorkspace.state.workspace_token='other';await close();await open();
+ assert.equal(reads,3);assert.ok(m.messages.some(([msg])=>msg==='повторить'));
+ await close();await open();assert.equal(reads,4);
+ m.UI.range=()=>null;
+ await apply('2024-01-20','2024-01-05');assert.equal(reads,4);
+ assert.ok(m.messages.some(([msg])=>msg.includes('корректный диапазон')));
+});
+test('audit rejects stale row, export and delayed selection actions on a workspace switch',async()=>{
+ const {m,list,open}=responsiveAudit(),picker=deferred(),writes=[];
+ m.api.chooseCsvPath=()=>picker.promise;m.api.unifiedGroupAuditCsv=(...args)=>writes.push(args);
+ await open();
+ const move=actionByText(list,'Переместить'),choose=actionByText(list,'Выбрать страницу');
+ const exporting=actionByText(m.nodes.groupAuditPanel,'Скачать CSV').fire();
+ m.sharedWorkspace.state.workspace_token='other';picker.resolve('stale.csv');await exporting;
+ await choose.fire();await move.fire();
+ assert.equal(m.body.querySelectorAll('dialog').length,0);
+ assert.equal(list.querySelectorAll('input')[0].checked,false);assert.equal(writes.length,0);
 });

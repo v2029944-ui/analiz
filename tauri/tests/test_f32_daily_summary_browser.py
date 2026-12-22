@@ -92,6 +92,10 @@ window.__TAURI__.core.invoke=async (name,args={})=>{
  if(name==='native_read_revision')return f.revision;
  if(name==='native_settings_bootstrap')return {revision:f.revision,org_names:['Север'],reports:mode==='empty'?1:3,groups:0};
  if(name==='native_parts_import_sources')return sources();
+ if(name==='native_daily_bounds'){
+  const {revision,data}=args.request;
+  return {revision,data,sources:sources(),first_day:first,last_day:second};
+ }
  if(name==='native_daily_filter_context'){
   const {scope}=args.request;
   return {revision:scope.revision,data:scope.data,sources:sources(),first_day:first,last_day:second,days:[]};
@@ -890,9 +894,9 @@ def _check_personal_sources(page):
     _pick(page, "B")
     expect(page.locator("#s1 .metric-value").first).to_have_text("60,00")
     request = page.evaluate(
-        'dailyFixture.calls.findLast(c=>c.name==="native_daily_filter_context").args'
+        'dailyFixture.calls.findLast(c=>c.name==="native_daily_bounds").args'
     )
-    assert request["request"]["scope"]["data"] == {"source_id": "b"}, request
+    assert request["request"]["data"] == {"source_id": "b"}, request
     assert request["workspaceToken"] == "daily-workspace", request
 
 

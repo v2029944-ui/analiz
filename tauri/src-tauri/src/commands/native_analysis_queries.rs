@@ -647,6 +647,30 @@ pub async fn native_report_year(
 }
 
 #[tauri::command]
+pub async fn native_daily_bounds(
+    app: AppHandle,
+    webview: Webview,
+    request: storage::DailyBoundsRequest,
+    workspace_token: Option<String>,
+    control: Option<JavaScriptChannelId>,
+) -> Result<storage::DailyBounds, AnalysisReadError> {
+    let handle = app.clone();
+    cancellable_read(
+        app,
+        webview,
+        control,
+        workspace_token,
+        move |store, control| {
+            handle
+                .state::<storage::AppRestoreLock>()
+                .check_personal_daily_filters(store)?;
+            store.analysis_daily_bounds(&request, control)
+        },
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn native_daily_filter_context(
     app: AppHandle,
     webview: Webview,

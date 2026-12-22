@@ -24,6 +24,23 @@ pub struct DailyFilterContextRequest {
     pub selected_keys: Vec<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DailyBoundsRequest {
+    pub revision: i64,
+    pub data: DailyDataScope,
+    pub organizations: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DailyBounds {
+    pub revision: i64,
+    pub data: DailyDataScope,
+    pub sources: Vec<PartsSource>,
+    pub first_day: Option<String>,
+    pub last_day: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct DailyFilterDay {
     pub day: String,
@@ -200,6 +217,54 @@ fn filter_name(row: &rusqlite::Row<'_>) -> rusqlite::Result<DailyFilterName> {
 }
 
 impl Storage {
+    /// Daily intervals are one day long. Two valid reports conflict exactly
+    /// when their organization and date match. Match workspace::CONFLICT_SQL
+    /// without building work identities, hierarchy or calendar cells.
+    pub fn analysis_daily_bounds(
+        &self,
+        request: &DailyBoundsRequest,
+        control: Option<&AnalysisReadControl>,
+    ) -> Result<DailyBounds, AnalysisReadError> {
+        self.with_daily_analysis_scope(
+            DailyRead {
+                revision: request.revision,
+                data: &request.data,
+                organizations: &request.organizations,
+                ranges: &[],
+            },
+            (&[], &[]),
+            control,
+            |analysis, scope| {
+                let mut connection = analysis.database.connect_with_control(control)?;
+                let tx = connection.transaction()?;
+                super::super::read_model::check_analysis_revision(&tx, request.revision)?;
+                request.data.install(&tx)?;
+                super::workspace::check_workspace_inputs(&tx, request.revision, scope)?;
+                let (first_day, last_day) = tx.query_row(
+                    "SELECT min(day), max(day) FROM (
+                       SELECT r.period_start AS day FROM reports r
+                       JOIN analysis_reports a ON a.report_id=r.id AND a.valid=1
+                       JOIN analysis_orgs o ON o.report_id=r.id
+                       JOIN analysis_filter_items f ON f.id=?1 AND f.item=o.org
+                       WHERE r.report_type='day'
+                       GROUP BY o.org,r.period_start HAVING count(*)=1
+                     )",
+                    [&scope.organizations],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                let sources = PartsSource::list(&tx)?;
+                analysis.check_read_control()?;
+                Ok(DailyBounds {
+                    revision: request.revision,
+                    data: request.data.clone(),
+                    sources,
+                    first_day,
+                    last_day,
+                })
+            },
+        )
+    }
+
     pub fn analysis_daily_filter_context(
         &self,
         request: &DailyFilterContextRequest,

@@ -48,10 +48,67 @@ function savedWeeksForDay(api, revision, current) {
   return page.rows.filter(row=>row.start<=value&&value<=row.end);
  };
 }
-function openCalendar({anchor, title, initial, unit='day', allowed, variants, allLabel, allSelected=false, outsideLabel, spanFor=period, weeksForDay, apply}){
+// Keep both endpoints in the dialog until one explicit confirmation. Native
+// fields allow an open-ended filter, analysis periods require both endpoints.
+function rangeEditor(range,unit,spanFor,refresh){
+ const root=make('div');root.className='cal-range';
+ const inputs=[],edited=[false,false];
+ let index=range.boundary==='end'?1:0;
+ function activate(i){
+  index=i;
+  inputs.forEach((el,k)=>el.parentElement.classList.toggle('is-current',i===k));
+ }
+ for(const [i,text] of ['С','По'].entries()){
+  const label=make('label',text),input=make('input');
+  input.type='date';input.required=!range.optional;input.min='0001-01-01';input.max='9999-12-31';
+  input.value=(i?range.to:range.from)||'';
+  input.setAttribute('aria-label',i?'Конец диапазона':'Начало диапазона');
+  label.append(input);root.append(label);inputs.push(input);
+  input.onfocus=()=>activate(i);
+  input.oninput=()=>{edited[i]=true;refresh(null);};
+  input.onchange=()=>refresh(valid(input.value)?input.value:null);
+  input.onkeydown=e=>{
+   if(e.key==='Enter'){e.preventDefault();root.closest('dialog').querySelector('.cal-confirm').click();}
+  };
+ }
+ activate(index);
+ function automatic(){return range.baseDays&&edited[0]&&!edited[1];}
+ function endpoints(){
+  const dates=inputs.map((el,i)=>edited[i]?(valid(el.value)?spanFor(el.value,unit)[i]:''):el.value);
+  if(automatic()){
+   dates[1]=day(dates[0],range.baseDays-1)||'';
+   inputs[1].value=dates[1];
+  }
+  return dates;
+ }
+ return {
+  root,endpoints,edited,automatic,
+  choose(value){
+   const span=spanFor(value,unit);
+   inputs[index].value=span[index]||'';
+   edited[index]=true;
+   const [a,b]=endpoints();
+   if(!range.optional&&a&&b&&a>b){
+    inputs[1-index].value=span[1-index]||'';
+    if(index===1)edited[0]=true;
+   }
+   activate(1-index);
+  },
+  problem(allowed){
+   const [lo,hi]=endpoints();
+   if(inputs.some((el,i)=>!el.validity.valid||el.value&&!valid(i?hi:lo)))return 'Проверьте даты начала и конца.';
+   if(lo&&hi&&lo>hi)return 'Начало диапазона позже конца.';
+   if(lo&&(!edited[1]||edited[0])&&!allowed(lo)||hi&&(!edited[0]||edited[1])&&!allowed(hi))return 'Дата за пределами доступных периодов.';
+   return '';
+  }
+ };
+}
+function openCalendar({anchor, title, initial, range, unit='day', allowed, variants, allLabel, allSelected=false, outsideLabel, spanFor=period, weeksForDay, apply}){
  if(!valid(initial))initial=serial(new Date());
  const dialog=make('dialog');dialog.className='period-calendar';dialog.setAttribute('aria-label',title);
  const heading=make('div',title);heading.className='cal-title';
+ // Otherwise showModal focuses the first date editor even when opening “По”.
+ if(range){heading.tabIndex=-1;heading.autofocus=true;}
  const toolbar=make('div');toolbar.className='cal-toolbar';
  const grid=make('div');grid.className='cal-grid';
  const weekdays=make('div');weekdays.className='cal-weekdays';
@@ -60,6 +117,10 @@ function openCalendar({anchor, title, initial, unit='day', allowed, variants, al
  const summary=make('output');summary.setAttribute('aria-live','polite');
  const actions=make('div');actions.className='cal-actions';
  let selected=initial,view=initial,mode=unit==='year'?'years':unit==='month'?'months':'days';
+ const editor=range?rangeEditor(range,unit,spanFor,value=>{
+  if(value)selected=view=value;
+  draw();
+ }):null;
  let allowOutside=false;
  const isAllowed=value=>allowOutside||!allowed||allowed.has(value);
  const monthName=new Intl.DateTimeFormat('ru-RU',{month:'long',timeZone:'UTC'});
@@ -97,7 +158,7 @@ function openCalendar({anchor, title, initial, unit='day', allowed, variants, al
   position();
  }
  function choose(v){
-  allSelected=false;selected=v;view=v;
+  allSelected=false;selected=v;view=v;editor?.choose(v);
   if(weeksForDay)void loadWeeks();else draw();
   grid.querySelector('[data-stamp="'+v+'"]')?.focus({preventScroll:true});
  }
@@ -116,6 +177,7 @@ function openCalendar({anchor, title, initial, unit='day', allowed, variants, al
   const prev=press('‹',()=>move(-1)),next=press('›',()=>move(1));prev.setAttribute('aria-label','Назад по календарю');next.setAttribute('aria-label','Вперёд по календарю');toolbar.append(prev,titleButton,next);
   const [lo,hi]=weekStart?[weekStart,day(weekStart,6)]:!weekField.hidden?[selected,selected]:spanFor(selected,unit);
   const completeSpan=valid(lo)&&valid(hi);
+  const [start,end]=editor?editor.endpoints():[lo,hi];
   const weekCaption=()=>completeSpan?(lo.slice(0,4)===hi.slice(0,4)?short(lo):stamp(lo))+' — '+stamp(hi):'Неделя выходит за границы календаря.';
   summary.textContent=unit==='year'?selected.slice(0,4):unit==='month'?capital(monthName.format(dateOf(selected)))+' '+selected.slice(0,4):unit==='week'?weekCaption():fullDate.format(dateOf(selected));
   if(weekStatus)summary.textContent=weekStatus;
@@ -123,6 +185,12 @@ function openCalendar({anchor, title, initial, unit='day', allowed, variants, al
   if(allSelected)summary.textContent=allLabel;
   if(allButton)allButton.setAttribute('aria-pressed',String(allSelected));
   confirm.disabled=Boolean(weekStatus||(!weekField.hidden&&!weekStart)||(!allSelected&&(!completeSpan||!isAllowed(selected))));
+  if(editor){
+   const problem=editor.problem(isAllowed);
+   summary.textContent=problem||(!start&&!end?'Все даты':stamp(start)+' — '+stamp(end)+
+    (editor.automatic()?' · равная длительность':''));
+   confirm.disabled=Boolean(problem);
+  }
   for(const button of variantRow.children)button.setAttribute('aria-pressed',String(!allSelected&&button.dataset.unit===unit));
   const firstDayOffset=(dateOf(iso(y,m)).getUTCDay()+6)%7;
   const count=mode==='days'?42:12;
@@ -139,7 +207,8 @@ function openCalendar({anchor, title, initial, unit='day', allowed, variants, al
    item.dataset.stamp=stamp;const selectable=mode==='days'||(mode==='months'&&unit==='month')||(mode==='years'&&unit==='year');
    if(selectable&&(!isAllowed(stamp)||unit==='week'&&!weeksForDay&&!spanFor(stamp,unit).every(valid)))item.disabled=true;
    const match=!allSelected&&(mode==='days'?stamp>=lo&&stamp<=hi:mode==='months'?stamp.slice(0,7)===selected.slice(0,7):stamp.slice(0,4)===selected.slice(0,4));
-   item.setAttribute('aria-pressed',String(match));if(mode==='days'){item.setAttribute('aria-label',fullDate.format(dateOf(stamp)));item.classList.toggle('adjacent',stamp.slice(0,7)!==view.slice(0,7))}
+   const within=editor&&selectable&&start&&end&&stamp>=start&&stamp<=end;
+   item.setAttribute('aria-pressed',String(editor&&selectable?Boolean(within||stamp===start||stamp===end):match));if(mode==='days'){item.setAttribute('aria-label',fullDate.format(dateOf(stamp)));item.classList.toggle('adjacent',stamp.slice(0,7)!==view.slice(0,7))}
    grid.append(item);
   }
   grid.onkeydown=e=>{const stride=mode==='days'?7:3,offset={ArrowLeft:-1,ArrowRight:1,ArrowUp:-stride,ArrowDown:stride}[e.key];if(!offset)return;const items=[...grid.children],nextItem=items[items.indexOf(e.target)+offset];if(nextItem?.tagName==='BUTTON'&&!nextItem.disabled){e.preventDefault();nextItem.focus()}};
@@ -166,7 +235,11 @@ function openCalendar({anchor, title, initial, unit='day', allowed, variants, al
  }):null;
  outside?.setAttribute('aria-pressed','false');
  const confirm=press('Подтвердить',async()=>{
-  const pending=apply(allSelected?null:selected,unit,weekStart,allowOutside);
+  if(dialog.inert||!dialog.open||confirm.disabled)return;
+  const [first,last]=editor?.edited||[];
+  if(editor&&!first&&!last){dialog.close();return;}
+  const pending=editor?range.apply(...editor.endpoints(),allowOutside,first&&!last,last&&!first)
+    :apply(allSelected?null:selected,unit,weekStart,allowOutside);
   // Return focus to the filters only after the period and Apply state agree.
   if(pending?.then){
    dialog.inert=true;
@@ -177,9 +250,9 @@ function openCalendar({anchor, title, initial, unit='day', allowed, variants, al
  confirm.className='cal-confirm';
  actions.append(press('Отмена',()=>dialog.close()),confirm);footer.append(summary,actions);
  const body=make('div');body.className='cal-body';body.append(weekdays,grid);
- dialog.append(heading);if(variantRow.childElementCount>1)dialog.append(variantRow);if(allButton)dialog.append(allButton);if(outside)dialog.append(outside);dialog.append(toolbar,body);if(weeksForDay)dialog.append(weekField);dialog.append(footer);(document.getElementById('refRoot')||document.body).append(dialog);draw();dialog.showModal();position();
+ dialog.append(heading);if(editor)dialog.append(editor.root);if(variantRow.childElementCount>1)dialog.append(variantRow);if(allButton)dialog.append(allButton);if(outside)dialog.append(outside);dialog.append(toolbar,body);if(weeksForDay)dialog.append(weekField);dialog.append(footer);(document.getElementById('refRoot')||document.body).append(dialog);draw();dialog.showModal();position();
  if(weeksForDay)void loadWeeks(spanFor(initial,unit)[0]);
- const focus=grid.querySelector('[aria-pressed=true]:not(:disabled)')||grid.querySelector('button:not(:disabled)');focus?.focus({preventScroll:true});
+ const focus=grid.querySelector('[data-stamp="'+selected+'"]:not(:disabled)')||grid.querySelector('[aria-pressed=true]:not(:disabled)')||grid.querySelector('button:not(:disabled)');focus?.focus({preventScroll:true});
  window.addEventListener('resize',position);dialog.addEventListener('click',e=>{if(e.target!==dialog)return;const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()});
  dialog.addEventListener('close',()=>{window.removeEventListener('resize',position);dialog.remove();anchor.focus({preventScroll:true})},{once:true});
 }
@@ -189,7 +262,84 @@ const controls=new WeakMap();
 const sourceFields=new WeakMap();
 const fieldLabels=new WeakMap();
 let fieldIndex=0;
+const ranges=new WeakMap(),clearControls=new WeakMap();
+function clearButton(input,label){
+ const button=btn('×',e=>{
+  e.preventDefault();
+  if(input.disabled||input.readOnly||!input.value)return;
+  input.value='';
+  input.dispatchEvent(new Event(ranges.has(input)?'change':'input',{bubbles:true}));
+  syncField(input);
+  (controls.get(input)||input).focus({preventScroll:true});
+ });
+ button.className='filter-clear-one';button.setAttribute('aria-label',label);button.title=label;
+ const update=()=>{
+  const hidden=!input.value||input.hidden,disabled=Boolean(input.disabled||input.readOnly);
+  if(button.hidden!==Boolean(hidden))button.hidden=Boolean(hidden);
+  if(button.disabled!==disabled)button.disabled=disabled;
+ };
+ clearControls.set(input,update);input.addEventListener('input',update);input.addEventListener('change',update);update();
+ return button;
+}
+function bindRange(from,to,apply){
+ const pair={from,to,apply};
+ for(const field of [from,to]){
+  if(!field||ranges.has(field))continue;
+  ranges.set(field,pair);
+  const host=field.closest('label')||field.parentElement;
+  const clear=clearButton(field,field===from?'Очистить начало диапазона':'Очистить конец диапазона');
+  // Keep the clear action outside the date label to avoid a second activation.
+  const slot=make('div');slot.className='range-filter-slot';
+  host.before(slot);slot.append(host,clear);
+ }
+}
+// These forms already react to one change. Keep both values consistent for
+// validation and publish only one change, even when both endpoints were edited.
+const nativePairs=[
+ ['metricKindFrom','metricKindTo',true],['reportTransferFrom','reportTransferTo',true],
+ ['rangeStart','rangeEnd'],['changesFrom','changesTo'],['comparisonRangeStart','comparisonRangeEnd'],
+ ['baseRangeStart','baseRangeEnd'],['currentRangeStart','currentRangeEnd']
+];
+function nativePair(field){
+ const ids=nativePairs.find(([a,b])=>field.id===a||field.id===b);
+ if(!ids)return;
+ const [a,b,optional=false]=ids,from=document.getElementById(a),to=document.getElementById(b);
+ // Do not turn the visible period in a single-period mode into a range.
+ const visible=()=>[from,to].every(input=>{
+  const button=controls.get(input);
+  return button&&!button.disabled&&button.getClientRects().length>0;
+ });
+ if(!visible()||kindOf(from)!==kindOf(to))return;
+ return {from,to,optional,visible,apply(changed){
+  for(const input of changed)input.dispatchEvent(new Event('input',{bubbles:true}));
+  changed[0].dispatchEvent(new Event('change',{bubbles:true}));
+ }};
+}
+function openPair(anchor,pair,field,initial){
+ const {from,to,apply}=pair,lo=from.value,hi=to.value,unit=kindOf(field);
+ const selection=window.nativePeriodSelection;
+ const startDate=selection.normalize(unit,lo),endDate=selection.normalize(unit,hi);
+ const state=()=>[window.unifiedUI?.snapshot,window.unifiedUI?.revision,window.sharedWorkspace?.state?.workspace_token];
+ const context=state();
+ openCalendar({anchor,title:'Выберите период',initial,unit,range:{
+  optional:pair.optional??true,from:startDate,to:period(endDate,unit)[1],boundary:field===from?'start':'end',
+  apply(start,end){
+   if(!anchor.isConnected||(pair.visible&&!pair.visible())||kindOf(from)!==unit||kindOf(to)!==unit||from.disabled||to.disabled||from.readOnly||to.readOnly||
+      lo!==from.value||hi!==to.value||state().some((item,i)=>item!==context[i])){
+    window.unifiedUI?.notice?.('Данные изменились. Выберите период заново.',true);return;
+   }
+   const a=start?selection.fromIsoDate(start,unit):'',b=end?selection.fromIsoDate(end,unit):'';
+   const changed=[];
+   if(lo!==a)changed.push(from);
+   if(hi!==b)changed.push(to);
+   if(!changed.length)return;
+   from.value=a;to.value=b;syncField(from);syncField(to);
+   return apply(changed);
+  }
+ }});
+}
 function syncField(field){
+ clearControls.get(field)?.();
  const trigger=controls.get(field);
  if(!trigger)return;
  const text=fieldText(field);
@@ -257,10 +407,12 @@ function openField(field,anchor){
  }
  const unit=kindOf(field),selection=window.nativePeriodSelection;
  const initial=selection.normalize(unit,field.value)||fallback;
+ const pair=ranges.get(field)||nativePair(field);
+ if(pair)return openPair(anchor,pair,field,initial);
  const allowed={has:value=>{const raw=selection.fromIsoDate(value,unit);return Boolean(raw)&&(!field.min||(unit==='year'?Number(raw)>=Number(field.min):raw>=field.min))&&(!field.max||(unit==='year'?Number(raw)<=Number(field.max):raw<=field.max));}};
  const optional=!field.required&&!field.dataset.periodType;
  openCalendar({anchor,title,initial,unit,allowed,allLabel:optional?(field.id==='dailyYear'?'Определить по Excel':'Очистить дату'):null,allSelected:optional&&!field.value,
   apply:value=>commit(value?selection.fromIsoDate(value,unit):'')});
 }
-window.referenceCalendar=Object.freeze({open:openCalendar,savedWeeksForDay,enhance,syncField,period,day,dateAt,dateOf,stamp,valid});
+window.referenceCalendar=Object.freeze({open:openCalendar,savedWeeksForDay,enhance,syncField,bindRange,clearButton,period,day,dateAt,dateOf,stamp,valid});
 })();

@@ -44,13 +44,13 @@
     <option value="month:range">Диапазон месяцев</option><option value="year:range">Диапазон лет</option>
   </optgroup>
 </select></label>
-<div class="lbl"><label for="sum-base">Режим сравнения</label><select class="sel ref-baseline" data-compare="" id="sum-base"></select></div>
-<label class="lbl">Подразделения<button aria-haspopup="dialog" class="filter-picker" data-pick="orgs" type="button">Все подразделения</button></label>
+<div class="lbl"><span class="filter-clear-label"><label for="sum-base">Режим сравнения</label><button type="button" class="filter-clear-one" data-clear-one="compare" aria-label="Сбросить режим сравнения" title="Предыдущий равный период" hidden>×</button></span><select class="sel ref-baseline" data-compare="" id="sum-base"></select></div>
+<div class="lbl"><span class="filter-clear-label"><label for="referenceOrgs">Подразделения</label><button type="button" class="filter-clear-one" data-clear-one="orgs" aria-label="Сбросить фильтр подразделений" title="Все подразделения" hidden>×</button></span><button id="referenceOrgs" aria-haspopup="dialog" class="filter-picker" data-pick="orgs" type="button">Все подразделения</button></div>
 </div>
 <div class="filter-options">
-<label class="lbl" id="referenceDataLabel">Данные<button id="referenceData" class="filter-picker" type="button" aria-haspopup="dialog" aria-describedby="referencePeriodStatus">Общий итог</button></label><small id="referencePeriodStatus" data-period-status role="status" hidden></small>
+<div class="lbl" id="referenceDataLabel"><span class="filter-clear-label"><label for="referenceData">Данные</label><button type="button" class="filter-clear-one" data-clear-one="source" aria-label="Сбросить источник отчётов" title="Общий итог" hidden>×</button></span><button id="referenceData" class="filter-picker" type="button" aria-haspopup="dialog" aria-describedby="referencePeriodStatus">Общий итог</button></div><small id="referencePeriodStatus" data-period-status role="status" hidden></small>
 <label class="lbl" title="Применяется к сводке и анализу изменений. Подробные графики имеют собственный выбор показателей.">Показатель<select class="sel" data-measure="" aria-description="Подробные графики имеют собственный выбор показателей"><option value="amount">Сумма</option><option value="count">Количество</option></select></label>
-<label class="lbl">Работы<button aria-haspopup="dialog" class="filter-picker" data-pick="works" type="button">Все работы</button></label>
+<div class="lbl"><span class="filter-clear-label"><label for="referenceWorks">Работы</label><button type="button" class="filter-clear-one" data-clear-one="works" aria-label="Сбросить фильтр работ" title="Все работы и группы" hidden>×</button></span><button id="referenceWorks" aria-haspopup="dialog" class="filter-picker" data-pick="works" type="button">Все работы</button></div>
 </div>
 <div class="report-dates unified-date-scope">
   <section class="report-date-card" aria-labelledby="sum-base-title" data-base-card>

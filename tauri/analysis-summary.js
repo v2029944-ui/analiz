@@ -53,10 +53,12 @@
     // Both summaries query all works, so group changes can reuse an in-flight read.
     const key = JSON.stringify([scope.workspaceToken??window.sharedWorkspace?.state?.workspace_token, revision, scope.data, source, type, displayType,
       from, to, baseFrom, baseTo, organizations]);
-    if (current?.key === key && (!includeWorkLeaders || current.includeWorkLeaders)) return current.result;
-    if (current?.key !== key) {
+    const snapshot=window.unifiedUI?.snapshot, generation=window.unifiedUI?.generation;
+    const same=current?.key===key&&current.api===api&&current.snapshot===snapshot&&current.generation===generation;
+    if (same && (!includeWorkLeaders || current.includeWorkLeaders)) return current.result;
+    if (!same) {
       current?.control.abort();
-      current = {key, control:new AbortController(), pending:0};
+      current = {key, api, snapshot, generation, control:new AbortController(), pending:0};
     }
     const read = current, signal = read.control.signal;
     read.pending++;

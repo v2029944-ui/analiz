@@ -133,9 +133,18 @@ test('dismissing an activity notification preserves the operation and resets for
  ui.pending[1].resolve(1);await next;
 });
 
-test('ordinary reads below one second stay busy without flashing a notification',async()=>{
+test('ordinary reads react immediately and show a notification only after 240 ms',async()=>{
  const ui=setup();ui.loadBridge();ui.loadStatus();
- const read=ui.window.desktopAPI.nativeRevision();ui.runTimers(850);
+ const read=ui.window.desktopAPI.nativeRevision();ui.runTimers(239);
+ assert.equal(ui.ids.appActivity.hidden,true);
+ ui.runTimers(240);assert.equal(ui.ids.appActivity.hidden,false);
+ ui.pending[0].resolve(1);await read;ui.runTimers();
+ assert.equal(ui.ids.appActivity.hidden,true);
+});
+
+test('a completed short read never flashes later',async()=>{
+ const ui=setup();ui.loadBridge();ui.loadStatus();
+ const read=ui.window.desktopAPI.nativeRevision();ui.runTimers(200);
  assert.equal(ui.ids.appActivity.hidden,true);
  assert.equal(ui.main.attributes['aria-busy'],'true');
  ui.pending[0].resolve(1);await read;ui.runTimers();

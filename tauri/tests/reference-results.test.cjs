@@ -663,7 +663,7 @@ test('bounds transition invalidates reads, choosers and controls through screen 
  const chooser=deferred();f.api.chooseCsvPath=()=>chooser.promise;
  const exportPending=f.s2.querySelector('[data-export-changes]').click();
  const reply=deferred();let reads=0,signal;f.api.referenceChanges=(_request,control)=>{reads++;signal=control;return reply.promise;};
- const readPending=r.setScreen('s2'),oldRow=f.s2.querySelector('tbody tr'),caption=f.s2.querySelector('.report-range').textContent;
+ const readPending=r.refresh(f.scope),oldRow=f.s2.querySelector('tbody tr'),caption=f.s2.querySelector('.report-range').textContent;
  r.beginScopeChange(f.scope.revision);assert.equal(signal.aborted,true);
  chooser.resolve('/tmp/obsolete.csv');await exportPending;assert.equal(f.exports.length,0);
  await r.setScreen('s1');await r.setScreen('s2');
@@ -1020,4 +1020,105 @@ test('summary CSV explains each one-time choice and resets it on picker and writ
  }
  assert.deepEqual(names.map(n=>n.includes('paired')),[true,false,true,false]);
  await results.refresh(null);assert.equal(note.hidden,true);
+});
+
+test('metric-only changes use the successful display snapshot, including selected work, but not other workspaces or stale data',async()=>{
+ const f=fixture(),r=f.window.referenceResults;
+ f.window.sharedWorkspace={state:{workspace_token:'common'}};
+ f.window.unifiedUI={snapshot:{revision:1,reports:3},revision:1};
+ r.init();
+ let s={...f.scope,workspaceToken:'common',allNames:false,selectedNames:['work']};
+ await r.refresh(s);assert.equal(f.calls.length,2);
+ const values=f.selected.textContent;
+ for(const metric of ['count','amount']){
+  s={...s,metric};await r.refresh(s);
+  assert.equal(f.calls.length,2);
+  assert.equal(f.selected.textContent,values);
+  assert.equal(f.s1.getAttribute('aria-busy'),'false');
+ }
+ await r.refresh(s);assert.equal(f.calls.length,4,'explicit refresh');
+ f.window.sharedWorkspace.state.workspace_token='personal';
+ s={...s,workspaceToken:'personal',metric:'count'};await r.refresh(s);
+ assert.equal(f.calls.length,6);
+ f.window.unifiedUI.snapshot={revision:1,reports:3};
+ await r.refresh({...s,metric:'amount'});assert.equal(f.calls.length,8);
+ await r.refresh({...s,selectedNames:['other']});assert.equal(f.calls.length,10);
+});
+test('active changes reuse the ready page, merge parallel clicks and retry failures',async()=>{
+ const f=fixture(),r=f.window.referenceResults,gate=deferred(),read=f.api.referenceChanges;
+ let n=0;
+ f.api.referenceChanges=async q=>{n++;if(n===1)await gate.promise;if(n===2)throw Error('rejected');return read(q);};
+ r.init();await r.refresh(f.scope);
+ const first=r.setScreen('s2'),repeat=r.setScreen('s2');gate.resolve();await Promise.all([first,repeat]);
+ assert.equal(n,1);
+ await r.setScreen('s2');assert.equal(n,1);
+ await r.refresh({...f.scope,revision:2});assert.equal(n,2);
+ await r.setScreen('s2');assert.equal(n,3);
+ await r.setScreen('s2');assert.equal(n,3);
+});
+
+test('a delayed comparison cannot join a new snapshot at the same revision and token',async()=>{
+ const f=fixture(),r=f.window.referenceResults,gate=deferred(),read=f.api.nativeAnalysisCompare;
+ f.window.unifiedUI={snapshot:{revision:1,reports:3},generation:1};
+ r.init();
+ let n=0;
+ f.api.nativeAnalysisCompare=async(...params)=>{
+  const i=++n;
+  if(i===1)await gate.promise;
+  const result=await read(...params);
+  const total={...f.total,amount:i===1?111111:222222};
+  result.summary={...result.summary,after:{...f.full,total,available_total:total}};
+  return result;
+ };
+ const a=r.refresh(f.scope);
+ f.window.unifiedUI.snapshot={revision:1,reports:3};f.window.unifiedUI.generation++;
+ r.beginScopeChange(1,true);
+ const b=r.refresh(f.scope);
+ gate.resolve();await Promise.all([a,b]);assert.equal(n,2);
+ await r.refresh({...f.scope,metric:'count'});
+ assert.equal(n,2);
+ assert.match(f.s1.textContent.replace(/\s/g,''),/222222/);
+ assert.doesNotMatch(f.s1.textContent.replace(/\s/g,''),/111111/);
+});
+test('metric change during selected work comparison shares the pending read',async()=>{
+ const f=fixture(),r=f.window.referenceResults,gate=deferred(),read=f.api.nativeAnalysisCompare;
+ const s={...f.scope,allNames:false,selectedNames:['work']};
+ r.init();
+ let n=0;
+ f.api.nativeAnalysisCompare=async(...args)=>{if(++n===2)await gate.promise;return read(...args);};
+ const first=r.refresh(s);await new Promise(resolve=>setImmediate(resolve));
+ const second=r.refresh({...s,metric:'count'});gate.resolve();await Promise.all([first,second]);
+ assert.equal(n,2);assert.equal(f.selected.hidden,false);assert.equal(f.selected.getAttribute('aria-busy'),'false');
+});
+
+test('a replaced snapshot unlocks pending panels and blocks a stale repeat at the same revision',async()=>{
+ const f=fixture(),r=f.window.referenceResults,gate=deferred();
+ f.window.unifiedUI={snapshot:{revision:1,reports:3},generation:1};
+ const read=f.api.referenceChanges;
+ let count=0;
+ f.api.referenceChanges=async q=>{count++;await gate.promise;return read(q);};
+ r.init();await r.refresh(f.scope);
+ const old=r.setScreen('s2');
+ f.window.unifiedUI.snapshot={revision:1,reports:3};
+ gate.resolve();await old;
+ assert.equal(f.s2.getAttribute('aria-busy'),'false');
+ assert.equal(f.s2.querySelector('[data-export-changes]').disabled,true);
+ await r.setScreen('s2');assert.equal(count,1);
+ await r.refresh(f.scope);assert.equal(count,2);
+ assert.equal(f.s2.getAttribute('aria-busy'),'false');
+});
+test('a replacement snapshot during the path picker cannot write the previous summary',async()=>{
+ const f=fixture(),r=f.window.referenceResults,gate=deferred();
+ f.window.unifiedUI={snapshot:{revision:1,reports:3},generation:1};
+ r.init();await r.refresh(f.scope);
+ let writes=0,asked=0;
+ f.api.chooseCsvPath=async()=>{asked++;await gate.promise;return 'example.csv';};
+ f.api.referenceSummaryCsv=async()=>{writes++;};
+ const pending=f.s1.querySelector('.data-card button').click();
+ assert.equal(asked,1);
+ f.window.unifiedUI.snapshot={revision:1,reports:3};
+ gate.resolve();await pending;
+ assert.equal(writes,0);
+ await r.refresh(f.scope);await f.s1.querySelector('.data-card button').click();
+ assert.equal(writes,1);
 });

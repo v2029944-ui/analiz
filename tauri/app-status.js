@@ -106,7 +106,7 @@
     if(has(/^shared_workspace_/))return 'Обновляем общую базу…';
     return 'Загрузка данных…';
   }
-  const noticeDelay=1000;
+  const noticeDelay=240;
   const isBusy=id=>$(id)?.getAttribute?.('aria-busy')==='true';
   const activePanel=()=>$('refNative')?.dataset?.panel;
   function reportActivities(){
@@ -155,7 +155,8 @@
     updateHint('metricKindCalculate',has(/_metric_(analysis|summary)$/)&&'Выполняем расчёт…');
     updateHint('exportGroups',has(/_groups_export$/)&&'Экспортируем группы…');
     for(const id of ['s1','s2',...Object.values(reportLoads).map(([id])=>id)]){
-      updateHint(id,reports.get(id),true);
+      // The comparison has a dedicated live status in its fixed date line.
+      updateHint(id,id==='comparisonTable'&&$('comparisonUpdateStatus')?null:reports.get(id),true);
     }
   }
   function renderActivity(){
@@ -187,7 +188,9 @@
     }
     if(activity){
       activity.classList.toggle('app-activity-read',busy&&!saves&&!preparing);
-      activity.hidden=!busy||activityDismissed||!visible;
+      const localComparison=reports.has('comparisonTable')&&$('comparisonUpdateStatus')&&
+        !saves&&!workspaceCommands.length&&commands.every(name=>name.includes('comparison')||name.includes('dynamics'));
+      activity.hidden=!busy||activityDismissed||!visible||Boolean(localComparison);
     }
     if(main)main.setAttribute('aria-busy',String(busy));
     const message=busy?operationLabel(commands,saves,stage,report):'';

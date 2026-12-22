@@ -9,7 +9,7 @@ function init(showConfirmation){
  const LIMIT=50,kinds={day:'День',week:'Неделя',month:'Месяц'},types={invalid:'Некорректное значение',skipped:'Пропуск строки',mismatch:'Расхождение',warning:'Предупреждение',missing:'Пропущен период',duplicate:'Повторный период',overlap:'Пересечение','empty-name':'Пустое название',import:'Импорт','missing-day':'Пропущен день в Excel','missing-period':'Пропущен период в Excel',other:'Другие замечания'};
  let generation=0,reportTicket=0,calendarTicket=0,qualityTicket=0,detailTicket=0;
  let reportIndex=0,qualityOffset=0;
- let renderedCalendar=null,renderedQuality=null;
+ let renderedList=null,renderedCalendar=null,renderedQuality=null;
  let year=null,calendarLoading=false;
  let calendarScope=null,calendarAbort=null;
  let sourcePath=null,sheets=[],review=null,reviewContext=null,options=null,importBusy=false,sourceTicket=0,parameterTicket=0;
@@ -29,38 +29,76 @@ function init(showConfirmation){
  const reportCaption=$('reportCount').parentElement;
  reportCaption.append(reportBaseLabel);
  const databaseDeleteScope=$('databaseDeleteScope');
- const reportListActive=()=>uploadMode==='list'&&!$('toolsPage')?.hidden&&($('refNative')?.dataset.panel??'upload')==='upload';
+ const reportsVisible=()=>!$('toolsPage')?.hidden&&($('refNative')?.dataset.panel??'upload')==='upload';
+ const reportListActive=()=>uploadMode==='list'&&reportsVisible();
+ // Only the displayed page for each view may be reused. Snapshots invalidate
+ // even an unchanged revision, e.g. after reconnecting to a restored workspace.
+ function reportContext(){
+  const w=workspaceState();
+  return JSON.stringify([generation,UI.revision,w?.mode,w?.folder,w?.workspace_token,w?.generation,w?.report_parts,w?.available,w?.pending]);
+ }
+ const requests=new Map();
+ async function readOnce(name,key,read){
+  const previous=requests.get(name);
+  if(previous&&previous.key===key)return previous.promise;
+  const request={key,promise:read()};
+  requests.set(name,request);
+  try{return await request.promise;}
+  finally{if(requests.get(name)===request)requests.delete(name);}
+ }
+ // Keep row identities inside the controller, never expose opaque file
+ // anchors or workspace tokens as HTML attributes.
+ const rowKeys=new WeakMap();
+ function rememberRow(root,opener,valid){
+  const key=rowKeys.get(opener),x=window.scrollX,y=window.scrollY;
+  const positions=[];
+  for(let node=opener.parentElement;node;node=node.parentElement){
+   if(node.scrollTop||node.scrollLeft)positions.push([node,node.scrollTop,node.scrollLeft]);
+  }
+  return ()=>{
+   if(!valid()||!reportsVisible())return;
+   const target=opener.isConnected?opener:Array.from(root.querySelectorAll('button')).find(b=>rowKeys.get(b)===key);
+   if(!target?.isConnected)return;
+   target.focus({preventScroll:true});
+   for(const [node,top,left]of positions)if(node.isConnected){node.scrollTop=top;node.scrollLeft=left;}
+   if(Number.isFinite(y))window.scrollTo?.(x,y);
+  };
+ }
  const uploadNav=el('div',undefined,'actions');uploadNav.id='unifiedUploadNav';uploadNav.setAttribute('role','group');uploadNav.setAttribute('aria-label','Разделы отчётов');
  const reportViews=[
   ['import','Загрузка','Загрузка отчётов'],['calendar','Календарь отчётов','Календарь отчётов'],
   ['list','Список отчётов','Загруженные отчёты'],['quality','Контроль качества','Контроль качества данных']
  ];
- for(const [mode,title]of reportViews){const b=button(title,()=>openUploadView(mode,mode!==uploadMode));b.id='unifiedUpload'+mode[0].toUpperCase()+mode.slice(1);b.dataset.uploadMode=mode;uploadNav.append(b);}
+ for(const [mode,title]of reportViews){const b=button(title,()=>openUploadView(mode,true));b.id='unifiedUpload'+mode[0].toUpperCase()+mode.slice(1);b.dataset.uploadMode=mode;uploadNav.append(b);}
  if(uploadPanels.import&&$('additionalMetrics'))$('importAdvanced').append($('additionalMetrics'));
  const workspacePanel=$('sharedWorkspacePanel');
  $('upload').prepend(uploadNav);
+ let navigation=0;
  function openUploadView(mode,reuse=false){
   if(!Object.hasOwn(uploadPanels,mode))return;
-  closeReportRows(false);
+  ++navigation;
+  if(mode!=='quality'){cancelSearch();composing=false;}
+  if(mode!==uploadMode||!reuse||(rowsView&&!rowsView.current())){
+   closeReportRows(false);
+   closeIssueDetail();
+  }
   uploadMode=mode;
-  if($('qualityIssueDetail'))closeIssueDetail();
   if(mode==='list'&&uploaded)uploaded.open=true;
-  for(const [key,panel]of Object.entries(uploadPanels))if(panel)panel.hidden=key!==mode;
+  for(const [key,panel]of Object.entries(uploadPanels))if(panel)panel.hidden=key!==mode||(mode==='list'&&Boolean(rowsView));
   for(const b of uploadNav.children)b.setAttribute('aria-pressed',String(b.dataset.uploadMode===mode));
   const title=$('toolsTitle');
-  if(title&&$('refNative')?.dataset.panel==='upload')title.textContent=reportViews.find(([key])=>key===mode)[2];
+  if(title&&!rowsView&&$('refNative')?.dataset.panel==='upload')title.textContent=reportViews.find(([key])=>key===mode)[2];
   if(workspacePanel)workspacePanel.hidden=mode!=='import';
   return refreshUpload(reuse);
  }
- async function openList(opener){
+ async function openDestination(mode,opener){
   window.referenceDesktop.openPanel('upload',opener);
-  // Panel entry queues the default upload view. Apply the explicit destination after it.
   await Promise.resolve();
-  return openUploadView('list');
+  if(reportsVisible())return openUploadView(mode,true);
  }
  function closeReportRows(restoreFocus=true){
   if(!rowsView)return false;
-  const {opener,backText,backLabel}=rowsView;
+  const {restore,backText,backLabel}=rowsView;
   rowsView=null;rowsPanel.hidden=true;rowsPanel.replaceChildren();
   if(uploadMode==='list')listPanel.hidden=false;
   const back=$('backBtn'),title=$('toolsTitle');
@@ -69,14 +107,13 @@ function init(showConfirmation){
    back.textContent=backText;
    if(backLabel===null)back.removeAttribute('aria-label');else back.setAttribute('aria-label',backLabel);
   }
-  if(restoreFocus&&opener.isConnected)opener.focus();
+  if(restoreFocus)restore();
   return true;
  }
  function openReportRows(report,revision,opener,current) {
-  if(!current())return;
-  closeReportRows(false);
+  if(!current()||rowsView)return;
   const back=$('backBtn'),title=$('toolsTitle');
-  const view={opener,backText:back?.textContent,backLabel:back?.getAttribute('aria-label')??null};
+  const view={current,restore:rememberRow($('reports'),opener,current),backText:back?.textContent,backLabel:back?.getAttribute('aria-label')??null};
   rowsView=view;
   const kind=reportKinds[report.report_type]?.[0];
   const heading=(kind?kind+' отчёт · ':'Отчёт · ')+periodText(report.start,report.end);
@@ -130,7 +167,7 @@ function init(showConfirmation){
  reportPager.id='unifiedReportsPager';reportPageStatus.id='unifiedReportsPage';reportPageStatus.setAttribute('role','status');
  reportPager.append(reportPageStatus);$('reports').after(reportPager);
  const selectedReportIds=new Set(),selectionLimit=500;
- let reportSummary=null,deleteReportsBusy=false,updatePageSelection=null,deletionPeriod=null;
+ let reportSummary=null,listContext=null,deleteReportsBusy=false,updatePageSelection=null,deletionPeriod=null;
  const deleteSelected=button('Удалить выбранные…',()=>deleteReports({kind:'selected',ids:[...selectedReportIds]},deleteSelected));
  const choosePeriod=button('Выбрать период…',chooseDeletionPeriod);
  const deletePeriod=button('Удалить отчёты за период…',()=>{
@@ -160,7 +197,7 @@ function init(showConfirmation){
   uploaded.after(periodDeletion);
  }
  function syncDeletionActions(){
-  const unavailable=!workspaceReady()||!Number.isSafeInteger(UI.revision)||!reportSummary?.reports;
+  const unavailable=!workspaceReady()||!Number.isSafeInteger(UI.revision)||!reportSummary?.reports||listContext!==reportContext();
   const chosen=deletionPeriod?.context.current()?deletionPeriod:null;
   deleteSelected.disabled=unavailable||!selectedReportIds.size;
   choosePeriod.disabled=unavailable||!window.referenceCalendar;
@@ -194,7 +231,8 @@ function init(showConfirmation){
  function sharedGenerationArgs(workspace){return workspace?.report_parts?[workspace.generation]:[];}
  function deletionContext(){
   const rev=UI.revision,currentGeneration=generation,workspace=workspaceState();
-  return {rev,workspace,current:()=>UI.revision===rev&&generation===currentGeneration&&reportListActive()&&workspaceReady()&&
+  const key=reportContext();
+  return {rev,workspace,current:()=>key===listContext&&reportContext()===key&&UI.revision===rev&&generation===currentGeneration&&reportListActive()&&workspaceReady()&&
    workspaceState()?.workspace_token===workspace?.workspace_token&&
    (!workspace?.report_parts||workspaceState()?.generation===workspace.generation)};
  }
@@ -288,7 +326,7 @@ function init(showConfirmation){
  window.sqlRowScroll.retire($('qualityPrev'),$('qualityNext'));
  $('qualityPage').parentElement.className='reports-page-footer';
  async function reportOrgs(id,root,rev,index=0,itemTag='span'){
-  const current=()=>UI.revision===rev&&root.isConnected;
+  const key=reportContext(),current=()=>UI.revision===rev&&key===reportContext()&&root.isConnected;
   try{
    const {rows,total_rows:total}=await api.managementReportOrgWindow(rev,id,index,LIMIT);
    if(!current())return;
@@ -425,12 +463,15 @@ function init(showConfirmation){
   if(!qualityReportId)return;
   qualityReportId=null;
   for(const id of ['qualityFrom','qualityTo','qualityReportSource']){
-   if(id!==edited){$(id).value='';if(id!=='qualityReportSource')window.referenceCalendar?.syncField?.($(id));}
+   if(id!==edited&&!(edited==='range'&&id!=='qualityReportSource')){
+    $(id).value='';window.referenceCalendar?.syncField?.($(id));
+   }
   }
   syncQualityCalendar();
  }
- function qualityAction(report,title='Контроль качества'){
+ function qualityAction(report,title='Контроль качества',context=reportContext()){
   const action=button(title,()=>{
+   if(context!==reportContext())return;
    $('qualitySource').value='saved';syncQualityPeriods();
    $('qualityPeriod').value='all';setQualityDates(report.start,report.start);
    $('qualitySearch').value='';$('qualityOrg').value='all';$('qualityType').value='all';
@@ -440,11 +481,12 @@ function init(showConfirmation){
   });
   return action;
  }
- function reportCard(r,rev,{position,showOrganizations=false,pageChecks,listKind}={}){
+ function reportCard(r,rev,{position,showOrganizations=false,pageChecks,listKind,context=reportContext(),sourceCurrent}={}){
   const inTable=Number.isInteger(position);
   const workspace=workspaceState(),token=workspace?.workspace_token;
-  const current=()=>UI.revision===rev&&workspaceReady()&&workspaceState()?.workspace_token===token&&
-   (!workspace?.report_parts||workspaceState()?.generation===workspace.generation)&&(!inTable||reportListActive());
+  const page=reportTicket;
+  const current=()=>UI.revision===rev&&workspaceReady()&&reportContext()===context&&card.isConnected&&
+   (inTable?reportListActive()&&page===reportTicket:uploadMode==='calendar'&&reportsVisible()&&sourceCurrent());
   const card=inTable?el('tr',undefined,'report-record'):el('section',undefined,'calendar-source');
   const kind=kinds[r.report_type]||r.report_type;
   const period=inTable?periodText(r.start,r.end):displayDate(r.start)+' — '+displayDate(r.end);
@@ -455,7 +497,7 @@ function init(showConfirmation){
   metadata.append(el('p','Excel: '+(r.source_name||'источник не сохранён')));
   if(!inTable)metadata.append(el('p','Строк: '+show(r.rows)+' · '+(r.amount==null?'Полная сумма':'Сумма')+': '+UI.fmt(r.amount,'amount')+' · Замечаний: '+show(r.warnings)));
   const actions=el('div',undefined,'report-card-actions');
-  actions.append(qualityAction(r));
+  actions.append(qualityAction(r,undefined,context));
   if(inTable&&hasBulkDeletion){
    const selectCell=el('td'),check=el('input');check.type='checkbox';
    check.checked=selectedReportIds.has(r.id);check.setAttribute('aria-label','Выбрать отчёт '+displayDate(r.start)+' — '+displayDate(r.end)+(r.source_name?' · '+r.source_name:''));
@@ -526,7 +568,7 @@ function init(showConfirmation){
    detailCell.append(metadata);detailRow.append(detailCell);
    if(r.warnings>0){
     const word={one:'замечание',few:'замечания',many:'замечаний',other:'замечания'}[plural.select(r.warnings)];
-    const link=qualityAction(r,r.warnings+' '+word);link.className='report-warning-link';remarks.replaceChildren(link);
+    const link=qualityAction(r,r.warnings+' '+word,context);link.className='report-warning-link';remarks.replaceChildren(link);
    }
    const canOpenRows=Boolean(api.managementReportRowsWindow);
    const open=button('Открыть',()=>{
@@ -534,6 +576,7 @@ function init(showConfirmation){
     if(current())disclosure.open=!disclosure.open;
    });
    open.className='button report-open-action';
+   rowKeys.set(open,r.id);
    open.setAttribute('aria-controls',canOpenRows?rowsPanel.id:metadata.id);
    if(!canOpenRows){
     open.setAttribute('aria-expanded','false');
@@ -549,10 +592,23 @@ function init(showConfirmation){
   }
   return card;
  }
- async function loadReports(index=reportIndex,pageSummary){
-  const rev=UI.revision,ticket=++reportTicket,root=$('reports'),token=workspaceState()?.workspace_token;
+ function loadReports(index=reportIndex,pageSummary,reuse=false){
+  const key=reportContext();
+  if(key!==listContext){
+   listContext=key;reportSummary=null;selectedReportIds.clear();deletionPeriod=null;syncDeletionActions();
+   window.sqlRowScroll.reset($('reports'));$('reports').replaceChildren();status('reportCount','');
+   if(reuse)index=0;
+  }
+  const view=JSON.stringify([key,index]);
+  if(reuse&&renderedList===view)return;
+  reportIndex=index;
+  return readOnce('list',view,()=>readReports(index,pageSummary,key,view));
+ }
+ async function readReports(index,pageSummary,key,view){
+  const rev=UI.revision,ticket=++reportTicket,root=$('reports');
+  renderedList=null;
   updatePageSelection=null;
-  const current=()=>live(rev,ticket,reportTicket)&&workspaceReady()&&workspaceState()?.workspace_token===token;
+  const current=()=>live(rev,ticket,reportTicket)&&workspaceReady()&&reportContext()===key;
   reportBaseLabel.textContent=databaseScope().label;
   if(!workspaceReady()){
    reportSummary=null;selectedReportIds.clear();syncDeletionActions();window.sqlRowScroll.reset(root);
@@ -599,16 +655,16 @@ function init(showConfirmation){
     viewport.tabIndex=0;viewport.setAttribute('role','region');viewport.setAttribute('aria-label','Таблица загруженных отчётов');
     viewport.append(table);root.append(viewport);
    }
-   for(const [position,r] of rows.entries()){body.append(...reportCard(r,rev,{position,pageChecks,listKind}));}
+   for(const [position,r] of rows.entries()){body.append(...reportCard(r,rev,{position,pageChecks,listKind,context:key}));}
    updatePageSelection?.();
    if($('qualitySource').value!=='pending')syncQualityPeriods();
    if(!rows.length)root.append(el('p','Отчёты не найдены.'));
-   reportIndex=index;
    reportPageStatus.textContent=complete?(total===1?'Показан 1 отчёт.':'Показаны все '+total+' '+reportNoun(total)+'.'):'';
    if(complete)window.sqlRowScroll.reset(root);
    // Only the current pager can reuse its summary. Refreshes start a new list read.
    else window.sqlRowScroll.attach(root,{index,size:LIMIT,count:rows.length,total,controlsOnly:true,edgeLinks:true,footer:reportPager,label:'Страницы загруженных отчётов',go:i=>current()&&loadReports(i,summary)});
    if(year===null)year=Number((summary.latest||new Date().toISOString()).slice(0,4));
+   renderedList=view;
   }catch(error){if(current()){reportSummary=null;syncDeletionActions();window.sqlRowScroll.reset(root);reportPageStatus.textContent='Список недоступен';status('reportCount','Не удалось прочитать отчёты: '+String(error.message||error));root.replaceChildren();}}
  }
  // Keep the year trigger mounted while the request changes status, so both
@@ -618,7 +674,7 @@ function init(showConfirmation){
   const initial=String(year).padStart(4,'0')+'-01-01';
   window.referenceCalendar.open({anchor:yearPicker,title:'Год календаря отчётов',initial,unit:'year',
    allowed:{has:date=>Number(date.slice(0,4))>=1&&Number(date.slice(0,4))<=9998},
-   apply:date=>{year=Number(date.slice(0,4));void loadCalendar();}});
+   apply:date=>{year=Number(date.slice(0,4));void loadCalendar(true);}});
  });
  yearPicker.id='referenceReportYear';yearPicker.setAttribute('aria-haspopup','dialog');
  const calendarYearStatus=el('p',undefined,'calendar-year-status muted');
@@ -641,13 +697,21 @@ function init(showConfirmation){
    control.setAttribute('aria-disabled',String(control.disabled||loading));
   }
  }
- async function loadCalendar(reuse=false){
+ function calendarView(){
+  const scoped=workspaceState()?.daily_source_filters===true,s=calendarScope;
+  // A year read has no metric, work selection or comparison period.
+  return JSON.stringify([reportContext(),year,scoped,scoped?
+   [s?.revision,s?.workspaceToken,s?.data,s?.organizations]:UI.snapshot?.org_names]);
+ }
+ function loadCalendar(reuse=false){
+  if(year===null&&Number.isSafeInteger(UI.revision))year=new Date().getUTCFullYear();
+  const view=calendarView();
+  if(reuse&&renderedCalendar===view)return;
+  return readOnce('calendar',view,()=>readCalendar(view));
+ }
+ async function readCalendar(view){
   const rev=UI.revision,grid=$('reportCalendar');
   const workspace=workspaceState(),scoped=workspace?.daily_source_filters===true,selection=calendarScope;
-  if(year===null&&Number.isSafeInteger(rev))year=new Date().getUTCFullYear();
-  const view=JSON.stringify([rev,generation,workspace?.workspace_token,year,scoped,
-   scoped?selection?.data?.source_id:null,scoped?selection?.organizations:null]);
-  if(reuse&&renderedCalendar===view)return;
   renderedCalendar=null;
   const ticket=++calendarTicket;
   // Reserve the last displayed grid without retaining cards from the previous selection.
@@ -656,14 +720,15 @@ function init(showConfirmation){
   clearDetails();grid.replaceChildren();
   calendarAbort?.abort();
   if(!Number.isSafeInteger(rev)){setCalendarLoading(false);return;}
-  calendarStatus('Загрузка…');setCalendarLoading(true);
+  calendarStatus();setCalendarLoading(true);
   if(scoped&&(!selection?.data||selection.revision!==rev||selection.workspaceToken!==workspace.workspace_token)){
-   calendarStatus('Подготовка выбранных данных…');return;
+   calendarStatus('Подготовка выбранных данных…');setCalendarLoading(false);return;
   }
   if(scoped&&!selection.organizations.length){calendarStatus('Выберите подразделения в фильтрах.');setCalendarLoading(false);return;}
   const combined=scoped&&selection.data.source_id==null;
   const control=new AbortController();calendarAbort=control;
-  const current=()=>live(rev,ticket,calendarTicket)&&workspaceState()?.workspace_token===workspace?.workspace_token&&(!scoped||calendarScope===selection);
+  const current=()=>live(rev,ticket,calendarTicket)&&calendarView()===view;
+  const timer=setTimeout(()=>{if(current())calendarStatus('Загрузка…');},220);
   try{
    const result=await api.nativeReportYear({revision:rev,year,data:scoped?selection.data:null,
     organizations:scoped?selection.organizations:UI.snapshot.org_names},control.signal);
@@ -685,7 +750,7 @@ function init(showConfirmation){
       unknownQuality?'Качество не подтверждено':scoped&&!loaded?'Нет данных по выбранным подразделениям':
       complete?'Есть замечания':'Полнота не подтверждена',complete:'Полнота подтверждена'}[kind];
     const details=[];
-    const b=button('',()=>void openMonth(n,month,b,label,details));b.className='calendar-period calendar-'+kind;b.dataset.month=start.slice(0,7);b.setAttribute('aria-expanded','false');b.setAttribute('aria-controls','calendarDetails');
+    const b=button('',()=>{if(current())return openMonth(n,month,b,label,details);});b.className='calendar-period calendar-'+kind;b.dataset.month=start.slice(0,7);b.setAttribute('aria-expanded','false');b.setAttribute('aria-controls','calendarDetails');
     b.append(el('strong',monthName(n)));
     if(hasSources){
      const count=scoped?'Дней с отчётами: '+loaded:reports+' '+reportNoun(reports);
@@ -706,14 +771,14 @@ function init(showConfirmation){
    grid.style.minHeight='';
    renderedCalendar=view;
   }catch(error){if(current()){calendarStatus('Не удалось прочитать календарь: '+String(error.message||error));grid.replaceChildren();clearDetails();}}
-  finally{if(current())setCalendarLoading(false);}
+  finally{clearTimeout(timer);if(ticket===calendarTicket)setCalendarLoading(false);}
  }
  async function sourceList(root,filter,rev,{index=0,showOrganizations=false}={}){
-  const token=detailTicket,current=()=>live(rev,token,detailTicket)&&root.isConnected;
+  const key=calendarView(),token=detailTicket,current=()=>live(rev,token,detailTicket)&&calendarView()===key&&root.isConnected;
   try{
    const {rows,total_rows:total}=await api.managementReportWindow(rev,reportFilter(filter),index,LIMIT);
    if(!current())return;
-   root.replaceChildren(...rows.map(r=>reportCard(r,rev,{showOrganizations})));
+   root.replaceChildren(...rows.map(r=>reportCard(r,rev,{showOrganizations,sourceCurrent:current})));
    if(!rows.length)root.append(el('p','Источники не найдены. Отсутствие отчёта не означает нулевые показатели.'));
    root.dataset.sqlScrollHost='report-sources';
    if(!showOrganizations||total>LIMIT)window.sqlRowScroll.attach(root,{index,size:LIMIT,count:rows.length,total,label:'Источники выбранного периода',go:i=>current()&&sourceList(root,filter,rev,{index:i,showOrganizations})});
@@ -722,7 +787,7 @@ function init(showConfirmation){
  }
  async function monthReportList(root,rev,from,to,index=0){
   const ticket=detailTicket;
-  const current=()=>live(rev,ticket,detailTicket)&&root.isConnected;
+  const key=calendarView(),current=()=>live(rev,ticket,detailTicket)&&calendarView()===key&&root.isConnected;
   try{
    const {rows,total_rows:total}=await api.managementReportWindow(rev,reportFilter({from,to}),index,LIMIT);
    if(!current())return;
@@ -835,14 +900,15 @@ function init(showConfirmation){
  qualityCoverage.id='qualityCoverage';
  const issueDetail=el('section',undefined,'report-issue-detail');
  issueDetail.id='qualityIssueDetail';issueDetail.hidden=true;
- let issueOpener=null;
+ let restoreIssue=null;
  function closeIssueDetail(restore=false){
   issueDetail.hidden=true;issueDetail.replaceChildren();
-  if(restore&&issueOpener?.isConnected)issueOpener.focus();
-  issueOpener=null;
+  if(restore)restoreIssue?.();
+  restoreIssue=null;
  }
- function showIssueDetail(issue,address,opener){
-  issueOpener=opener;
+ function showIssueDetail(issue,address,opener,current){
+  if(!current())return;
+  restoreIssue=rememberRow($('qualityTable'),opener,current);
   const heading=el('h3',qualityType(issue.kind)),facts=el('dl',undefined,'report-issue-facts');
   heading.tabIndex=-1;
   for(const [name,value] of [['Исходный файл',issue.source_name],['Лист Excel',issue.sheet],['Строка',issue.source_row??issue.row],['Ячейка Excel',address],['Подразделение',issue.organization],['Название работы',issue.work]]){
@@ -889,9 +955,22 @@ function init(showConfirmation){
  const periodHint=el('small',undefined,'muted');periodHint.id='qualityPeriodHint';$('qualityPeriod').after(periodHint);periodHint.after(periodRetry);
  const qualityFilters=$('qualityType').parentElement.parentElement,qualityDetails=el('details',undefined,'quality-extra-filters'),qualityExtraFields=el('div',undefined,'extended-filters');
  qualityDetails.append(el('summary','Дополнительные фильтры'),qualityExtraFields);
- for(const [id,label] of [['qualitySearch','Поиск замечаний'],['qualityReportSource','Файл источника']]){const field=el('label',label),input=el('input');input.id=id;input.type='search';input.maxLength=1024;field.append(input);qualityExtraFields.append(field);}
+ const searchFields=['qualitySearch','qualityReportSource'];
+ for(const [id,label] of [['qualitySearch','Поиск замечаний'],['qualityReportSource','Файл источника']]){
+  const field=el('div',undefined,'quality-search-field'),title=el('label',label),input=el('input'),group=el('div',undefined,'quality-search-control');
+  input.id=id;input.type='search';input.maxLength=1024;title.htmlFor=id;group.append(input);
+  const clear=window.referenceCalendar?.clearButton?.(input,id==='qualitySearch'?'Очистить поиск замечаний':'Очистить имя файла источника');
+  if(clear)group.append(clear);
+  field.append(title,group);qualityExtraFields.append(field);
+ }
  $('qualityType').replaceChildren();for(const [value,label] of [['all','Все проблемы'],...Object.entries(types)]){const o=el('option',label);o.value=value;$('qualityType').append(o);}
- for(const [id,title]of [['qualityFrom','С'],['qualityTo','По']]){const field=el('label',title),input=el('input');input.id=id;input.type='date';field.append(input);qualityExtraFields.append(field);input.addEventListener('change',()=>{unlinkReport(id);$('qualityPeriod').value='all';syncQualityCalendar();qualityOffset=0;void loadQuality();});}
+ function applyQualityDates(id){
+  unlinkReport(id);$('qualityPeriod').value='all';syncQualityCalendar();qualityOffset=0;void loadQuality(true);
+ }
+ for(const [id,title]of [['qualityFrom','С'],['qualityTo','По']]){
+  const field=el('label',title),input=el('input');input.id=id;input.type='date';field.append(input);qualityExtraFields.append(field);
+  input.addEventListener('change',()=>applyQualityDates(id));
+ }
  const sortLabel=el('label','Сортировка'),sortField=el('select');
  sortField.id='qualitySort';
  for(const [value,label] of [['','Исходный порядок'],['date-desc','Сначала новые'],['date-asc','Сначала старые'],['organization-asc','Подразделение · А–Я'],['organization-desc','Подразделение · Я–А'],['kind-asc','По типу проблемы'],['kind-desc','По типу в обратном порядке']]){
@@ -906,6 +985,7 @@ function init(showConfirmation){
  });
  resetQuality.id='qualityReset';
  qualityFilters.append(sortLabel,resetQuality,qualityDetails);
+ window.referenceCalendar?.bindRange?.($('qualityFrom'),$('qualityTo'),()=>applyQualityDates('range'));
  if(uploadPanels.quality){
   const sourceLabel=$('qualitySource').parentElement,description=uploadPanels.quality.querySelector('p');
   qualityFilters.prepend(sourceLabel);
@@ -970,79 +1050,102 @@ function init(showConfirmation){
   if(kind==='missing-period')return 'Пропущен период в Excel';
   return Object.hasOwn(types,kind)?types[kind]:'Другое замечание';
  }
- function renderQualityIssues(issues,root=$('qualityTable')){
-  page(root,'Проблемы отчётов',['Период','Подразделение','Проблема','Источник','Строка Excel','Ячейка Excel','Причина'],issues.map(i=>{
+ function renderQualityIssues(issues,current){
+  page($('qualityTable'),'Проблемы отчётов',['Период','Подразделение','Проблема','Источник','Строка Excel','Ячейка Excel','Причина'],issues.map(i=>{
    const cells=[...new Set([...(i.cells||[]),i.work_cell,i.count_cell,i.amount_cell].filter(c=>typeof c==='string'&&/^[A-Z]{1,3}[1-9]\d{0,6}$/.test(c)))];
    const sheet=!i.sheet?'':/^[A-Za-zА-Яа-яЁё0-9_]+$/.test(i.sheet)?i.sheet:"'"+i.sheet.replace(/'/g,"''")+"'";
    const address=cells.map(c=>sheet?sheet+'!'+c:c).join(', ');
    const period=i.date?displayDate(i.date):i.period_start===i.period_end?displayDate(i.period_start):[displayDate(i.period_start),displayDate(i.period_end)].filter(Boolean).join(' — ');
-   const issueAction=button(qualityType(i.kind),()=>showIssueDetail(i,address,issueAction));
+   const issueAction=button(qualityType(i.kind),()=>showIssueDetail(i,address,issueAction,current));
+   rowKeys.set(issueAction,JSON.stringify([i.report_id,i.source_anchor,i.source_name,i.sheet,i.source_row??i.row,address,i.kind,i.organization,i.work,i.reason]));
    issueAction.className='quality-issue-link';issueAction.setAttribute('aria-label','Замечание к отчёту · '+qualityType(i.kind)+(i.organization?' · '+i.organization:''));
    return [period||'Даты не сохранены',i.organization||'Не указано / общий итог',issueAction,qualitySource(i),i.source_row||i.row,address||'—',qualityReason(i,address)];
   }),[null,null,null,null,null,
    'Адреса ячеек на исходном листе, если они сохранены. При расхождении итогов указаны контрольные ячейки. Причина расхождения может находиться в строках детализации.',null]);
  }
- async function loadQuality(reuse=false){
-  const rev=UI.revision,pending=$('qualitySource').value==='pending',checked=review;
-  const token=workspaceState()?.workspace_token,filter=qualityFilter();
-  periodRetry.hidden=true;
-  const key=JSON.stringify([generation,rev,token]);
-  const needPeriods=pending?checked?.qualityPeriodsPartial===true&&!extraPreviewPeriods:periodKey!==key;
+ let searchTimer=null,composing=false;
+ function cancelSearch(){
+  clearTimeout(searchTimer);searchTimer=null;
+ }
+ function qualityView(){
+  const filter=qualityFilter(),key=reportContext(),pending=$('qualitySource').value==='pending',checked=review;
   const previewToken=pending?checked?.reviewToken:null;
-  const view=pending&&!previewToken?null:JSON.stringify([rev,generation,token,qualityOffset,filter,previewToken]);
+  const view=pending&&!previewToken?null:JSON.stringify([key,qualityOffset,filter,pending,previewToken]);
+  return {filter,key,pending,checked,view};
+ }
+ function showQualityFilters(filter,current){
+  const plain=[
+   filter.report_id&&'Выбран отчёт',filter.report_type&&kinds[filter.report_type],
+   filter.from&&'С '+displayDate(filter.from),filter.to&&'По '+displayDate(filter.to),
+   filter.search&&'Поиск: '+filter.search,filter.source&&'Файл: '+filter.source
+  ].filter(Boolean);
+  qualityFilterSource.replaceChildren();
+  if(plain.length)qualityFilterSource.append(el('span',plain.join(' · ')));
+  for(const [id,label]of [
+   ['qualityOrg',filter.organization&&'Подразделение: '+filter.organization],
+   ['qualityType',filter.kind&&'Тип: '+types[filter.kind]],
+   ['qualitySort',filter.sort&&'Сортировка: '+Array.from(sortField.children).find(o=>o.value===filter.sort)?.textContent]
+  ]){
+   if(!label)continue;
+   const condition=el('span',label+' ');
+   const reset=button('×',()=>{
+    if(!current())return;
+    $(id).value=id==='qualitySort'?'':'all';qualityOffset=0;
+    $(id).focus({preventScroll:true});void loadQuality(true);
+   });
+   reset.className='filter-clear-one';reset.setAttribute('aria-label','Снять условие «'+label+'»');
+   condition.append(reset);qualityFilterSource.append(condition);
+  }
+  qualityFilterSource.hidden=!qualityFilterSource.children.length;
+ }
+ function loadQuality(reuse=false){
+  cancelSearch();
+  const selection=qualityView(),{view}=selection;
   if(reuse&&view!==null&&renderedQuality===view)return;
+  return readOnce('quality',view,()=>readQuality(selection));
+ }
+ async function readQuality({filter,key,pending,checked,view}){
+  const rev=UI.revision;
+  const needPeriods=pending?checked?.qualityPeriodsPartial===true&&!extraPreviewPeriods:periodKey!==key;
+  periodRetry.hidden=true;
+  for(const id of searchFields)window.referenceCalendar?.syncField?.($(id));
   renderedQuality=null;
   closeIssueDetail();
   clearReportFilter.hidden=!qualityReportId;
   const ticket=++qualityTicket;
+  const current=()=>live(rev,ticket,qualityTicket)&&reportContext()===key&&(!pending||review===checked);
   window.referenceDetail?.selectButtons?.('qualitySource','qualitySourceButtons');
   qualityCoverage.hidden=pending;
-  qualityDataCard.hidden=true;
+  qualityDataCard.hidden=true;qualityDataCard.inert=false;
   qualityCategories.hidden=true;qualityCategories.textContent='';
-  const extras=[
-   filter.report_id&&'Выбран отчёт',filter.report_type&&kinds[filter.report_type],
-   filter.from&&'С '+displayDate(filter.from),filter.to&&'По '+displayDate(filter.to),
-   filter.organization&&'Подразделение: '+filter.organization,filter.kind&&types[filter.kind],
-   filter.search&&'Поиск: '+filter.search,filter.source&&'Файл: '+filter.source
-  ].filter(Boolean);
-  qualityFilterSource.hidden=!extras.length;
-  qualityFilterSource.textContent=extras.join(' · ');
+  showQualityFilters(filter,current);
   qualityActions.replaceChildren();$('qualityTable').replaceChildren();
-  status('qualityPage','');status('qualitySummary','Загрузка замечаний…');
+  status('qualityPage','');status('qualitySummary','');
   if(pending&&!checked){window.sqlRowScroll?.reset($('qualityTable'));status('qualitySummary','Сначала проверьте Excel.');return;}
   if(pending&&checked.source){window.sqlRowScroll?.reset($('qualityTable'));status('qualitySummary','Замечания к этому файлу приведены в предпросмотре по источнику.');return;}
   if(!Number.isSafeInteger(rev))return;
   const query=pending?{source:sourcePath,selection:{format:$('importFormat').value==='daily-wide'?'daily-wide':'legacy',options},reviewToken:checked.reviewToken,filter}:null;
   const request=needPeriods?{...filter,periods_after:''}:filter;
-  const readPage=(conditions,index)=>pending?api.nativePreviewQualityPage({...query,filter:conditions},index):api.unifiedQualityPage(rev,conditions,index,LIMIT);
-  if(needPeriods)periodHint.textContent='Загрузка периодов…';
-  const current=()=>live(rev,ticket,qualityTicket)&&workspaceState()?.workspace_token===token&&(!pending||review===checked);
+  const readPage=(conditions,index)=>{
+   if(!pending)return api.unifiedQualityPage(rev,conditions,index,LIMIT);
+   // Coalesce superseded scans, including continuations of a large workbook.
+   const response=previewRead.then(()=>current()?api.nativePreviewQualityPage({...query,filter:conditions},index):null);
+   previewRead=response.then(()=>{},()=>{});
+   return response;
+  };
+  if(needPeriods)periodHint.textContent='';
+  const timer=setTimeout(()=>{if(current())status('qualitySummary','Загрузка замечаний…');},220);
   try{
    const offset=qualityOffset;
-   let response;
-   if(pending){
-    // Reopening a large workbook takes time. Coalesce edits made while an
-    // earlier scan is running and execute only the latest surviving request.
-    response=previewRead.then(()=>current()?readPage(request,offset):null);
-    previewRead=response.then(()=>{},()=>{});
-   }else response=readPage(request,offset);
-   const result=await response;
+   const result=await readPage(request,offset);
    if(!current())return;
-   if(needPeriods){
-    try{await readQualityPeriods(result,request,f=>readPage(f,0),current,pending,key);}
-    catch{
-     if(!current())return;
-     periodHint.textContent='Не удалось загрузить все периоды. Можно задать даты вручную.';periodRetry.hidden=false;
-    }
-    if(!current())return;
-   }
    if(!Array.isArray(result?.issues)||result.issues.length>LIMIT)throw Error('Некорректная страница качества');
    const reports=new Set(result.issues.map(issue=>issue.diagnostic_scope!=='source'&&issue.report_id));
    const complete=!pending&&!qualityReportId&&!offset&&result.total&&result.issues.length===result.total&&[...reports].every(Boolean);
    const found=complete?'Найдено '+result.total.toLocaleString('ru-RU')+' '+issueNoun(result.total)+' в '+reports.size+
     (plural.select(reports.size)==='one'?' отчёте':' отчётах'):(pending?'Предпросмотр · ':'')+
     (result.total?'Найдено: '+result.total.toLocaleString('ru-RU'):'Замечаний по выбранным условиям нет');
-   if(result.issues.length)renderQualityIssues(result.issues);
+   if(result.issues.length)renderQualityIssues(result.issues,current);
    status('qualitySummary',result.total?found:found+'.');
    qualityDataCard.hidden=!result.total&&!result.issues.length;
    const category=(key,title)=>{
@@ -1067,7 +1170,7 @@ function init(showConfirmation){
      if(!current()||save.disabled)return;save.disabled=true;
      try{
       const destination=await api.chooseCsvPath('analiz-quality.csv');
-      if(!destination||!current())return;
+      if(!destination||!current()||uploadMode!=='quality'||!reportsVisible())return;
       const finish=window.exportHint?.(save);
       try{
        if(pending)await api.nativePreviewQualityCsv(query,destination);
@@ -1085,19 +1188,58 @@ function init(showConfirmation){
     qualityOffset=i*LIMIT;return loadQuality();
    }});
    renderedQuality=view;
+   // The page, total, counts, pagination and export are complete. Do not
+   // block interaction while loading the independent period selector.
+   if(needPeriods){
+    const waiting=setTimeout(()=>{if(current())periodHint.textContent='Загрузка периодов…';},220);
+    void readQualityPeriods(result,request,f=>readPage(f,0),current,pending,key).catch(()=>{
+     if(!current())return;
+     renderedQuality=null;
+     periodHint.textContent='Не удалось загрузить все периоды. Можно задать даты вручную.';periodRetry.hidden=false;
+    }).finally(()=>clearTimeout(waiting));
+   }
   }catch(error){if(current()){
-    if(needPeriods&&periodHint.textContent==='Загрузка периодов…'){
+    if(needPeriods){
       periodHint.textContent='Не удалось загрузить периоды.';periodRetry.hidden=false;
     }
     window.sqlRowScroll?.reset($('qualityTable'));status('qualitySummary','Не удалось прочитать замечания: '+String(error.message||error));$('qualityTable').replaceChildren();}}
+  finally{clearTimeout(timer);}
  }
- for(const id of ['qualitySource','qualityPeriod','qualityOrg','qualityType','qualityReportSource','qualitySearch','qualitySort']){
-  $(id).addEventListener(id==='qualitySearch'||id==='qualityReportSource'?'input':'change',()=>{
-   if(['qualitySource','qualityReportSource','qualityPeriod'].includes(id))unlinkReport(id);
+ function updateSearch(input,event){
+  cancelSearch();
+  if(uploadMode!=='quality'||!reportsVisible())return;
+  if(input.id==='qualityReportSource')unlinkReport(input.id);
+  qualityOffset=0;
+  const {key,view}=qualityView();
+  if(view!==null&&(view===renderedQuality||view===requests.get('quality')?.key))return;
+  // No result from the previous filter is actionable during the typing pause.
+  ++qualityTicket;requests.delete('quality');renderedQuality=null;
+  closeIssueDetail();qualityActions.replaceChildren();qualityDataCard.inert=true;
+  qualityCategories.hidden=true;periodRetry.hidden=true;qualityFilterSource.hidden=true;
+  if(composing||event.isComposing)return;
+  if(!input.value.trim())return loadQuality(true);
+  searchTimer=setTimeout(()=>{
+   searchTimer=null;
+   if(uploadMode==='quality'&&reportsVisible()&&key===reportContext())void loadQuality(true);
+  },210);
+ }
+ for(const id of searchFields){
+  const input=$(id);
+  input.addEventListener('compositionstart',()=>{composing=true;cancelSearch();});
+  input.addEventListener('compositionend',event=>{composing=false;updateSearch(input,event);});
+  input.addEventListener('input',event=>updateSearch(input,event));
+  input.addEventListener('keydown',event=>{
+   if(event.key!=='Enter'||event.isComposing||composing||uploadMode!=='quality'||!reportsVisible())return;
+   event.preventDefault();void loadQuality(true);
+  });
+ }
+ for(const id of ['qualitySource','qualityPeriod','qualityOrg','qualityType','qualitySort']){
+  $(id).addEventListener('change',()=>{
+   if(['qualitySource','qualityPeriod'].includes(id))unlinkReport(id);
    qualityOffset=0;
    if(id==='qualitySource'){$('qualityPeriod').value='all';syncQualityPeriods();}
    if(id==='qualityPeriod')setQualityDates();
-   void loadQuality();
+   void loadQuality(true);
   });
  }
  // The canonical file input is intercepted before the browser opens a File:
@@ -1370,6 +1512,9 @@ function init(showConfirmation){
  function importLock(){rememberHint.disabled=importBusy;partsOther.disabled=periodOverlap.disabled=importBusy;showPartSources();for(const id of ['excelFile','importType','importWeek','importMonth','sheetSelect','dailyYear','importMappingMode','replaceExisting'])$(id).disabled=importBusy||(id==='sheetSelect'&&!sourcePath);$('addImportMapping').disabled=importBusy;$('saveDailyFolderRule').disabled=importBusy||!review||personalPeriodReview();for(const root of [$('importColumnMappings'),$('importPeriodDates'),$('dailySheetChoices')])for(const control of root.querySelectorAll('input,select,textarea,button'))control.disabled=importBusy;updateImportStep();}
  function resetReview(message){
   rememberHint.checked=false;rememberLine.hidden=rememberHelp.hidden=true;
+  if($('qualitySource').value==='pending'){
+   renderedQuality=null;requests.delete('quality');++qualityTicket;cancelSearch();
+  }
   extraPreviewPeriods=null;clearConsent();outcome.hidden=true;review=null;reviewContext=null;options=null;$('importPreview').replaceChildren();if(uploadMode==='quality'&&$('qualitySource').value==='pending'){qualityOffset=0;syncQualityPeriods();void loadQuality();}$('saveDailyFolderRule').hidden=true;$('saveImport').disabled=true;syncReplacement();updateImportStep();if(message!==undefined)status('unifiedImportStatus',message);}
  function changed(){++parameterTicket;resetReview(sourceWasChecked?'Настройки изменены. Проверьте Excel заново.':'');}
  function periodLayoutChanged(){
@@ -2095,6 +2240,8 @@ function init(showConfirmation){
   const auto=document.createElement('script');auto.src='native-folder-auto-import.js';auto.onerror=()=>UI.notice('Не удалось загрузить управление автоимпортом. Перезапустите приложение.',true);auto.onload=()=>{const folder=document.createElement('script');folder.src='native-folder-status.js';folder.onerror=()=>UI.notice('Не удалось загрузить список файлов Excel. Перезапустите приложение.',true);document.head.append(folder);};document.head.append(auto);
  }
  UI.onSnapshot(snapshot=>{
+  cancelSearch();composing=false;calendarAbort?.abort();requests.clear();
+  renderedCalendar=renderedQuality=renderedList=null;
   closeReportRows(false);
   closeIssueDetail();
   selectedReportIds.clear();reportSummary=null;deletionPeriod=null;syncDeletionActions();
@@ -2107,16 +2254,27 @@ function init(showConfirmation){
   }
   ++generation;++reportTicket;++calendarTicket;++qualityTicket;++detailTicket;unlinkReport();periodKey=null;savedQualityPeriods.clear();syncQualityPeriods();if(!snapshot){window.sqlRowScroll?.reset($('reports'));window.sqlRowScroll?.reset($('qualityTable'));qualityActions.replaceChildren();reportPageStatus.textContent='Данные обновляются';resetReview();status('unifiedImportStatus',sourceWasChecked?'Обновление данных. Проверьте Excel заново.':'');$('reports').replaceChildren();$('reportCalendar').replaceChildren();$('calendarDetails').replaceChildren();$('qualityTable').replaceChildren();$('qualityPrev').disabled=$('qualityNext').disabled=true;return;}reportIndex=0;qualityOffset=0;resetReview();status('unifiedImportStatus',sourceWasChecked?'Данные обновлены. Перед импортом выполните новую проверку.':'');
   const selected=$('qualityOrg').value;$('qualityOrg').replaceChildren();for(const [value,label]of [['all','Все подразделения'],...(snapshot.org_names||[]).map(v=>[v,v])]){const o=el('option',label);o.value=value;$('qualityOrg').append(o);}$('qualityOrg').value=(snapshot.org_names||[]).includes(selected)?selected:'all';
-  if(!databaseVisible)void refreshUpload();
+  if(reportsVisible())void refreshUpload();
  });
- async function refreshUpload(reuse=false){if(uploadMode==='calendar')return loadCalendar(reuse);if(uploadMode==='list'&&reportListActive())return loadReports();if(uploadMode==='quality')return loadQuality(reuse);}
- UI.onView('upload',()=>openUploadView('import'));
+ async function refreshUpload(reuse=false){
+  if(uploadMode==='calendar')return loadCalendar(reuse);
+  if(uploadMode==='list'&&reportListActive())return loadReports(reportIndex,undefined,reuse);
+  if(uploadMode==='quality')return loadQuality(reuse);
+ }
+ UI.onView('upload',async()=>{
+  // Explicit links queue their destination immediately after opening the panel.
+  // Let them win before restoring a previous tab and making any reads.
+  const before=navigation;await Promise.resolve();
+  if(before===navigation&&reportsVisible())return openUploadView(uploadMode,true);
+ });
  if(databaseDeleteScope)UI.onView('databases',updateDatabaseDeleteScope);
  importLock();formatChanged();folderControls();buildUploadLayout();status('unifiedImportStatus','');void openUploadView('import');
- window.unifiedReports.refresh=refreshUpload;window.unifiedReports.openView=openUploadView;window.unifiedReports.openList=openList;
+ window.unifiedReports.refresh=refreshUpload;window.unifiedReports.openView=openUploadView;
+ window.unifiedReports.openList=opener=>openDestination('list',opener);
+ window.unifiedReports.openImport=opener=>openDestination('import',opener);
  window.unifiedReports.refreshCalendarScope=scope=>{
   calendarScope=scope;
-  if(uploadMode==='calendar')void loadCalendar();
+  if(uploadMode==='calendar'&&reportsVisible())void loadCalendar(true);
  };
  window.unifiedReports.closeReportRows=closeReportRows;
 }
