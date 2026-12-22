@@ -124,6 +124,46 @@ class WideChartTable(PreparedDesktop):
 
 
 class PeriodDynamics(PreparedDesktop):
+    def test_history_mode_stays_put_while_the_delayed_activity_bar_opens_and_closes(self):
+        page = self.page
+        page.set_viewport_size({"width": 1440, "height": 710})
+        page.evaluate("""() => {
+            const invoke=__TAURI__.core.invoke.bind(__TAURI__.core);
+            __TAURI__.core.invoke=async (cmd,args)=>{
+                if(cmd!=='unified_changes_page')return invoke(cmd,args);
+                if(window.holdHistory)await new Promise(done=>window.releaseHistory=done);
+                return {rows:[],total_rows:0,missing_examples:[],
+                    summary:{grown:0,fallen:0,new:0,gone:0,rows:0,totals:{rows:0,missing_pairs:0}}};
+            };
+            referenceDesktop.openPanel('changes');
+        }""")
+        expect(page.locator("#changes")).to_have_attribute("data-empty", "filtered")
+        options = page.locator("#changesMoreOptions")
+        if not options.evaluate("e=>e.open"):
+            options.locator(":scope > summary").click()
+        mode = page.locator("#changesMode")
+        activity = page.locator("#appActivity")
+        for offset in (0, 60):
+            with self.subTest(offset=offset):
+                expect(activity).to_be_hidden()
+                start = mode.evaluate("""async (field,offset)=>{
+                    field.focus({preventScroll:true});
+                    window.scrollTo(0,document.scrollingElement.scrollHeight-innerHeight-offset);
+                    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+                    window.holdHistory=true;
+                    return field.getBoundingClientRect().top;
+                }""", offset)
+                target = "all" if mode.input_value() != "all" else "strong"
+                mode.select_option(target)
+                expect(activity).to_be_visible()
+                expect(mode).to_be_focused()
+                during = mode.bounding_box()["y"]
+                page.evaluate("window.holdHistory=false;window.releaseHistory()")
+                expect(activity).to_be_hidden()
+                expect(mode).to_be_focused()
+                self.assertAlmostEqual(during, start, delta=1)
+                self.assertAlmostEqual(mode.bounding_box()["y"], start, delta=0.5)
+
     def test_missing_week_waits_for_calendar_response(self):
         page = self.page
         page.evaluate("""() => {

@@ -63,7 +63,7 @@
     const dismiss=dismissButton('Закрыть уведомление о ходе операции',()=>{
       activityDismissed=true;
       const restoreFocus=document.activeElement===dismiss;
-      activity.hidden=true;
+      displayActivity(true);
       if(restoreFocus)returnFocus(activityOpener);
     });
     activity.append(dismiss);
@@ -159,6 +159,24 @@
       updateHint(id,id==='comparisonTable'&&$('comparisonUpdateStatus')?null:reports.get(id),true);
     }
   }
+  function displayActivity(hidden,message=activityText?.textContent){
+    const changed=activityText&&activityText.textContent!==message;
+    if(activity.hidden===hidden&&!changed)return;
+    // The sticky header gains a row for a long read. Keep scrolled history in
+    // place, measuring the actual displacement after any native scroll clamp.
+    const history=window.scrollY>0&&activePanel()==='changes'&&(!hidden||!activity.hidden)
+      ?$('changes'):null;
+    const before=history?.getBoundingClientRect().top;
+    if(changed)activityText.textContent=message;
+    activity.hidden=hidden;
+    if(history){
+      const delta=history.getBoundingClientRect().top-before;
+      // Round both signs identically so repeated 38.5 px changes cannot drift.
+      const scale=window.devicePixelRatio||1;
+      const top=Math.sign(delta)*Math.round(Math.abs(delta)*scale)/scale;
+      if(top)window.scrollBy({top,behavior:'instant'});
+    }
+  }
   function renderActivity(){
     const reads=Number(operations?.reads)||0,saves=Number(operations?.saves)||0;
     const reports=reportActivities(),report=reports.values().next().value;
@@ -190,11 +208,10 @@
       activity.classList.toggle('app-activity-read',busy&&!saves&&!preparing);
       const localComparison=reports.has('comparisonTable')&&$('comparisonUpdateStatus')&&
         !saves&&!workspaceCommands.length&&commands.every(name=>name.includes('comparison')||name.includes('dynamics'));
-      activity.hidden=!busy||activityDismissed||!visible||Boolean(localComparison);
+      displayActivity(!busy||activityDismissed||!visible||Boolean(localComparison),
+        busy?operationLabel(commands,saves,stage,report):'');
     }
     if(main)main.setAttribute('aria-busy',String(busy));
-    const message=busy?operationLabel(commands,saves,stage,report):'';
-    if(activityText&&activityText.textContent!==message)activityText.textContent=message;
   }
   if(typeof MutationObserver==='function'){
     const observer=new MutationObserver(renderActivity);
