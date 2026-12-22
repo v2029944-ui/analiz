@@ -229,6 +229,8 @@ impl<'de> Visitor<'de> for Rows<'_> {
             "INSERT INTO temp.an_row VALUES(?1,?2,?3,?4,?5)"
         };
         let mut stmt = self.0.prepare(sql).map_err(A::Error::custom)?;
+        let mut org = self.0.prepare("INSERT OR IGNORE INTO temp.an_org VALUES(?1)")
+            .map_err(A::Error::custom)?;
         loop {
             if self.1.is_some_and(|direct| !(direct.selected)(n as usize)) {
                 if a.next_element::<IgnoredAny>()?.is_none() {
@@ -248,8 +250,7 @@ impl<'de> Visitor<'de> for Rows<'_> {
                         bounded(&w)
                             .and_then(|_| bounded(&o))
                             .map_err(A::Error::custom)?;
-                        self.0
-                            .execute("INSERT OR IGNORE INTO temp.an_org VALUES(?1)", [&o])
+                        org.execute([&o])
                             .map_err(A::Error::custom)?;
                         if let Some(direct) = self.1 {
                             direct.visited.set(direct.visited.get()+1);

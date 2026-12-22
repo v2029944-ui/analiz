@@ -1969,6 +1969,7 @@ impl Runtime {
                 replace: matches!(parts_write, PartsWrite::Allowed | PartsWrite::Reviewed(_) | PartsWrite::RenameOrganizations)
                     || access == Access::ManualPeriodWrite,
                 remove: matches!(parts_write, PartsWrite::Reviewed(_)),
+                period_exchange: access == Access::ManualPeriodWrite,
                 // A backed-up organization rename rewrites existing labels
                 // in both sources and their diagnostics, not incoming Excel.
                 other: matches!(parts_write, PartsWrite::RenameOrganizations),

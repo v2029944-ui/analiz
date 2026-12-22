@@ -298,7 +298,7 @@ impl Mount {
         let access = self.access;
         author::confirm(self.client()?, access, &p, parts::Review {
             other: yes.other, quality: yes.quality, ambiguous: yes.ambiguous,
-            remove: yes.remove, replace: yes.replace,
+            remove: yes.remove, replace: yes.replace, period_exchange: false,
         }, choice)
     }
 

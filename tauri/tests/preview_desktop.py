@@ -5,10 +5,12 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import time
 from contextlib import closing
 from pathlib import Path
 
 import preview_webview as web
+from windows_smoke import quality_evidence_xlsx
 
 
 def prepare(root):
@@ -81,4 +83,70 @@ def exercise(binary, exchange):
             with closing(sqlite3.connect(local.as_uri() + "?mode=ro", uri=True)) as db:
                 assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
                 assert db.execute("SELECT count(*) FROM daily_report_part_rows").fetchone() == (4,)
-    print("Desktop IPC, 2 profiles: 100+60 -> 130+60, neighbor 40+20 preserved", flush=True)
+
+        print("Desktop IPC, 2 profiles: 100+60 -> 130+60, neighbor 40+20 preserved", flush=True)
+        dense_day(driver, binary, author, observer, exchange)
+
+
+def measured_request(page, method, request):
+    # A JS heartbeat detects a blocked event loop. It does not measure paint.
+    result = page.evaluate("""async ({method, request}) => {
+        let previous = performance.now(), start = previous, gap = 0, ticks = 0;
+        const tick = () => {
+            const now = performance.now();
+            gap = Math.max(gap, now - previous);
+            previous = now;
+            ticks++;
+        };
+        const id = setInterval(tick, 25);
+        try {
+            const data = await window.desktopAPI[method](request);
+            tick();
+            return {data, ms:previous-start, gap, ticks};
+        } finally { clearInterval(id); }
+    }""", {"method": method, "request": request})
+    data = result.pop("data")
+    print("Dense day IPC", method, result, flush=True)
+    return data
+
+
+def dense_day(driver, binary, author, observer, exchange):
+    """Import 10,000 positions, then replace one amount three times."""
+    with web.launch(driver, binary, author) as page:
+        orgs = verify(page, 130)
+        assert len(orgs) == 4
+        for iteration in range(4):
+            delta = iteration % 2
+            rows = [["Работа", "Количество", "Сумма"]]
+            for index, org in enumerate(orgs):
+                change = delta if index == 1 else 0
+                rows.append([org, 2500, 5000 + change])
+                rows.extend([f"Операция {n}", 1, 2 + (change if n == 12 else 0)] for n in range(2500))
+            source = exchange / f"dense-{iteration}.xlsx"
+            source.write_bytes(quality_evidence_xlsx(rows))
+            token, sources = web.parts(page)
+            request = {
+                "source": str(source), "sourceId": sources[0]["id"], "workspaceToken": token,
+                "options": {"kind": "legacy", "options": {
+                    "sheet": "xl/worksheets/sheet1.xml", "kind": "day", "start": web.DAY,
+                    "organizations": orgs, "periodDates": [web.DAY],
+                    "mappings": [{"header_row": 1, "work_col": 1, "count_col": 2, "amount_col": 3}],
+                }},
+            }
+            review = measured_request(page, "nativePartsImportPreview", request)
+            assert review["replacementCount"] == review["reportCount"] == 1
+            request.update(reviewToken=review["reviewToken"], confirmation={
+                "replacePart": True, "acceptOtherSource": True, "acceptQuality": True,
+            })
+            measured_request(page, "nativePartsImportApply", request)
+            start = time.perf_counter()
+            verify(page, 20000 + delta)
+            print("Author fresh totals ms", round((time.perf_counter()-start)*1000, 2), flush=True)
+            start = time.perf_counter()
+            with web.launch(driver, binary, observer) as other:
+                verify(other, 20000 + delta)
+                print("Observer restart, sync and totals ms",
+                      round((time.perf_counter()-start)*1000, 2), flush=True)
+    with web.launch(driver, binary, author) as page:
+        verify(page, 20001)
+    print("Dense day and neighbour verified on both profiles", flush=True)

@@ -447,3 +447,68 @@ fn preview9_confirmed_xlsx_can_replace_two_identical_keys() {
     }
     assert_eq!(amounts(&writer), [65.,65.,20.,20.]);
 }
+
+#[test]
+fn review9_only_confirmed_replacement_of_period_reaches_peer() {
+    use crate::storage::{import_apply_tests, ImportConfirmation, ImportJob};
+    use analiz_import_core::StageArea;
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("new");
+    fs::create_dir(&folder).unwrap();
+    let (_a, writer) = launch(&root.path().join("writer"));
+    connect(&writer, &folder, true);
+    let (_b, reader) = launch(&root.path().join("reader"));
+    connect(&reader, &folder, false);
+    let area = StageArea::open(root.path().join("stage")).unwrap();
+    let source = root.path().join("period.xlsx");
+    for kind in ["week", "month"] {
+        let apply = |n, allow| {
+            import_apply_tests::fixture(&source, n);
+            let start = if kind == "week" { "2024-01-01" } else { "2024-02-01" };
+            let input = import_apply_tests::prepared(&area, &source, kind, start);
+            let token = writer.status().unwrap().workspace_token;
+            writer.execute(Some(&token), Access::ManualPeriodWrite, |store| {
+                let preview = store.preview_import(&input)?;
+                let result = store.apply_import(&input, &preview, ImportConfirmation {
+                    replace_exact: allow, ..Default::default()
+                }, &ImportJob::new(), |_| {})?;
+                Ok(result)
+            })
+        };
+        assert_eq!(apply(2, false).unwrap().reports, 1);
+        let before = reader.sync().unwrap().generation;
+        assert!(apply(3, false).unwrap_err().contains("explicit confirmation"));
+        assert_eq!(reader.sync().unwrap().generation, before);
+        assert_eq!(apply(3, true).unwrap().replaced, 1);
+        let status = reader.sync().unwrap();
+        assert_eq!(status.generation, Some(before.unwrap()+1));
+        reader.execute(Some(&status.workspace_token), Access::Read, |store| {
+            let db = store.connect()?;
+            let totals: (i64,i64) = db.query_row(
+                "SELECT count(DISTINCT id), count(r.row_index) FROM reports d
+                 JOIN report_rows r ON d.id=r.report_id WHERE report_type=?1", [kind],
+                |row| Ok((row.get(0)?,row.get(1)?))).map_err(err)?;
+            assert_eq!(totals, (1,3));
+            Ok(())
+        }).unwrap();
+    }
+}
+
+#[test]
+fn preview9_source_lookup_waits_for_a_short_publication_lock() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("new");
+    fs::create_dir(&folder).unwrap();
+    let (_lease, runtime) = launch(&root.path().join("reader"));
+    let token = connect(&runtime, &folder, true);
+    let generation = runtime.status().unwrap().generation;
+    let lock = lock_publication(&directory(&folder).unwrap()).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(lock);
+    });
+    let sources = runtime.parts_import_sources(&token);
+    release.join().unwrap();
+    assert_eq!(sources.unwrap().len(), 2);
+    assert_eq!(runtime.status().unwrap().generation, generation);
+}

@@ -288,9 +288,27 @@ impl Open {
     }
 }
 
+// Retry only an occupied lock, before reading the head or changing state.
+// Never replay a transition, an import or a publication after an I/O error.
+fn read_guard(folder: &Path) -> Result<File> {
+    let busy = fs2::lock_contended_error().raw_os_error();
+    let mut retries = 2;
+    loop {
+        let file = open_verified_file(&folder.join(".analiz-publication.lock"), true)?;
+        match fs2::FileExt::try_lock_exclusive(&file) {
+            Ok(()) => return Ok(file),
+            Err(error) if retries > 0 && busy.is_some() && error.raw_os_error() == busy => {
+                drop(file);
+                retries -= 1;
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            }
+            Err(error) => return Err(err(error)),
+        }
+    }
+}
+
 pub(in crate::storage) fn current(folder: &Path, previous: u64, digest: &str) -> Result<u64> {
-    let _guard = open_verified_file(&folder.join(".analiz-publication.lock"), true)?;
-    fs2::FileExt::try_lock_exclusive(&_guard).map_err(err)?;
+    let _guard = read_guard(folder)?;
     let active = Open::load(folder, previous, Some(digest))?;
     active.binding.number(&active.tip)
 }
@@ -351,11 +369,7 @@ fn mount(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
         check(!folder.join(FLOOR).try_exists().map_err(err)?, "пропала действующая общая база")?;
         check(head_with_format(&folder)?.1, "для подключения нужна база А/Б")?;
     }
-    let _guard = if create { lock_publication(&folder)? } else {
-        let lock = open_verified_file(&folder.join(".analiz-publication.lock"), true)?;
-        fs2::FileExt::try_lock_exclusive(&lock).map_err(err)?;
-        lock
-    };
+    let _guard = if create { lock_publication(&folder)? } else { read_guard(&folder)? };
     let bound = digest.is_some_and(|s| s.starts_with("p9:"));
     if !folder.join(ENTRY).try_exists().map_err(err)? {
         check(!bound && !folder.join(FLOOR).try_exists().map_err(err)?,
@@ -421,7 +435,7 @@ pub(in crate::storage) fn stage_change<T>(checkout: &Checkout,
     let cache = snapshot.local.path().parent().ok_or("нет профиля клиента")?;
     let expected = snapshot.verified_digest().ok_or("нет исходного поколения")?;
     let active = {
-        let _guard = lock_publication(folder)?;
+        let _guard = read_guard(folder)?;
         Open::load(folder, snapshot.generation, Some(&format!("p9:{expected}")))?
     };
     check(active.tip.id()? == expected, "Общая база изменилась. Повторите проверку.")?;

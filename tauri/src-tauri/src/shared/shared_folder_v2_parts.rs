@@ -104,6 +104,7 @@ enum Item {
     Part(Header),
     Quality(String),
     Values(BTreeMap<u32, Row>),
+    ValueBlock(String),
     Order(BTreeMap<u32, Option<u32>>),
 }
 
@@ -232,11 +233,17 @@ fn check_item(k: u64, item: &Item) -> Result<()> {
             check(((base | QUALITY)..(base | QUALITY) + limit as u64).contains(&k)
                 && !text.is_empty() && text.len() <= QUALITY_BLOCK, "invalid quality block")?;
         }
+        Item::ValueBlock(text) => {
+            check(((base | OVERFLOW)..base + SLOT).contains(&k)
+                && !text.is_empty() && text.len() <= BLOCK_BYTES, "invalid value block")?;
+        }
         Item::Values(rows) => {
             check(!rows.is_empty() && rows.keys().all(|id| valid_id(id, VALUES)), "bad rows")?;
+            let mut prior: Option<&Row> = None;
             for r in rows.values() {
-                safe_text(&r.org)?;
-                safe_text(&r.work)?;
+                if prior.is_none_or(|p| p.org != r.org) { safe_text(&r.org)?; }
+                if prior.is_none_or(|p| p.work != r.work) { safe_text(&r.work)?; }
+                prior = Some(r);
                 let row = r.view();
                 check(row.count.is_none_or(f64::is_finite) && row.amount.is_none_or(f64::is_finite)
                     && (row.count.is_some() || row.amount.is_some()), "invalid number")?;
@@ -477,15 +484,83 @@ fn read_group(db: &Connection, store: &Store, prefix: u64) -> Result<BTreeMap<u6
     Ok(result)
 }
 
+
+// Keep ordinary pages byte-for-byte. Long labels may overflow a 64-row page.
+// Each group owns a disjoint range, so changing it never renumbers another
+// group's blocks. A JSON string escapes at most quotes and backslashes here.
+const OVERFLOW: u64 = 4 << 24;
+const BLOCKS: u64 = 256;
+const BLOCK_BYTES: usize = 48 * 1024;
+
+fn split_values(prefix: u64, pages: &mut BTreeMap<u64, Item>) -> Result<()> {
+    let mut large = Vec::new();
+    for (&key, item) in pages.range((prefix | VALUES)..(prefix | ORDER)) {
+        let Item::Values(rows) = item else { return Err("wrong value group".into()) };
+        // Even with six-byte escapes and full-width numbers this page fits.
+        let text_len: usize = rows.values().map(|r| r.org.len() + r.work.len()).sum();
+        if text_len <= (LIMIT - 256 * (WIDTH as usize + 1)) / 6 {
+            continue;
+        }
+        if encode(b'P', &(key, item))?.len() > LIMIT {
+            large.push(key);
+        }
+    }
+    for key in large {
+        let Some(Item::Values(rows)) = pages.remove(&key) else { return Err("missing page".into()) };
+        let text = serde_json::to_string(&rows).map_err(err)?;
+        let start = OVERFLOW + (key - (prefix | VALUES)) * BLOCKS;
+        check(start + BLOCKS <= SLOT, "value group address exhausted")?;
+        let mut rest = text.as_str();
+        for i in 0..BLOCKS {
+            if rest.is_empty() { break; }
+            let mut end = rest.len().min(BLOCK_BYTES);
+            while !rest.is_char_boundary(end) { end -= 1; }
+            let block = Item::ValueBlock(rest[..end].to_owned());
+            check(pages.insert(prefix | (start + i), block).is_none(), "duplicate value block")?;
+            rest = &rest[end..];
+        }
+        check(rest.is_empty(), "value group too large")?;
+    }
+    Ok(())
+}
+
+fn join_values(prefix: u64, items: &BTreeMap<u64, Item>) -> Result<BTreeMap<u64, Item>> {
+    let first = prefix | OVERFLOW;
+    let mut blocks = items.range(first..).peekable();
+    let mut pages = BTreeMap::new();
+    while let Some(&(&start, _)) = blocks.peek() {
+        let group = (start - first) / BLOCKS;
+        check(start == first + group * BLOCKS && start < prefix + SLOT, "missing first block")?;
+        let key = prefix | VALUES | group;
+        check(!items.contains_key(&key), "repeated value group")?;
+        let mut text = String::new();
+        for next in start..start + BLOCKS {
+            let Some(&(&k, Item::ValueBlock(block))) = blocks.peek() else { break };
+            if k != next { break; }
+            text.push_str(block);
+            blocks.next();
+        }
+        let rows: BTreeMap<u32, Row> = serde_json::from_str(&text).map_err(err)?;
+        check(serde_json::to_string(&rows).map_err(err)? == text, "noncanonical value group")?;
+        let item = Item::Values(rows);
+        check_item(key, &item)?;
+        check(encode(b'P', &(key, &item))?.len() > LIMIT, "unnecessary value blocks")?;
+        pages.insert(key, item);
+    }
+    Ok(pages)
+}
+
 fn unpack(items: &BTreeMap<u64,Item>, prefix: u64) -> Result<(Header, Vec<(u32,Row)>)> {
     let Some(Item::Part(h)) = items.get(&prefix) else { return Err("missing part header".into()) };
     let mut h = h.clone();
     let mut issues = String::new();
     let mut expected = prefix | QUALITY;
-    let mut rows = BTreeMap::new();
-    let mut next = BTreeMap::new();
-    for (&k, item) in items {
+    let mut rows = Vec::new();
+    let mut edges = Vec::new();
+    let expanded = join_values(prefix, items)?;
+    for (&k, item) in items.iter().chain(&expanded) {
         match item {
+            Item::ValueBlock(_) => {}
             Item::Part(_) if k == prefix => {}
             Item::Quality(block) => {
                 check(h.quality_hash.is_some() && k == expected
@@ -495,11 +570,7 @@ fn unpack(items: &BTreeMap<u64,Item>, prefix: u64) -> Result<(Header, Vec<(u32,R
                 expected += 1;
             }
             Item::Values(values) => rows.extend(values.iter().map(|(&i,r)| (i,r))),
-            Item::Order(order) => {
-                for (&id, &previous) in order {
-                    check(next.insert(previous, id).is_none(), "duplicate successor")?;
-                }
-            }
+            Item::Order(order) => edges.extend(order.iter().map(|(&id, &prior)| (id, prior))),
             _ => return Err("foreign child".into()),
         }
     }
@@ -508,15 +579,31 @@ fn unpack(items: &BTreeMap<u64,Item>, prefix: u64) -> Result<(Header, Vec<(u32,R
         check_quality(&issues)?;
         h.issues = Some(issues);
     }
+    // Sequential identities are common even with duplicate labels. Prove
+    // every edge, not just the row count, before skipping the two tree maps.
+    check(rows.len() == edges.len(), "incomplete order")?;
+    let sequential = rows.iter().zip(&edges).enumerate().all(|(n, ((id, _), (key, prev)))| {
+        (*id as usize) == n + 1 && id == key && *id < h.next
+            && *prev == (n != 0).then_some(n as u32)
+    });
     let mut ordered = Vec::with_capacity(rows.len());
-    let mut previous = None;
-    while let Some(id) = next.remove(&previous) {
-        check(id < h.next, "unallocated id")?;
-        let row = rows.remove(&id).ok_or("unresolved row")?;
-        ordered.push((id,row.clone()));
-        previous = Some(id);
+    if sequential {
+        ordered.extend(rows.into_iter().map(|(id, row)| (id, row.clone())));
+    } else {
+        let mut rows: BTreeMap<_,_> = rows.into_iter().collect();
+        let mut next = BTreeMap::new();
+        for (id, previous) in edges {
+            check(next.insert(previous, id).is_none(), "duplicate successor")?;
+        }
+        let mut previous = None;
+        while let Some(id) = next.remove(&previous) {
+            check(id < h.next, "unallocated id")?;
+            let row = rows.remove(&id).ok_or("unresolved row")?;
+            ordered.push((id,row.clone()));
+            previous = Some(id);
+        }
+        check(rows.is_empty() && next.is_empty(), "missing order or cycle")?;
     }
-    check(rows.is_empty() && next.is_empty(), "missing order or cycle")?;
     let orgs = h.coverage.iter().map(String::as_str).collect();
     let digest = report_parts::part_content_hash(&orgs, |visit| {
         ordered.iter().try_for_each(|(_,r)| visit(r.view()))
@@ -553,6 +640,36 @@ fn read_part(db: &Connection, d: &str, source: &str) -> Result<Option<(Header,Ve
                       coverage, issues, quality_hash:None, next:1 }, rows)))
 }
 
+// The caller has verified both content hashes. With one changed position
+// and identical keys there is exactly one unmatched occurrence. Reuse its
+// page and all order edges. Long, split pages keep the general path.
+fn one_value(
+    prefix: u64, h: &Header, rows: &[Row], prior: &Header, previous: &[(u32,Row)],
+    old: &BTreeMap<u64, Item>, delta: &mut Vec<Change>,
+) -> Result<bool> {
+    if rows.len() != previous.len() || prior.coverage != h.coverage || h.issues != prior.issues {
+        return Ok(false);
+    }
+    let mut different = previous.iter().zip(rows).filter(|((_, a), b)| a != *b);
+    let Some(((id, a), b)) = different.next() else { return Ok(false) };
+    if a.org != b.org || a.work != b.work || different.next().is_some() {
+        return Ok(false);
+    }
+    let leaf = prefix | VALUES | u64::from(*id / WIDTH);
+    let Some(Item::Values(values)) = old.get(&leaf) else { return Ok(false) };
+    let mut values = values.clone();
+    check(values.insert(*id, b.clone()).as_ref() == Some(a), "changed data")?;
+    let page = Item::Values(values);
+    let header = Item::Part(h.clone());
+    if encode(b'P', &(leaf, &page))?.len() > LIMIT
+        || encode(b'P', &(prefix, &header))?.len() > LIMIT {
+        return Ok(false);
+    }
+    delta.push(Change(prefix, Some(header)));
+    delta.push(Change(leaf, Some(page)));
+    Ok(true)
+}
+
 // First reuse exact values by occurrence. Then reuse an unambiguous unmatched
 // business key. A new id is monotonic within the lifetime of a contribution.
 // Order edges are stored independently so a front insertion changes one old edge.
@@ -566,6 +683,11 @@ fn pack(prefix: u64, mut h: Header, rows: Vec<Row>, old: &BTreeMap<u64, Item>,
         h.next = prior.next;
         values
     };
+    pack_rows(prefix, h, rows, previous, confirmed)
+}
+
+fn pack_rows(prefix: u64, mut h: Header, rows: Vec<Row>, previous: Vec<(u32,Row)>,
+             confirmed: bool) -> Result<BTreeMap<u64, Item>> {
     // Keep the common suffix as well as the prefix before assigning duplicate
     // occurrences. FIFO alone would shift every later duplicate on one deletion.
     let left = previous.iter().zip(&rows).take_while(|((_,a),b)| a == *b).count();
@@ -632,6 +754,7 @@ fn pack(prefix: u64, mut h: Header, rows: Vec<Row>, old: &BTreeMap<u64, Item>,
         order.insert(id, last);
         last = Some(id);
     }
+    split_values(prefix, &mut result)?;
     if h.issues.is_some() && encode(b'P', &(prefix, Item::Part(h.clone())))?.len() > LIMIT {
         let issues = h.issues.take().ok_or("missing diagnostics")?;
         check_quality(&issues)?;
@@ -691,6 +814,9 @@ pub(in crate::storage) struct Review {
     pub quality: bool,
     pub ambiguous: bool,
     pub remove: bool,
+    // Authority comes only from the in-process manual import, never from IPC.
+    #[serde(skip)]
+    pub period_exchange: bool,
 }
 
 // The tracked connection is private. An unobserved write from a different
@@ -833,7 +959,18 @@ impl Input {
                     rows.iter().try_for_each(|r| visit(r.view()))
                 })?;
                 check(h.content == digest, "unverified input content")?;
-                pack(prefix,h,rows,&old,review.ambiguous)?
+                if old.is_empty() {
+                    pack(prefix, h, rows, &old, review.ambiguous)?
+                } else {
+                    let (prior, previous) = unpack(&old, prefix)?;
+                    check(prior.source == h.source, "source rebound")?;
+                    let mut h = h;
+                    h.next = prior.next;
+                    if one_value(prefix, &h, &rows, &prior, &previous, &old, &mut delta)? {
+                        continue;
+                    }
+                    pack_rows(prefix, h, rows, previous, review.ambiguous)?
+                }
             } else {
                 check(review.remove, "unconfirmed removal")?;
                 BTreeMap::new()

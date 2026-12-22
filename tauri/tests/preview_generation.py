@@ -15,6 +15,7 @@ import time
 
 from playwright.sync_api import expect, sync_playwright
 from preview_webview import connection, wait_for_webview_page
+from windows_smoke import wait_for_app_state
 
 
 def fixture():
@@ -163,7 +164,7 @@ def client(driver, binary, root, pin, role, network):
         browser = connection(driver, port, process)
         page = wait_for_webview_page(browser)
         page.set_default_timeout(12000)
-        page.wait_for_function("window.appReady")
+        wait_for_app_state(page, "window.appReady", f"{role} application startup", timeout_ms=12000)
         if not page.evaluate("window.appReady"):
             raise AssertionError(page.locator("body").inner_text()[:650])
         ready(page)

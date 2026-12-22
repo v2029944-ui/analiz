@@ -3,7 +3,7 @@ use parts::{Input, Review, open};
 use records::store;
 use serde_json::json;
 
-pub(super) const YES: Review = Review { replace:true, other:true, quality:true, remove:true, ambiguous:true };
+pub(super) const YES: Review = Review { replace:true, other:true, quality:true, remove:true, ambiguous:true, period_exchange: false, };
 const PERIODS: [(&str,&str,&str);3] = [
     ("day","2024-01-10","2024-01-10"),
     ("week","2024-01-06","2024-01-12"),
@@ -679,4 +679,20 @@ fn preview9_metric_source_alias_survives_repeated_publication() {
     assert_eq!(r.sync().unwrap(), tip);
     let actual:String = r.db.query_row("SELECT source_name FROM metric_report_docs WHERE id='first'", [], |r|r.get(0)).unwrap();
     assert_eq!(actual, alias);
+}
+
+#[test]
+fn review9_period_route_cannot_delete_or_redirect_a_week() {
+    let lab = tempfile::tempdir().unwrap();
+    let (old, mut w) = origin(lab.path());
+    let db = old.storage.connect().unwrap();
+    report(&db, "week-to-keep", PERIODS[1], None);
+    let mut input = Input::start(db, &w).unwrap();
+    let expected = input.send(&mut w, YES).unwrap();
+    input.db.execute("DELETE FROM reports WHERE id='week-to-keep'", []).unwrap();
+    let review = Review { replace: true, period_exchange: true, ..Default::default() };
+    assert!(input.plan(&w, review).unwrap_err().contains("confirm deletion"));
+    report(&input.db, "different-period", PERIODS[2], None);
+    assert!(input.plan(&w, review).unwrap_err().contains("confirm deletion"));
+    assert_eq!(w.sync().unwrap(), expected);
 }

@@ -413,7 +413,10 @@ impl WorkbookTarget<'_> {
                 replace_id,
                 rows,
             ),
-            Self::Personal(_, tx) | Self::Incremental(_, tx) => report_parts::apply_day_part_in_transaction(
+            Self::Incremental(_, tx) => report_parts::apply_checked_part(
+                tx, part, true, Some(issues), replace_id, true, rows,
+            ),
+            Self::Personal(_, tx) => report_parts::apply_day_part_in_transaction(
                 tx,
                 part,
                 true,
@@ -998,7 +1001,7 @@ impl Runtime {
                             quality: !review.quality.requires_acknowledgment() || flags.accept_quality,
                             // Full replacement was reviewed against this exact
                             // book and base. Unmatched duplicates get fresh IDs.
-                            ambiguous: flags.replace_part,
+                            ambiguous: flags.replace_part, period_exchange: false,
                         }
                     });
                     Ok((review, approved))

@@ -3,7 +3,7 @@ use crate::storage::report_parts;
 use parts::{Input, Review, open, store};
 
 const APPROVED: Review = Review {
-    replace: true, other: true, quality: true, ambiguous: true, remove: true,
+    replace: true, other: true, quality: true, ambiguous: true, remove: true, period_exchange: false,
 };
 
 const DAY: &str = "2024-01-06";
@@ -933,4 +933,159 @@ fn preview9_quality_above_leaf_limit_roundtrips_and_can_be_removed() {
     apply(&mut input.db, "2024-01-08", 1, &["СМУ16"], &rows, None, 88).unwrap();
     transfer(&mut input, &mut w, &mut r);
     assert_eq!(r.db.query_row("SELECT count(*) FROM daily_report_part_quality WHERE day='2024-01-08'",[],|r|r.get::<_,usize>(0)).unwrap(),0);
+}
+
+// The shape describes already parsed contributions, not an Excel parser or SMB benchmark.
+#[test]
+fn sparse_history_and_dense_day_preserve_the_other_contributions() {
+    use std::time::Instant;
+    let shape = std::env::var("ANALIZ_HISTORY_SHAPE").unwrap_or_default();
+    let (days, dense, background, repeats) = match shape.as_str() {
+        "" => (4, 128, 12, 1),
+        "wide" => (1000, 10000, 100, 3),
+        "short" => (100, 10000, 1000, 3),
+        _ => panic!("unknown synthetic history shape"),
+    };
+    let lab = tempfile::tempdir().unwrap();
+    let root = lab.path();
+    let old = reference(root);
+    let mut db = old.storage.connect().unwrap();
+    let orgs = ["СМУ16", "АВТО", "ТРАК", "ЦЕНТР"];
+    let names: Vec<_> = (0..dense).map(|i| format!("Операция {}", i / 4)).collect();
+    let mut rows: Vec<_> = names.iter().enumerate().map(|(i, name)| report_parts::PartRow {
+        organization: orgs[i % 4], work: name, count: Some(1.), amount: Some(2.5),
+    }).collect();
+    let start = Instant::now();
+    for i in 0..days {
+        let day: String = db.query_row("SELECT date('2020-01-01',?1 || ' days')", [i],
+            |r| r.get(0)).unwrap();
+        apply(&mut db, &day, 1, &orgs, &rows[..background], None, 65).unwrap();
+    }
+    let target = "2024-01-05";
+    apply(&mut db, target, 1, &orgs, &rows, None, 66).unwrap();
+    let prep = start.elapsed().as_micros();
+    let (_, mut w) = profile(root, "w", true);
+    w.sync().unwrap();
+    let mut input = Input::start(db, &w).unwrap();
+    let start = Instant::now();
+    let mut end = input.send(&mut w, APPROVED).unwrap();
+    let publish = start.elapsed().as_micros();
+    let start = Instant::now();
+    let (_, mut r) = profile(root, "r", true);
+    assert_eq!(r.sync().unwrap(), end);
+    println!("HISTORY_LOAD {days} {dense} {background} {prep} {publish} {}", start.elapsed().as_micros());
+    drop(r);
+    let mut expected = dense as f64 * 2.5;
+    for iteration in 0..repeats {
+        let start = Instant::now();
+        let (_, mut r) = profile(root, "r", false);
+        assert_eq!(r.sync().unwrap(), end);
+        let idle = start.elapsed().as_micros();
+        let c = r.store.take_counts();
+        assert_eq!((c.data_read, c.data_written, c.local_writes, c.first_imports), (0,0,0,0));
+        assert!(c.storage.empty());
+        w.store.take_counts();
+        for kind in ["small", "dense"] {
+            let start = Instant::now();
+            if kind == "small" {
+                change_a(&mut input.db, if iteration % 2 == 0 { 130. } else { 100. });
+            } else {
+                let changed = iteration % 2 == 0;
+                rows[dense / 2].amount = Some(if changed { 3.75 } else { 2.5 });
+                expected = dense as f64 * 2.5 + if changed { 1.25 } else { 0. };
+                apply(&mut input.db, target, 1, &orgs, &rows, None, 67 + iteration).unwrap();
+            }
+            let prepare = start.elapsed().as_micros();
+            let writing = Instant::now();
+            end = input.send(&mut w, APPROVED).unwrap();
+            let writer = writing.elapsed().as_micros();
+            let receiving = Instant::now();
+            assert_eq!(r.sync().unwrap(), end);
+            let reader = receiving.elapsed().as_micros();
+            let wc = w.store.take_counts();
+            let rc = r.store.take_counts();
+            println!("HISTORY_STEP {}",serde_json::json!({
+                "days":days, "step":iteration, "kind":kind, "open_us":idle,
+                "prepare_us":prepare, "writer_us":writer, "reader_us":reader,
+                "payload":rc.data_read, "service":rc.meta_read, "writer":wc.storage, "reader":rc.storage
+            }));
+            // Returning to a prior value may reuse a content-addressed page.
+            assert_eq!(wc.data_read, rc.data_read);
+            assert!(rc.data_read > 0 && wc.data_written <= rc.data_read);
+            if iteration == 0 { assert_eq!(wc.data_written, rc.data_read); }
+            for c in [wc,rc] {
+                assert_eq!((c.storage.index_writes,c.rows_written,c.day_indexes), (1,1,1));
+                assert_eq!(c.storage.document_rows, if kind == "dense" { dense as u64 } else { 2 });
+            }
+            assert_eq!(amount(&r.db, target), expected);
+            assert_eq!(amount(&r.db, DAY), if iteration % 2 == 0 { 190. } else { 160. });
+            assert_eq!(amount(&r.db, NEXT), 60.);
+        }
+    }
+    drop(w);
+    for role in ["w", "r"] {
+        let (_, mut client) = profile(root, role, false);
+        assert_eq!(client.sync().unwrap(), end);
+        assert!(client.store.take_counts().storage.empty());
+        assert_eq!(amount(&client.db, target), expected);
+        assert_eq!(amount(&client.db, DAY), 190.);
+        assert_eq!(amount(&client.db, NEXT), 60.);
+        assert_eq!(proofs(&client.db), proofs(&input.db));
+    }
+}
+
+#[test]
+fn review9_large_value_blocks_round_trip_and_shrink() {
+    let root = tempfile::tempdir().unwrap();
+    let (_old, mut input, mut w, mut r) = prepare(root.path());
+    for size in [1100, 30000, 3] {
+        let text = "Я".repeat(size);
+        let rows = vec![value(&text, Some(0.), Some(2.)); 63];
+        apply(&mut input.db, DAY, 1, &["СМУ16"], &rows, None, 71).unwrap();
+        transfer(&mut input, &mut w, &mut r);
+        assert_eq!(amount(&r.db, DAY), 186.);
+        for db in [&w.db, &r.db] {
+            let max: usize = db.query_row("SELECT max(length(value)) FROM v2_chunks", [],
+                                          |row| row.get(0)).unwrap();
+            assert!(max <= LIMIT);
+        }
+    }
+}
+
+#[test]
+fn numeric_stage_matches_complete_rebuild_without_reindexing_other_source() {
+    let lab = tempfile::tempdir().unwrap();
+    let (_old, mut input, mut w, mut r) = prepare(lab.path());
+    let rows = [
+        value("Сборка", Some(0.), Some(0.1)),
+        value("Сборка", None, Some(1.2)),
+        value("Пропуск", Some(3.), None),
+    ];
+    apply(&mut input.db, DAY, 2, &["СМУ16"], &rows, None, 60).unwrap();
+    transfer(&mut input, &mut w, &mut r);
+    let before = proofs(&w.db);
+    let effects = Effects::install(&w.db);
+    let mut changed = rows;
+    changed[1].amount = Some(0.0);
+    apply(&mut input.db, DAY, 2, &["СМУ16"], &changed, None, 61).unwrap();
+    let id = source_id(&w.db, 2);
+    let part = report_parts::DayPart {
+        day: DAY, source_id: &id, file_sha256: [61;32], organizations: &["СМУ16"], rows: &changed,
+    };
+    let tx = w.db.transaction().unwrap();
+    report_parts::apply_checked_part(&tx, &part, true, None, None, true,
+        |visit| changed.iter().copied().try_for_each(visit)).unwrap();
+    let written = effects.take();
+    assert_eq!(written["daily_report_part_rows.UPDATE"], (1,1,1));
+    assert_eq!(written["report_rows.UPDATE"], (1,2,2));
+    assert!(!written.contains_key("report_rows.DELETE") && !written.contains_key("report_rows.INSERT"));
+    assert_eq!(proofs(&tx), proofs(&input.db));
+    tx.rollback().unwrap();
+    assert_eq!(proofs(&w.db), before);
+    transfer(&mut input, &mut w, &mut r);
+    // A null/zero transition and a reorder must still preserve every field.
+    changed[1].count = Some(0.);
+    changed.swap(0, 2);
+    apply(&mut input.db, DAY, 2, &["СМУ16"], &changed, None, 62).unwrap();
+    transfer(&mut input, &mut w, &mut r);
 }

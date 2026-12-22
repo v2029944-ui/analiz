@@ -181,14 +181,16 @@ fn amount(client:&Client,p:&mut Preview,q:&RowSelection,amount:f64,file:[u8;32],
     check(q.profile==client.profile && q.base==p.base.id()? && amount.is_finite(),"stale row")?;
     let index=p.sources.iter().position(|s|s==&q.source).ok_or("unknown source")?;
     let prefix=address(&q.day,index as u8+1)?;
-    let mut old=read_group(&client.db,&client.store,prefix)?;
+    let old=read_group(&client.db,&client.store,prefix)?;
     let (mut header,mut rows)=unpack(&old,prefix)?;
     check(header.source==q.source && header.date==q.day && file!=header.file,"wrong input digest")?;
     let (id,row)=rows.get_mut(q.ordinal).ok_or("lost row")?;
     check(row==&q.row && row.amount!=Some(amount.to_bits()),"changed or identical row")?;
     row.amount=Some(amount.to_bits());
     let leaf=prefix | VALUES | u64::from(*id/WIDTH);
-    let Some(Item::Values(mut group))=old.remove(&leaf) else { return Err("missing row leaf".into()) };
+    let mut expanded = join_values(prefix, &old)?;
+    let Some(Item::Values(mut group)) = expanded.remove(&leaf).or_else(|| old.get(&leaf).cloned())
+        else { return Err("missing row leaf".into()) };
     check(group.insert(*id,row.clone()).as_ref()==Some(&q.row),"changed data")?;
     header.file=file;
     let coverage=header.coverage.iter().map(String::as_str).collect();
@@ -205,7 +207,13 @@ fn amount(client:&Client,p:&mut Preview,q:&RowSelection,amount:f64,file:[u8;32],
         header.quality_hash = saved.quality_hash.clone();
     }
     changes.push(Change(prefix,Some(Item::Part(header))));
-    changes.push(Change(leaf,Some(Item::Values(group))));
+    let mut edited = BTreeMap::from([(leaf, Item::Values(group))]);
+    split_values(prefix, &mut edited)?;
+    let start = prefix | (OVERFLOW + (leaf - (prefix | VALUES)) * BLOCKS);
+    for k in std::iter::once(leaf).chain(start..start + BLOCKS) {
+        let value = edited.remove(&k);
+        if old.get(&k) != value.as_ref() { changes.push(Change(k, value)); }
+    }
     let mut c=client.store.counters.borrow_mut();
     c.storage.source_rows+=1;
     c.rows_read+=rows.len();

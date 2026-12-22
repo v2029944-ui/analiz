@@ -170,8 +170,7 @@ pub(super) fn initialize(tx:&Transaction<'_>) -> Result<()> {
     tx.execute_batch("CREATE TABLE v2_valid(singleton INTEGER PRIMARY KEY CHECK(singleton=1),dirty INTEGER NOT NULL) STRICT;
         INSERT INTO v2_valid VALUES(1,0);
         CREATE TABLE v2_owners(bucket INTEGER PRIMARY KEY,id TEXT NOT NULL) STRICT;
-        CREATE TABLE v2_link_hash(report_id TEXT PRIMARY KEY,digest TEXT NOT NULL) STRICT;
-        CREATE INDEX v2_receipt_reports ON reports(substr(id,8,64)) WHERE substr(id,1,7)='native-';").map_err(err)?;
+        CREATE TABLE v2_link_hash(report_id TEXT PRIMARY KEY,digest TEXT NOT NULL) STRICT;").map_err(err)?;
     // These tables are not protected by the ordinary Storage revision.
     for table in ["metric_report_docs","metric_report_values","metric_catalog_revision",
         "report_source_diagnostic_links","import_receipts","import_generation","v2_link_hash",
@@ -281,6 +280,10 @@ fn check_strings(v:&Value) -> Result<()> {
         Value::String(s) if !s.is_empty()=>label(s),
         Value::Array(list)=>list.iter().try_for_each(check_strings),
         Value::Object(m)=>m.iter().try_for_each(|(key,value)| match (key.as_str(),value) {
+            // The parser records a package member here, never a filesystem path.
+            ("sourceSheet", Value::String(s)) if s.strip_prefix("xl/worksheets/sheet")
+                .and_then(|part| part.strip_suffix(".xml"))
+                .is_some_and(|n| n.parse::<u32>().is_ok_and(|i| i != 0 && i.to_string() == n)) => Ok(()),
             ("work" | "organization" | "name", Value::String(s)) if !s.is_empty() => business_label(s),
             ("works" | "orgNames" | "organizations", Value::Array(values)) =>
                 values.iter().try_for_each(|item| match item {
@@ -471,6 +474,28 @@ fn select(db:&Connection,kind:u64,id:&str) -> Result<Option<Body>> {
     }
 }
 
+// Never grant general deletion rights to a manual period import. The old
+// report must be gone and a newly imported document must cover exactly the
+// same period. The receipt itself is also verified by plan and finish.
+fn exchanged_period(db: &Connection, client: &Client, kind: u64, id: &str) -> Result<bool> {
+    if !matches!(kind, REPORT | LINK) { return Ok(false); }
+    let prior: Option<(String,String,String)> = client.db.query_row(
+        "SELECT report_type,period_start,period_end FROM reports
+         WHERE id=?1 AND report_type IN ('week','month')", [id],
+        |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))
+    ).optional().map_err(err)?;
+    let Some((ty, start, end)) = prior else { return Ok(false) };
+    db.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM reports WHERE id=?1) AND EXISTS(
+           SELECT 1 FROM reports r
+           JOIN import_receipts i ON i.operation_id=substr(r.id,8,64)
+           JOIN record_edits e ON e.kind=?5 AND e.id=i.operation_id
+           WHERE r.report_type=?2 AND r.period_start=?3 AND r.period_end=?4
+             AND i.replaced>0 AND i.revision=?6 AND r.id LIKE 'native-%')",
+        params![id,ty,start,end,RECEIPT,read_model::revision(db)?], |r|r.get(0)
+    ).map_err(err)
+}
+
 pub(super) fn plan(db:&Connection, client:&Client, review:Review, initial:bool, delta:&mut Vec<Change>) -> Result<()> {
     let mut stmt=db.prepare("SELECT kind,id FROM record_edits ORDER BY kind,id").map_err(err)?;
     let mut cursor=stmt.query([]).map_err(err)?;
@@ -501,7 +526,10 @@ pub(super) fn plan(db:&Connection, client:&Client, review:Review, initial:bool, 
                 check(old.is_empty(), "changed import receipt")?;
                 verify_receipt(db, &id, read_model::revision(db)?, false)?;
             }
-            check(!new.is_empty() || review.remove,"confirm deletion")?;
+            if new.is_empty() && !review.remove {
+                check(review.period_exchange && review.replace
+                    && exchanged_period(db, client, kind, &id)?, "confirm deletion")?;
+            }
             check(old.is_empty() || new.is_empty() || review.replace,"confirm replacement")?;
         }
         for &n in old.keys().filter(|n|!new.contains_key(n)) { delta.push(Change(n,None)); }
@@ -758,9 +786,12 @@ fn verify_links(tx:&Connection,id:&str) -> Result<()> {
 fn verify_receipt(tx:&Connection,op:&str,revision:i64,history:bool) -> Result<()> {
     let receipt:Option<(i64,i64,i64)>=tx.query_row("SELECT revision,reports,rows FROM import_receipts
         WHERE operation_id=?1",[op],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(err)?;
+    // An expression index on reports prevents SQLite's incremental BLOB writer
+    // from opening even unrelated columns. Use the existing binary id index.
+    check(valid_hash(op), "bad operation identity")?;
     let mut stmt=tx.prepare("SELECT id,json_array_length(CAST(json AS TEXT),'$.rows') FROM reports
-        WHERE substr(id,1,7)='native-' AND substr(id,8,64)=?1").map_err(err)?;
-    let mut c=stmt.query([op]).map_err(err)?;
+        WHERE id GLOB ?1").map_err(err)?;
+    let mut c=stmt.query([format!("native-{op}*")]).map_err(err)?;
     let (mut count,mut rows)=(0,0);
     while let Some(r)=c.next().map_err(err)? {
         let id:String=r.get(0).map_err(err)?;
