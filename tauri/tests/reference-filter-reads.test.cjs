@@ -375,3 +375,23 @@ test('new lease at the same path and revision drops old source, group keys and d
  assert.equal(f.controls.scope.data.source_id,null);
  assert.equal(f.controls.scope.allNames,true);
 });
+
+test('organization picker uses every current name, never filters, and refuses stale choices',async()=>{
+ const f=await fixture(),open=()=>f.one('[data-pick=orgs]').onclick();
+ const names=['Сборка','Контроль','Хранение','Погрузка','Доставка','Выдача'];
+ await f.ui.configure({revision:1,org_names:names});
+ open();
+ assert.equal(f.findInDialog('Найти в списке'),undefined);
+ assert.equal(f.findInDialog('Поиск'),undefined);
+ for(const n of names)assert.equal(f.checkboxInDialog(n).checked,true);
+ f.findInDialog('Снять выбор').onclick();
+ for(const n of names)assert.equal(f.checkboxInDialog(n).checked,false);
+ f.findInDialog('Выбрать все').onclick();
+ assert.equal(f.findInDialog('Выбрано 6 из 6').textContent,'Выбрано 6 из 6');
+ const oldApply=f.findInDialog('Применить');
+ await f.ui.configure({revision:1,org_names:['Новый']});
+ oldApply.onclick();
+ assert.match(f.notices.at(-1),/изменились/);
+ open();assert.equal(f.checkboxInDialog('Новый').checked,true);
+ assert.equal(f.findInDialog('Доставка'),undefined);
+});

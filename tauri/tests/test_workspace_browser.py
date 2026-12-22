@@ -693,6 +693,9 @@ class Workspace(unittest.TestCase):
             self.assertGreaterEqual(values[key]["contrast"], 4.5, detail)
         self.assertGreaterEqual(values["text"], 2.0, detail)
         self.assertGreaterEqual(values["background"], 1.12, detail)
+        if "dark" in context and not selected:
+            # Adjacent dates form a lighter band on dark themes, never black tiles.
+            self.assertGreater(sum(values["other"]["bg"]), sum(values["main"]["bg"]), detail)
         gray = values["other"]["text"]
         self.assertLessEqual(max(gray) - min(gray), 12, detail)
 
@@ -756,6 +759,53 @@ class Workspace(unittest.TestCase):
                 self.assertEqual(page.evaluate("window.calendarAction[0]"), "2024-01-31")
             expect(dialog).to_have_count(0)
             expect(trigger).to_be_focused()
+
+    def test_organization_filter_shows_all_without_search_and_keeps_keyboard_draft(self):
+        self.open()
+        page = self.page
+        fold = page.locator("#reportShell .filter-fold")
+        fold.locator("summary").click()
+        orgs = fold.locator('[data-pick="orgs"]')
+        names = page.evaluate("unifiedUI.snapshot.org_names")
+        self.assertEqual(len(names), 4)  # the synthetic fixture, no production limit
+        original = page.evaluate("referenceFilters.scope.organizations")
+        orgs.press("Enter")
+        dialog = page.locator("#sheet")
+        rows = dialog.get_by_role("checkbox")
+        count = dialog.locator("output")
+        expect(dialog.locator('input[type=search],.filter-search-label,.filter-clear-one')).to_have_count(0)
+        expect(dialog.locator(".filter-checkboxes > label")).to_have_text(names)
+        expect(rows.first).to_be_focused()
+        page.keyboard.press("Space")
+        expect(count).to_have_text("Выбрано 3 из 4")
+        page.keyboard.press("Escape")
+        expect(orgs).to_be_focused()
+        orgs.press("Enter")
+        expect(count).to_have_text("Выбрано 4 из 4")
+        dialog.get_by_role("button", name="Снять выбор").press("Enter")
+        expect(count).to_have_text("Выбрано 0 из 4")
+        rows.first.press("Space")
+        page.keyboard.press("Tab")
+        expect(rows.nth(1)).to_be_focused()
+        page.keyboard.press("Space")
+        expect(count).to_have_text("Выбрано 2 из 4")
+        dialog.get_by_role("button", name="Применить").press("Enter")
+        expect(orgs).to_have_text("Выбрано 2 из 4")
+        self.assertEqual(page.evaluate("referenceFilters.scope.organizations"), original)
+        fold.locator("[data-apply-filters]").click()
+        page.wait_for_function("referenceFilters.scope?.organizations.length===2")
+        self.assertEqual(page.evaluate("referenceFilters.scope.organizations"), names[:2])
+        if not fold.evaluate("e=>e.open"):
+            fold.locator("summary").click()
+        orgs.click()
+        expect(rows).to_have_count(len(names))
+        dialog.get_by_role("button", name="Выбрать все").click()
+        expect(count).to_have_text("Выбрано 4 из 4")
+        dialog.get_by_role("button", name="Применить").click()
+        expect(orgs).to_have_text("Все (4)")
+        fold.locator('[data-pick="works"]').click()
+        expect(dialog.get_by_role("searchbox", name="Найти работу")).to_be_visible()
+        page.keyboard.press("Escape")
 
     def test_calendar_adjacent_month_and_picker_palette(self):
         self.open()

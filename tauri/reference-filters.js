@@ -471,17 +471,21 @@ function setOrganizations(values,fromDialog=false){
  return fromDialog?stage():snapshot&&scopedWorkspace()?readBounds(snapshot,true):publish();
 }
 function close(box){box.closest('dialog')?.close();}
-function listShell(title,anchor,described,initialSearch=''){
+function listShell(title,anchor,described,initialSearch){
  const content=window.referenceDesktop.dialog(title,anchor);
  const box=make('div');box.className='filter-list-dialog';content.append(box);
  if(described)box.append(make('p',described));
- const query=make('input');query.type='search';query.value=initialSearch;query.setAttribute('aria-label','Найти в списке');
  const actions=make('div'),list=make('div'),count=make('output'),pages=make('div');
  actions.className='filter-list-actions';list.className='filter-checkboxes';pages.className='filter-list-actions';
- const label=make('label',title==='Подразделения'?'Поиск':'Поиск по названиям');
- label.className='filter-search-label';query.id='referenceFilterQuery';label.htmlFor=query.id;
- if(C.clearButton)actions.append(C.clearButton(query,title==='Подразделения'?'Очистить поиск подразделений':'Очистить поиск работ'));
- box.append(count,label,query,actions,list,pages);return {box,query,actions,list,count,pages};
+ box.append(count);
+ let query;
+ if(initialSearch!==undefined){
+  query=make('input');query.type='search';query.value=initialSearch;query.id='referenceFilterQuery';
+  const label=make('label','Поиск по названиям');label.className='filter-search-label';label.htmlFor=query.id;
+  box.append(label,query);
+  if(C.clearButton)actions.append(C.clearButton(query,'Очистить поиск работ'));
+ }
+ box.append(actions,list,pages);return {box,query,actions,list,count,pages};
 }
 function checkbox(list,text,checked,change,textClass){
  const label=make('label'),input=make('input');input.type='checkbox';input.checked=checked;
@@ -489,27 +493,41 @@ function checkbox(list,text,checked,change,textClass){
  input.onchange=()=>change(input);label.append(input,caption);list.append(label);return input;
 }
 function chooseOrgs(anchor){
- const {box,query,actions,list,count}=listShell('Подразделения',anchor);
- const opened=snapshot,selected=new Set(orgs);
- query.placeholder='Введите название подразделения';
- const visible=()=>orgNames.filter(o=>o.toLocaleLowerCase('ru').includes(query.value.trim().toLocaleLowerCase('ru')));
- const all=button('Выбрать все',()=>{visible().forEach(x=>selected.add(x));draw();});
- const none=button('Снять выбор',()=>{visible().forEach(x=>selected.delete(x));draw();});
- const update=()=>count.textContent='Выбрано '+selected.size+' из '+orgNames.length;
- actions.append(all,none);
- function draw(){
-  const items=visible();list.replaceChildren();for(const name of items)checkbox(list,name,selected.has(name),input=>{if(input.checked)selected.add(name);else selected.delete(name);update();});
-  if(!items.length)list.append(make('p',orgNames.length?'Совпадений нет.':'Список пуст.'));
-  all.textContent=query.value.trim()?'Выбрать найденные':'Выбрать все';all.disabled=none.disabled=!items.length;update();
+ const {box,actions,list,count}=listShell('Подразделения',anchor);
+ const opened=snapshot,epoch=snapshotEpoch,names=orgNames,selected=new Set(orgs);
+ const update=()=>count.textContent='Выбрано '+selected.size+' из '+names.length;
+ const rows=names.map(name=>checkbox(list,name,selected.has(name),input=>{
+  if(input.checked)selected.add(name);else selected.delete(name);
+  update();
+ }));
+ function toggleAll(checked){
+  selected.clear();
+  rows.forEach((input,i)=>{
+   input.checked=checked;
+   if(checked)selected.add(names[i]);
+  });
+  update();
  }
- query.oninput=draw;const apply=button('Применить',()=>{if(!opened||opened!==snapshot){UI.notice('Данные изменились. Откройте выбор повторно.',true);close(box);return;}close(box);setOrganizations([...selected],true);});window.referenceDesktop.setDialogApply(apply);draw();if(!query.hidden)query.focus();
+ const all=button('Выбрать все',()=>toggleAll(true));
+ const none=button('Снять выбор',()=>toggleAll(false));
+ actions.append(all,none);
+ if(!rows.length)list.append(make('p','Список пуст.'));
+ all.disabled=none.disabled=!rows.length;
+ const apply=button('Применить',()=>{
+  if(!opened||opened!==snapshot||epoch!==snapshotEpoch||snapshotToken!==workspaceToken()||revision!==UI.revision){
+   UI.notice('Данные изменились. Откройте выбор повторно.',true);close(box);return;
+  }
+  close(box);setOrganizations([...selected],true);
+ });
+ window.referenceDesktop.setDialogApply(apply);
+ update();(rows[0]||apply).focus();
 }
 function chooseWorks(anchor){
  if(!snapshot||snapshotToken!==workspaceToken()||revision!==UI.revision){UI.notice('Данные изменились. Откройте выбор повторно.',true);return;}
  const opened=snapshot,epoch=snapshotEpoch,token=workspaceToken(),selected=new Map(nameRows),exclusions=new Map(excludedGroups);
  const context=JSON.stringify([boundsKey(),kind,mode,rule,from,to,custom,customEnd]);
  const saved=workView?.context===context?workView:null;
- const {box,query,actions,list,count,pages}=listShell('Работы и группы',anchor,'Выбор применяется к подробной аналитике и итогам по выборке в сводке. Общие итоги и «Анализ изменений» охватывают все работы выбранных подразделений. Для поиска работы в изменениях используйте поле над таблицей.',saved?.query);
+ const {box,query,actions,list,count,pages}=listShell('Работы и группы',anchor,'Выбор применяется к подробной аналитике и итогам по выборке в сводке. Общие итоги и «Анализ изменений» охватывают все работы выбранных подразделений. Для поиска работы в изменениях используйте поле над таблицей.',saved?.query??'');
  query.placeholder='Найти работу';query.setAttribute('aria-label',query.placeholder);list.dataset.sqlScrollHost='reference-work-options';
  let tableRows=null;
  if(window.referenceDetail?.active==='chartPanel'){
