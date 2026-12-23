@@ -596,6 +596,7 @@
     ["joint consent covers unsampled days, distinguishes matches and rejects incomplete detail"],
     ["keyboard focus moves through report cells with one table tab stop"],
     ["known amounts contribute to browser totals while incomplete averages and comparisons stay unavailable"],
+    ["label rejection pauses automatic migration until explicit retry and network polling resumes after success"],
     ["large annual matrix does not repeatedly parse the XLSX archive"],
     ["large fallback indexing uses bounded multi-hundred pages and publishes only a complete snapshot"],
     ["late Excel error from a previous source context cannot mark the current workbook invalid"],

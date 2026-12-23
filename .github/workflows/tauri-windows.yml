@@ -387,7 +387,7 @@ jobs:
           name: Tauri-Windows-preview
           path: tauri/test-artifacts/*
           if-no-files-found: warn
-          retention-days: 2
+          retention-days: 14
       - name: Upload experimental installer
         id: experimental
         if: github.ref != 'refs/heads/work/tauri-dropdown-updates-20261117' && matrix.lane == 'shared'

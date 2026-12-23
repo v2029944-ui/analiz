@@ -626,3 +626,127 @@ fn reviewed_swap_with_duplicate_work_keys_preserves_each_occurrence_and_backup()
         }).unwrap();
     }
 }
+
+fn legacy_group(base: &Path, name: &str, work: &str) {
+    use crate::storage::shared_runtime::ReportIndependentEdit;
+    tests::source(base, 100);
+    let personal = base.join("private");
+    let lease = AppRestoreLock::acquire_parts_only(&personal).unwrap();
+    let old = Runtime::with_parts_only(personal, base.join("cache"), &lease).unwrap();
+    let token = old.status().unwrap().workspace_token;
+    let revision = old.execute(Some(&token), Access::Read, |s| {
+        s.prepare_management_bootstrap()?;
+        s.revision()
+    }).unwrap();
+    old.edit_report_independent_settings(Some(&token), revision,
+        ReportIndependentEdit::CreateGroupWithMembers {
+            id: "crew".into(), name: name.into(), works: vec![work.into()],
+        }).unwrap();
+}
+
+#[test]
+fn startup_legacy_group_preserves_display_punctuation_and_backup() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("old");
+    legacy_group(&base, "Монтаж//ремонт", "Сборка/");
+    let folder = directory(&base.join("legacy")).unwrap();
+    let original = path(&folder, head(&folder).unwrap());
+    let proof = migration::digest(&original).unwrap();
+    let (lease, client) = launch(&base);
+    let status = client.status().unwrap();
+    assert!(status.available, "{:?}", status.error);
+    let pin = status.generation.unwrap();
+    let backup = folder.join("analiz-generation-live.snapshot/preview8-original.snapshot");
+    assert_eq!(migration::digest(&backup).unwrap(), proof);
+    assert_eq!(migration::digest(&original).unwrap(), proof);
+    drop((client, lease));
+    let (_a, reopened) = launch(&base);
+    let (_b, reader) = launch(&root.path().join("peer"));
+    connect(&reader, &folder, false);
+    for runtime in [&reopened, &reader] {
+        let status = runtime.status().unwrap();
+        assert_eq!(status.generation, Some(pin));
+        assert_eq!(amounts(runtime), [100., 60., 40., 20.]);
+        runtime.execute(Some(&status.workspace_token), Access::Read, |s| {
+            let db = s.connect()?;
+            let group: String = db.query_row(
+                "SELECT json_extract(json, '$.groups[0]') FROM kv WHERE name='settings'",
+                [], |row| row.get(0)).unwrap();
+            let value: serde_json::Value = serde_json::from_str(&group).unwrap();
+            assert_eq!(value["name"], "Монтаж//ремонт");
+            assert_eq!(value["works"][0], "Сборка/");
+            Ok(())
+        }).unwrap();
+    }
+}
+
+#[test]
+fn startup_rejected_label_keeps_original_and_allows_explicit_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("old");
+    legacy_group(&base, "Испытание", "Узел/../пример");
+    let folder = directory(&base.join("legacy")).unwrap();
+    let original = path(&folder, head(&folder).unwrap());
+    let proof = migration::digest(&original).unwrap();
+    let (_lease, client) = launch(&base);
+    for status in [client.status().unwrap(), client.sync().unwrap()] {
+        assert!(!status.available && !status.pending && status.manual_retry_only);
+        assert_eq!(status.error.as_deref(), Some(live::LABEL_ERROR));
+        assert!(!status.error.unwrap().contains("Узел"));
+        assert!(!folder.join("analiz-generation-live.snapshot").exists());
+        assert_eq!(migration::digest(&original).unwrap(), proof);
+    }
+}
+
+#[test]
+fn startup_reports_actual_steps_without_second_migration() {
+    use crate::storage::StartupPhase::*;
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("old");
+    tests::source(&base, 100);
+    let checkout = || {
+        let events = std::cell::RefCell::new(Vec::new());
+        let personal = base.join("private");
+        let lease = AppRestoreLock::acquire_parts_only(&personal).unwrap();
+        let runtime = Runtime::with_startup_progress(personal, base.join("cache"), &lease,
+            &|stage| events.borrow_mut().push(stage)).unwrap();
+        (events.into_inner(), runtime.status().unwrap())
+    };
+    live::interrupt("damaged");
+    let (events, failed) = checkout();
+    assert_eq!(events, [Shared, Backup, CheckCopy, RestoreCheck, ConnectionProblem]);
+    assert!(!failed.available && !failed.manual_retry_only);
+    assert!(head(&base.join("legacy")).is_ok());
+    let (events, current) = checkout();
+    let mut steps = Vec::new();
+    let mut counts = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    for event in events {
+        match event {
+            RestoredDays(n, total) => counts[0].push((n, total)),
+            PreparedDays(n, total) => counts[1].push((n, total)),
+            SavedParts(n, total) => counts[2].push((n, total)),
+            VerifiedTables(n, total) => counts[3].push((n, total)),
+            phase => steps.push(phase),
+        }
+    }
+    assert_eq!(steps, [Shared, Backup, CheckCopy, RestoreCheck, RestoreIntegrity,
+        Convert, Publish, Verify, Activate, LocalCopy, Synchronize]);
+    for series in &counts {
+        let total = series[0].1;
+        assert!(total > 0 && series.len() <= 101);
+        assert_eq!(series[0], (0, total));
+        assert_eq!(series.last(), Some(&(total, total)));
+        assert!(series.windows(2).all(|w| w[1].0 > w[0].0 && w[1].1 == total));
+    }
+    assert_eq!(counts[0].last(), Some(&(2, 2)));
+    assert_eq!(counts[1], counts[0]);
+    assert!(current.available && current.report_parts);
+    let (events, reopened) = checkout();
+    assert_eq!(events, [Shared, Synchronize]);
+    assert!(reopened.available);
+    assert_eq!(reopened.generation, current.generation);
+    let counts = live::counts();
+    assert_eq!(counts.first_imports, 0);
+    assert_eq!(counts.data_read, 0);
+    assert!(counts.indexed.is_empty());
+}

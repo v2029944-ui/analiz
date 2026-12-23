@@ -18,8 +18,10 @@ import preview_desktop
 from preview_generation import share
 from windows_smoke import NativeConfirmations
 
-PREVIOUS = "2.0.0-preview.8"
-PIN = "b2af80495ddd561e7e935d121d549d55befb61deee2016c354e1feb903638463"
+LEGACY = "2.0.0-preview.8"
+LEGACY_PIN = "b2af80495ddd561e7e935d121d549d55befb61deee2016c354e1feb903638463"
+PREVIOUS = "2.0.0-preview.9"
+PIN = "6489cd86224ef0fef8e9e3d548b464738ee0bd2ae7138f73bd183a6f12a973bd"
 REPO = "v2029944-ui/analiz"
 FILE = "Analiz-rabot-Preview-Windows-x64-setup.exe"
 
@@ -235,10 +237,11 @@ def main():
     version = json.loads(CONFIG.read_text(encoding="utf8"))["version"]
     dest = root / "preview-upgrade"
     exe = dest / "analiz-rabot-preview.exe"
+    legacy = root / f"published-{LEGACY}.exe"
     previous = root / f"published-{PREVIOUS}.exe"
     docs = Path(powershell("[Environment]::GetFolderPath('MyDocuments')"))
     db = docs / "Анализ работ 2.0 Preview AB" / "reports.sqlite3"
-    assert docs.is_absolute() and not dest.exists() and not previous.exists()
+    assert docs.is_absolute() and not dest.exists() and not previous.exists() and not legacy.exists()
     if not channel:
         # Keep the preceding disposable Preview 5 fixture intact.
         with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
@@ -251,23 +254,32 @@ def main():
     revision = fixture(root, "seed")
     assert not db.exists()
     shutil.copyfile(exchange / "seed.sqlite3", db)
-    subprocess.run(["curl.exe", "--fail", "--location", "--retry", "3", "--max-time", "90",
-                    "--output", previous, f"https://github.com/{REPO}/releases/download/tauri-preview-v{PREVIOUS}/{FILE}"],
-                   check=True)
-    install(previous, dest, PIN)
-    original_hash = digest(exe)
+    for path, release in ((legacy, LEGACY), (previous, PREVIOUS)):
+        subprocess.run(["curl.exe", "--fail", "--location", "--retry", "3", "--max-time", "90",
+                        "--output", path, f"https://github.com/{REPO}/releases/download/tauri-preview-v{release}/{FILE}"],
+                       check=True)
+    install(legacy, dest, LEGACY_PIN)
     (exchange / "transport").mkdir()
     share(exchange, True)
     try:
-        upgrade(root, db, revision, exe, dest, version, channel, original_hash)
+        upgrade(root, db, revision, exe, dest, version, channel, previous)
     finally:
         share(exchange, False)
 
 
-def upgrade(root, db, revision, exe, dest, version, channel, original_hash):
+def upgrade(root, db, revision, exe, dest, version, channel, previous):
+    # Preview 9 already migrates this share. Verify the legacy state with 8
+    # and capture the activated state with 9 before installing the candidate.
     shared = previous_shared(root)
-    close(launch(exe, PREVIOUS, set_size=True))
+    close(launch(exe, LEGACY, set_size=True))
     verify_shared(shared, False)
+    verify(root, db, revision)
+    legacy_hash = digest(exe)
+    install(previous, dest, PIN)
+    original_hash = digest(exe)
+    assert original_hash != legacy_hash
+    close(launch(exe, PREVIOUS))
+    activated = verify_shared(shared, True)
     verify(root, db, revision)
     if channel:
         channel_upgrade(launch(exe, PREVIOUS), db, version)
@@ -282,6 +294,7 @@ def upgrade(root, db, revision, exe, dest, version, channel, original_hash):
         controls(process.pid, "Test-PreviewOffer 'Установлена актуальная версия.' $false")
     close(process)
     first = verify_shared(shared, True)
+    assert first == activated, "The upgrade replaced the already active shared database"
     close(launch(exe, version))
     assert first == verify_shared(shared, True), "Repeated shared database migration"
     print("Ordinary desktop migrated A/B once, original + backup + 160/60 verified", flush=True)

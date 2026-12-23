@@ -715,3 +715,18 @@ fn review9_multiline_work_in_prior_week_and_group_preserves_exact_text() {
     assert!(records::source(work).is_err());
     compare(&input.db, &w.db);
 }
+
+#[test]
+fn startup_display_labels_preserve_punctuation_but_reject_paths_and_private_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (old, mut writer) = origin(tmp.path());
+    let db = old.storage.connect().unwrap();
+    seed(&db, "mixed");
+    let work = "Узел / / Деталь//";
+    db.execute("UPDATE kv SET json=replace(replace(CAST(json AS TEXT),'Сборка • Ω',?1),'Группа','Секция/') WHERE name='settings'", [work]).unwrap();
+    db.execute("UPDATE reports SET json=CAST(replace(CAST(json AS TEXT),'Сборка • Ω',?1) AS BLOB) WHERE id IN ('week','month')", [work]).unwrap();
+    db.execute("UPDATE metric_report_values SET dimension='м//шт.' WHERE dimension='Ω'", []).unwrap();
+    let mut input = Input::start(db, &writer).unwrap();
+    input.send(&mut writer, YES).unwrap();
+    compare(&input.db, &writer.db);
+}
