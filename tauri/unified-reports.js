@@ -1398,7 +1398,25 @@ function init(showConfirmation){
   item.append(number,el('span',label));stepLabel.append(item);
  }
  // A snapshot refresh cannot establish whether an earlier Apply was published.
- // Keep this guard local to the affected shared destination and this screen.
+ // Save only a warning bit per destination. The key is not an operation proof.
+ function warningKey(target){
+  let key=14695981039346656037n;
+  for(const c of target.toLowerCase())key=BigInt.asUintN(64,(key^BigInt(c.codePointAt(0)))*1099511628211n);
+  return 'excel.pending.'+key.toString(16);
+ }
+ function needsCheck(target){
+  if(!target)return false;
+  if(unresolvedImports.has(target))return true;
+  try{return window.localStorage?.getItem(warningKey(target))==='1';}catch{return false;}
+ }
+ function guardWrite(target,waiting){
+  if(!target)return;
+  if(!waiting)unresolvedImports.delete(target);
+  try{
+   if(waiting)window.localStorage?.setItem(warningKey(target),'1');
+   else window.localStorage?.removeItem(warningKey(target));
+  }catch{/* In-memory guard still applies in this session. */}
+ }
  const unresolvedImports=new Set();
  const sharedTarget=()=>workspaceState()?.mode==='shared'?(activeWorkspace()||workspaceState().workspace_token):null;
  const unknownImport='Результат записи неизвестен. Не повторяйте запись. Сначала проверьте состояние общей базы и сверьте отчёты.';
@@ -1409,7 +1427,7 @@ function init(showConfirmation){
  warningTitle.id='sharedImportWarningTitle';
  const checkedImport=button('Я проверил общую базу и сверил отчёты',()=>{
   if(importBusy||importWarning.hidden||!workspaceReady())return;
-  unresolvedImports.delete(sharedTarget());
+  guardWrite(sharedTarget(),false);
   resetReview('Сверка отмечена вручную. Для новой записи заново проверьте Excel.');
   goToControl($('inspectFile').disabled?$('excelFile'):$('inspectFile'));
  });
@@ -1494,7 +1512,7 @@ function init(showConfirmation){
   if(confirmation)confirmation.hidden=!review;
   $('inspectFile').className='button '+(sourcePath&&layout&&!review?'primary':'secondary');
   const save=$('saveImport'),previewOnly=Boolean(personalPeriodBlock());
-  const unresolved=unresolvedImports.has(sharedTarget());
+  const unresolved=needsCheck(sharedTarget());
   importWarning.hidden=!unresolved;
   checkedImport.disabled=importBusy||!workspaceReady();
   if(unresolved)checkHint.textContent=workspaceReady()?'Отметка о сверке не отправляет данные.':'Отметить сверку можно, когда общая база снова доступна и нет ожидающих операций.';
@@ -1640,6 +1658,17 @@ function init(showConfirmation){
   $('importMappingMode').value='auto';$('importColumnMappings').replaceChildren();$('importManualWrap').hidden=true;
   $('replaceExisting').checked=false;$('importPeriodDates').replaceChildren();
  }
+ function selectionError(error){
+  const detail=String(error?.message||error);
+  const refused='Не удалось выбрать Excel. Данные не записаны. ';
+  if(detail.endsWith('ZIP preflight unsupported or oversized entry'))
+   return refused+'Часть книги имеет неподдерживаемый формат или превышает 128 МиБ после распаковки. Выберите другой файл или выгрузите только нужные столбцы в новый XLSX.';
+  if(detail.endsWith('XLSX archive byte limit'))
+   return refused+'Размер файла превышает допустимый. Выгрузите только нужные столбцы в новый XLSX.';
+  if(detail.endsWith('cell coordinate limit')||detail.endsWith('row coordinate limit'))
+   return refused+'Номер строки или столбца превышает допустимый для этого режима. Перенесите нужные поля ближе к началу нового листа.';
+  return 'Не удалось выбрать Excel: '+detail;
+ }
  async function chooseSource(event,requestedPath=null){
   event?.preventDefault();event?.stopImmediatePropagation?.();if(importBusy)return;
   let ticket=sourceTicket,retargeting=false;importBusy=true;importLock();
@@ -1673,7 +1702,7 @@ function init(showConfirmation){
     status('unifiedImportStatus',clear?'Структура предложена по заголовкам Excel. Проверьте период и при необходимости измените структуру.':'Выберите структуру по заголовкам Excel, затем проверьте файл.');
    }
 
-  }catch(error){if(ticket!==sourceTicket)return;if(retargeting){clearSourceOverrides();sourcePath=null;sourceFolderContext=null;sheets=[];$('sheetSelect').replaceChildren();status('excelFileStatus','Выберите файл');}status('unifiedImportStatus','Не удалось выбрать Excel: '+String(error.message||error));}
+  }catch(error){if(ticket!==sourceTicket)return;if(retargeting){clearSourceOverrides();sourcePath=null;sourceFolderContext=null;sheets=[];$('sheetSelect').replaceChildren();status('excelFileStatus','Выберите файл');}status('unifiedImportStatus',selectionError(error));}
   finally{importBusy=false;importLock();updateSelectedBook();}
  }
  $('excelFile').addEventListener('click',chooseSource);
@@ -1994,7 +2023,7 @@ function init(showConfirmation){
  $('saveImport').addEventListener('click',async()=>{
   if(importBusy||!review||!sourcePath||!options||!workspaceReady()||personalPeriodBlock())return;
   const target=sharedTarget(),head=workspaceState()?.generation;
-  if(unresolvedImports.has(target))return;
+  if(needsCheck(target))return;
   if(reviewContext?.target!==target||(target&&reviewContext.head!==head)){
    resetReview('Данные, файл или параметры изменились. Проверьте Excel заново.');return;
   }
@@ -2065,9 +2094,41 @@ function init(showConfirmation){
    const applyImport=checked.wide?api.nativeWideImportApply:api.nativeLegacyImportApply;
    const sharedExcel=Boolean(target&&(parts||workspaceState().report_parts));
    if(sharedExcel&&typeof (parts?api.nativePartsImportApply:applyImport)!=='function')throw Error('Команда сохранения Excel недоступна.');
+   const attemptId=sharedExcel&&api.nativePartsImportOutcome&&window.crypto?.getRandomValues?
+    Array.from(window.crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join(''):null;
    awaitingSharedResult=sharedExcel;
-   const result=parts?await api.nativePartsImportApply({source:checked.source,options:{kind:checked.wide?'wide':'legacy',options:checked.options},sourceId:checked.sourceId,reviewToken:checked.review.reviewToken,workspaceToken:checked.workspace,confirmation:{replacePart:replace,acceptOtherSource:checked.acceptOtherSource,acceptQuality:flags.acceptQuality},...(legacyChoice?{legacyChoice}:{})},startPersonalImport(parts)):await applyImport(checked.source,checked.options,checked.review.reviewToken,flags,showProgress,...(personalPeriod?[startPersonalImport(true)]:[]));
-   if(awaitingSharedResult&&!matchesSharedImport(result,checked.review))throw Error(unknownImport);
+   if(sharedExcel)guardWrite(target,true);
+   let result;
+   try{
+    result=parts?await api.nativePartsImportApply({...(attemptId?{attemptId}:{}),source:checked.source,options:{kind:checked.wide?'wide':'legacy',options:checked.options},sourceId:checked.sourceId,reviewToken:checked.review.reviewToken,workspaceToken:checked.workspace,confirmation:{replacePart:replace,acceptOtherSource:checked.acceptOtherSource,acceptQuality:flags.acceptQuality},...(legacyChoice?{legacyChoice}:{})},startPersonalImport(parts)):await applyImport(checked.source,checked.options,checked.review.reviewToken,flags,showProgress,...(personalPeriod?[startPersonalImport(true)]:attemptId?[undefined,attemptId]:[]));
+    if(sharedExcel&&!matchesSharedImport(result,checked.review))throw Error(unknownImport);
+   }catch(failure){
+    if(!attemptId)throw failure;
+    status('unifiedImportStatus','Сверяем результат этой записи без повторной отправки…');
+    const evidence=await api.nativePartsImportOutcome({attemptId,workspaceToken:checked.workspace,reviewToken:checked.review.reviewToken});
+    if(evidence?.attemptId!==attemptId||evidence.reviewToken!==checked.review.reviewToken||sharedTarget()!==target)throw failure;
+    if(evidence.status==='rejected'&&evidence.receipt===null){
+     const hint={
+      workspace:'Общая база изменилась или недоступна. Обновите данные и проверьте подключение.',
+      review:'Не удалось подтвердить файл, параметры или согласия.',
+      backup:'Не удалось подтвердить резервную копию. Проверьте место и права.',
+      publish:'Общая база не приняла изменения. Обновите данные и проверьте доступ.'
+     }[evidence.reason];
+     if(!hint)throw failure;
+     awaitingSharedResult=false;guardWrite(target,false);resetReview();
+     status('unifiedImportStatus','Отчёты не записаны. '+hint+' Проверьте Excel заново.');
+     return;
+    }
+    if(!['confirmed','refresh'].includes(evidence.status)||!matchesSharedImport(evidence.receipt,checked.review))throw failure;
+    result=evidence.receipt;
+    if(evidence.status==='refresh'){
+     awaitingSharedResult=false;guardWrite(target,false);
+     sharedReceipt='Запись подтверждена. Не повторяйте импорт. Не удалось обновить локальную копию. Обновите данные общей базы.';
+     resetReview();status('unifiedImportStatus',sharedReceipt);
+     return;
+    }
+   }
+   if(sharedExcel)guardWrite(target,false);
     // This commit changed reports only. Keep the verified book and its file
     // signature available if the user previews it again to save a folder rule.
     if(!parts&&sourceFolderContext?.revision===checked.revision&&Number.isSafeInteger(result.revision))
@@ -2076,7 +2137,15 @@ function init(showConfirmation){
     if(sharedExcel)sharedReceipt=saved;
     awaitingSharedResult=false;
     resetReview();
-    try{await UI.refresh();status('unifiedImportStatus',saved);}
+    try{
+     let statusFailed=false;
+     if(sharedExcel){
+      try{await window.sharedWorkspace?.afterManualImport?.(checked.workspace);}
+      catch{statusFailed=true;}
+     }
+     await UI.refresh();
+     status('unifiedImportStatus',saved+(statusFailed?' Не удалось обновить состояние общей базы. Нажмите «Обновить данные».':''));
+    }
     catch(error){
      const detail=sharedExcel?'':': '+String(error?.message||error);
      status('unifiedImportStatus',saved+' Не удалось обновить отображение'+detail+'. Нажмите «Обновить данные».');

@@ -346,6 +346,9 @@ impl Stage<'_> {
         today: NaiveDate,
         progress: impl FnMut(ConversionSummary),
     ) -> Result<ConversionSummary> {
+        if self.projection.is_some() {
+            return Err(fail("calendar requires complete worksheet data"));
+        }
         validate(cfg)?;
         check_cancel(&cancel)?;
         let interrupted = cancel.clone();

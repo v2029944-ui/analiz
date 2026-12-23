@@ -1579,7 +1579,12 @@ fn preview_upgrade_two_books_and_settings() {
         for (source, first, last) in [(&sources[0], "30", "130"), (&sources[1], "20", "60")] {
             let path = profile.join(format!("{}.xlsx", source.id));
             let rows = |n: &'static str| [[ORG, "1", n], ["Монтаж", "1", n]];
-            workbook(&path, &[&rows(first), &rows(last)]);
+            // Equal totals alone cannot prove a warning survived the upgrade.
+            let mut earlier = rows(first);
+            if source.id == sources[0].id {
+                earlier[0][2] = "31";
+            }
+            workbook(&path, &[&earlier, &rows(last)]);
             let review = invoke(&runtime, &lease, &token, &path, &[DAY, NEXT], &source.id, None).unwrap();
             let saved = invoke(
                 &runtime,
@@ -1615,6 +1620,12 @@ fn preview_upgrade_two_books_and_settings() {
         assert_eq!((state.reports, state.groups, state.memberships), (2, 1, 1));
         let groups = store.management_group_page(rev, "Монтажные работы", None, 10)?;
         assert_eq!(groups[0].id, "upgrade");
+        let issues: String = store.connect()?.query_row(
+            "SELECT issues FROM daily_report_part_quality WHERE day=?1 AND source_id=?2",
+            rusqlite::params![DAY, sources[0].id], |row| row.get(0),
+        ).map_err(err)?;
+        let issues: Vec<serde_json::Value> = serde_json::from_str(&issues).map_err(err)?;
+        assert!(issues.iter().any(|i| i["expected_amount"] == 31.0 && i["actual_amount"] == 30.0));
         Ok(())
     }).unwrap();
     runtime.execute_cached_read(Some(&token), None, |store| {

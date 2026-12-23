@@ -212,7 +212,14 @@ export interface NativePartsImportPreviewArgs {
   replaceLegacy?: boolean | null;
 }
 
+export interface NativePartsImportOutcomeArgs {
+  workspaceToken: string;
+  reviewToken: string;
+  attemptId: string;
+}
+
 export interface NativePartsImportApplyArgs {
+  attemptId?: string | null;
   control?: TauriIpcChannel<string> | null;
   source: string;
   options: PartsWorkbook;
@@ -386,6 +393,7 @@ export interface NativeWideImportPreviewArgs {
 }
 
 export interface NativeWideImportApplyArgs {
+  attemptId?: string | null;
   source: string;
   options: WideOptions;
   reviewToken: string;
@@ -402,6 +410,7 @@ export interface NativeLegacyImportPreviewArgs {
 }
 
 export interface NativeLegacyImportApplyArgs {
+  attemptId?: string | null;
   source: string;
   options: LegacyOptions;
   reviewToken: string;
@@ -1565,6 +1574,7 @@ export interface IpcCommands {
   native_parts_watch: { args: NativePartsWatchArgs; result: PartsWatchStatus };
   native_parts_import_sources: { args: NativePartsImportSourcesArgs; result: Array<PartsSource> };
   native_parts_import_preview: { args: NativePartsImportPreviewArgs; result: PartsImportReview };
+  native_parts_import_outcome: { args: NativePartsImportOutcomeArgs; result: unknown };
   native_parts_import_apply: { args: NativePartsImportApplyArgs; result: PartsImportReview };
   unified_name_options: { args: UnifiedNameOptionsArgs; result: UnifiedNameOptions };
   native_import_sheets: { args: NativeImportSheetsArgs; result: Array<NativeWorksheet> };

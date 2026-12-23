@@ -319,6 +319,13 @@ fn with_workbook<T>(
     action: impl FnOnce(&PreparedImport<'_>, &[u8], &AtomicBool) -> Result<T, String>,
 ) -> Result<T, String> {
     let path = Path::new(source);
+    validate_book_path(path, source, options)?;
+    let stage = area.ingest(path, Limits::default(), &cancel, |_| {}).map_err(err)?;
+    let prepared = convert_book(stage, options, &cancel)?;
+    action(&prepared, &options_key(options)?, &cancel)
+}
+
+fn validate_book_path(path: &Path, source: &str, options: &PartsWorkbook) -> Result<(), String> {
     if source.len() > 32767
         || !path.is_absolute()
         || !path
@@ -335,26 +342,24 @@ fn with_workbook<T>(
     if kind != "day" {
         return Err("Для источника F-32 можно выбрать только дневные отчёты.".into());
     }
-    let mut stage = area
-        .ingest(path, Limits::default(), &cancel, |_| {})
-        .map_err(err)?;
+    Ok(())
+}
+
+fn options_key(options: &PartsWorkbook) -> Result<Vec<u8>, String> {
+    match options {
+        PartsWorkbook::Legacy { options } => serde_json::to_vec(&("legacy", options)),
+        PartsWorkbook::Wide { options } => serde_json::to_vec(&("wide", options)),
+    }.map_err(err)
+}
+
+fn convert_book<'a>(mut stage: analiz_import_core::Stage<'a>, options: &PartsWorkbook,
+    cancel: &Arc<AtomicBool>) -> Result<PreparedImport<'a>, String> {
     stage.retain_amount_without_quantity();
-    let options_key = match options {
-        PartsWorkbook::Legacy { options } => {
-            stage
-                .convert_legacy(options, &cancel, |_| {})
-                .map_err(err)?;
-            serde_json::to_vec(&("legacy", options)).map_err(err)?
-        }
-        PartsWorkbook::Wide { options } => {
-            stage
-                .convert_wide(options, cancel.clone(), |_| {})
-                .map_err(err)?;
-            serde_json::to_vec(&("wide", options)).map_err(err)?
-        }
+    match options {
+        PartsWorkbook::Legacy { options } => stage.convert_legacy(options, cancel, |_| {}).map_err(err)?,
+        PartsWorkbook::Wide { options } => stage.convert_wide(options, cancel.clone(), |_| {}).map_err(err)?,
     };
-    let prepared = stage.prepare(&cancel, |_| {}).map_err(err)?;
-    action(&prepared, &options_key, &cancel)
+    stage.prepare(cancel, |_| {}).map_err(err)
 }
 
 fn part_amount(
@@ -612,7 +617,19 @@ impl WorkbookReview<'_> {
                         issues.write_all(b",").map_err(err)?;
                     }
                     issue_after = issue.sequence;
-                    serde_json::to_writer(&mut issues, &issue).map_err(err)?;
+                    if matches!(target, WorkbookTarget::Incremental(..)) {
+                        // ReportIssue also emits derived aliases for JS. Keep the
+                        // native provenance on disk so older peers can validate it.
+                        // Any new field still has to pass check_quality.
+                        let mut native = serde_json::to_value(&issue).map_err(err)?;
+                        let fields = native.as_object_mut().ok_or("invalid issue")?;
+                        for key in ["type", "row", "cells", "expected", "actual"] {
+                            fields.remove(key);
+                        }
+                        serde_json::to_writer(&mut issues, &native).map_err(err)?;
+                    } else {
+                        serde_json::to_writer(&mut issues, &issue).map_err(err)?;
+                    }
                 }
             }
             issues.write_all(b"]").map_err(err)?;
@@ -935,6 +952,17 @@ impl Runtime {
         expected: Option<(&str, &PartsImportConfirmation)>,
         choice: Option<&LegacyReplacementChoice>,
     ) -> Result<PartsImportReview, String> {
+        self.observed_import(input, replace_legacy, expected, choice, &mut Observation::new())
+    }
+
+    fn observed_import(
+        &self,
+        input: WorkbookInput<'_>,
+        replace_legacy: bool,
+        expected: Option<(&str, &PartsImportConfirmation)>,
+        choice: Option<&LegacyReplacementChoice>,
+        seen: &mut Observation,
+    ) -> Result<PartsImportReview, String> {
         let WorkbookInput {
             workspace,
             source,
@@ -975,12 +1003,13 @@ impl Runtime {
         self.latest(&mut state)?;
         let checkout = Self::active_parts_checkout(&state)?;
         let cache = self.cache_dir(&state)?;
-        let area = StageArea::open(cache.join("parts-manual-import")).map_err(err)?;
+        let directory = cache.join("parts-manual-import");
         let live = state.selection.incremental();
         let candidate = if live { None } else { Some(self.fork_for_change(&state, checkout)?) };
         let cancel = Arc::new(AtomicBool::new(false));
-        let (review, book) = with_workbook(
-            &area, source, options, cancel, |prepared, options_key, cancel| {
+        seen.reason = "review";
+        let (review, book) = self.manual_workbook(
+            directory, workspace, source, options, expected.map(|(token, _)| token), cancel, |prepared, options_key, cancel| {
                 let request = WorkbookReview { workspace, source, selected_id, options, replace_legacy };
                 if let Some(fork) = &candidate {
                     let result = request.inspect(
@@ -1009,6 +1038,7 @@ impl Runtime {
             },
         )?;
         if expected.is_some() && review.changed_count != 0 {
+            seen.reason = "backup";
             let reserve = if let Some(LegacyReplacementChoice::WithBackup { destination }) = choice
             {
                 let replacement = review
@@ -1064,15 +1094,243 @@ impl Runtime {
             } else {
                 None
             };
+            seen.reason = "publish";
             if let Some(fork) = candidate {
+                seen.phase.set(live::ExcelPhase::Submitting);
                 self.publish_candidate_with_reserve(&mut state, fork, reserve, ChangeReview::default())?;
             } else {
-                let plan = book.ok_or("Не удалось подтвердить изменения книги.")?;
-                self.publish_live(&mut state, None, reserve, ChangeReview::default(), Some(plan))?;
+                let mut plan = book.ok_or("Не удалось подтвердить изменения книги.")?;
+                plan.1 = Some(seen.phase.clone());
+                if let Err(error) = self.publish_live(&mut state, None, reserve, ChangeReview::default(), Some(plan)) {
+                    if seen.phase.get() == live::ExcelPhase::Published {
+                        seen.receipt = serde_json::to_value(&review).ok();
+                    }
+                    return Err(error);
+                }
             }
         } else if live {
             self.latest(&mut state)?;
         }
         Ok(review)
+    }
+}
+
+// Only the latest manual attempt can be recovered after an IPC transport failure.
+// The opaque request ID is a correlation key, never evidence of publication.
+pub(super) struct ManualReceipt {
+    workspace: String,
+    token: String,
+    attempt: String,
+    outcome: serde_json::Value,
+}
+
+struct Observation {
+    phase: live::ExcelProgress,
+    reason: &'static str,
+    receipt: Option<serde_json::Value>,
+}
+
+impl Observation {
+    fn new() -> Self {
+        Self {
+            phase: std::rc::Rc::new(std::cell::Cell::new(live::ExcelPhase::Checking)),
+            reason: "workspace",
+            receipt: None,
+        }
+    }
+}
+
+impl Runtime {
+    pub fn manual_excel_outcome(
+        &self,
+        workspace: &str,
+        review: &str,
+        attempt: &str,
+    ) -> Result<serde_json::Value, String> {
+        let last = self.manual_receipt.try_lock().map_err(|_| "Сверка пока недоступна.")?;
+        let entry = last.as_ref().filter(|r| {
+            r.workspace == workspace && r.token == review && r.attempt == attempt
+        }).ok_or("Нет подтверждения этой операции.")?;
+        Ok(entry.outcome.clone())
+    }
+
+    fn start_manual_attempt(&self, review: &str, attempt: &str, token_len: usize)
+        -> Result<std::sync::MutexGuard<'_, Option<ManualReceipt>>, String> {
+        if attempt.len() != 32 || !attempt.bytes().all(|b| b.is_ascii_hexdigit())
+            || review.len() != token_len || !review.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("Проверьте Excel заново.".into());
+        }
+        let last = self.manual_receipt.try_lock().map_err(|_| "Дождитесь завершения записи.")?;
+        if last.as_ref().is_some_and(|r| r.attempt == attempt) {
+            return Err("Повторная отправка запрещена. Сверьте результат.".into());
+        }
+        Ok(last)
+    }
+
+    pub fn execute_excel<T: Serialize>(&self, token: Option<&str>, access: Access,
+        review: &str, attempt: Option<&str>, action: impl FnOnce(&Storage) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let (Some(attempt), Some(workspace), Access::ManualPeriodWrite) = (attempt, token, access) else {
+            return self.execute(token, access, action);
+        };
+        let status = self.status()?;
+        if status.mode != "shared" || status.workspace_token != workspace || !status.report_parts {
+            return Err("База изменилась. Повторите проверку.".into());
+        }
+        let mut last = self.start_manual_attempt(review, attempt, 64)?;
+        // execute rechecks the workspace under lock. The period action only
+        // writes a private candidate. Publication can start after it returns.
+        let mut staged = false;
+        let result = self.execute(token, access, |store| {
+            let value = action(store)?;
+            staged = true;
+            Ok(value)
+        });
+        let state = match &result {
+            Ok(_) => "confirmed",
+            Err(_) if staged => "unknown",
+            Err(_) => "rejected",
+        };
+        *last = Some(ManualReceipt {
+            workspace: workspace.into(), token: review.into(), attempt: attempt.into(),
+            outcome: serde_json::json!({
+                "attemptId": attempt, "reviewToken": review, "reason": "review", "status": state,
+                "receipt": result.as_ref().ok().and_then(|r| serde_json::to_value(r).ok())
+            }),
+        });
+        result
+    }
+
+    pub fn apply_manual_excel(
+        &self,
+        input: WorkbookInput<'_>,
+        review: &str,
+        confirmation: &PartsImportConfirmation,
+        choice: Option<&LegacyReplacementChoice>,
+        attempt: &str,
+    ) -> Result<PartsImportReview, String> {
+        let mut last = self.start_manual_attempt(review, attempt, 128)?;
+        let workspace = input.workspace.to_owned();
+        let mut seen = Observation::new();
+        let result = self.observed_import(input, choice.is_some(), Some((review, confirmation)), choice, &mut seen);
+        let status = match &result {
+            Ok(receipt) => {
+                seen.receipt = serde_json::to_value(receipt).ok();
+                "confirmed"
+            }
+            Err(_) => match seen.phase.get() {
+                live::ExcelPhase::Checking => "rejected",
+                live::ExcelPhase::Submitting => "unknown",
+                live::ExcelPhase::Published => "refresh",
+            },
+        };
+        *last = Some(ManualReceipt {
+            workspace,
+            token: review.into(),
+            attempt: attempt.into(),
+            outcome: serde_json::json!({
+                "attemptId": attempt, "reviewToken": review, "status": status, "reason": seen.reason, "receipt": seen.receipt
+            }),
+        });
+        result
+    }
+}
+
+// One private, single-use artifact per runtime. It contains neither an
+// authorization nor a checkout. Recompute the review inside a fresh transaction.
+pub(super) enum ManualBook {
+    Sheets(String, String, Box<analiz_import_core::Stage<'static>>, String),
+    Checked(String, String, Box<PreparedImport<'static>>, Vec<u8>, String),
+}
+
+impl Runtime {
+    pub fn manual_sheet_area(&self, storage: &Storage) -> Result<Option<StageArea>, String> {
+        if !self.incremental || !storage.parts_checkout {
+            return Ok(None);
+        }
+        self.manual_book.lock().map_err(err)?.take();
+        StageArea::open(self.root.join("manual-sheet-cache")).map(Some).map_err(err)
+    }
+
+    pub fn keep_manual_sheets(&self, workspace: &str, source: &str,
+        stage: analiz_import_core::Stage<'_>, cancel: &AtomicBool) -> Result<(), String> {
+        #[cfg(feature = "ci-webview2")]
+        eprintln!("MANUAL_DISCOVERY read={} stored={} strings={} retained={}",
+            stage.stats().cells, stage.stats().stored_cells,
+            stage.stats().strings, stage.stats().stored_strings);
+        let digest = stage.stage_fingerprint(cancel).map_err(err)?;
+        *self.manual_book.lock().map_err(err)? = Some(ManualBook::Sheets(
+            workspace.into(), source.into(), Box::new(stage.retain()), digest,
+        ));
+        Ok(())
+    }
+
+    fn select_manual_book(stage: analiz_import_core::Stage<'static>, options: &PartsWorkbook,
+        cancel: &Arc<AtomicBool>) -> Result<PreparedImport<'static>, String> {
+        let fields = match options {
+            PartsWorkbook::Legacy { options } => Some(options),
+            PartsWorkbook::Wide { .. } => None,
+        };
+        let selected = stage.select_manual(fields, cancel).map_err(err)?;
+        #[cfg(feature = "ci-webview2")]
+        eprintln!("MANUAL_SELECTED read={} stored={} strings={} retained={}",
+            selected.stats().cells, selected.stats().stored_cells,
+            selected.stats().strings, selected.stats().stored_strings);
+        convert_book(selected, options, cancel)
+    }
+
+    fn manual_workbook<T>(&self, directory: PathBuf, workspace: &str, source: &str,
+        options: &PartsWorkbook, expected: Option<&str>, cancel: Arc<AtomicBool>,
+        action: impl FnOnce(&PreparedImport<'_>, &[u8], &AtomicBool) -> Result<(PartsImportReview, T), String>,
+    ) -> Result<(PartsImportReview, T), String> {
+        if !self.incremental {
+            let area = StageArea::open(directory).map_err(err)?;
+            return with_workbook(&area, source, options, cancel, action);
+        }
+        let path = Path::new(source);
+        validate_book_path(path, source, options)?;
+        let key = options_key(options)?;
+        // Consume the slot in this expression. Even an unmatched entry must
+        // release its recovery lock before opening a replacement stage below.
+        let cached = match self.manual_book.lock().map_err(err)?.take() {
+            Some(ManualBook::Sheets(session, file, raw, digest))
+                if expected.is_none() && session == workspace && file == source => {
+                if raw.source_unchanged(path, &cancel).map_err(err)?
+                    && raw.stage_fingerprint(&cancel).map_err(err)? == digest
+                {
+                    Some(Self::select_manual_book(*raw, options, &cancel)?)
+                } else {
+                    return Err("Содержимое Excel изменилось. Выберите файл заново.".into());
+                }
+            }
+            Some(ManualBook::Checked(session, file, prepared, cached_key, token))
+                if session == workspace && file == source && cached_key == key
+                    && Some(token.as_str()) == expected => {
+                if !prepared.matches_source_path(path).map_err(err)? {
+                    return Err("Изменился выбранный файл Excel.".into());
+                }
+                // Validate the source, temporary SQLite and every report before
+                // reading any cached rows. inspect validates them again at exit.
+                prepared.validate(&cancel).map_err(err)?;
+                Some(*prepared)
+            }
+            _ => None,
+        };
+        let prepared = match cached {
+            Some(book) => book,
+            None => {
+                let area = StageArea::open(directory).map_err(err)?;
+                let stage = area.discover_manual(path, Limits::shared_manual(), &cancel, |_| {}).map_err(err)?;
+                Self::select_manual_book(stage.retain(), options, &cancel)?
+            }
+        };
+        let result = action(&prepared, &key, &cancel)?;
+        if expected.is_none() {
+            *self.manual_book.lock().map_err(err)? = Some(ManualBook::Checked(
+                workspace.into(), source.into(), Box::new(prepared), key, result.0.review_token.clone(),
+            ));
+        }
+        Ok(result)
     }
 }

@@ -202,6 +202,7 @@ const commands = [
   ['native_parts_watch', partsWatch, 'NativePartsWatchArgs', 'PartsWatchStatus'],
   ['native_parts_import_sources', importCommands, 'NativePartsImportSourcesArgs', 'Vec<PartsSource>'],
   ['native_parts_import_preview', importCommands, 'NativePartsImportPreviewArgs', 'PartsImportReview'],
+  ['native_parts_import_outcome', importCommands, 'NativePartsImportOutcomeArgs', 'serde_json::Value'],
   ['native_parts_import_apply', importCommands, 'NativePartsImportApplyArgs', 'PartsImportReview'],
   ['unified_name_options', unifiedCommands, 'UnifiedNameOptionsArgs', 'UnifiedNameOptions'],
   ['native_import_sheets', importCommands, 'NativeImportSheetsArgs', 'Vec<NativeWorksheet>'],

@@ -16,14 +16,15 @@ test('Preview map follows the loaded scripts, IPC and native handlers', () => {
     assert.ok(map.includes(name + '.js'), name);
   }
   const commands = [...new Set(map.match(/\bnative_[a-z_]+\b(?!\.rs)/g))];
-  for (const required of ['native_parts_import_apply', 'native_daily_analysis_summary',
+  for (const required of ['native_import_sheets', 'native_parts_import_apply', 'native_parts_import_outcome',
+    'native_daily_analysis_summary',
     'native_daily_analysis_trends', 'native_analysis_work_timelines']) {
     assert.ok(commands.includes(required), required);
   }
   for (const command of commands) {
     assert.ok(bridge.includes("'" + command + "'"), command);
     assert.match(main, new RegExp('\\b' + command + '\\s*,'));
-    const file = command.startsWith('native_parts_') ? 'import/mod' : 'native_analysis_queries';
+    const file = command === 'native_import_sheets' || command.startsWith('native_parts_') ? 'import/mod' : 'native_analysis_queries';
     assert.ok(read('tauri/src-tauri/src/commands/' + file + '.rs').includes('fn ' + command + '('), command);
   }
 });

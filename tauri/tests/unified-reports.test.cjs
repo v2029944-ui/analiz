@@ -1325,6 +1325,32 @@ test('replacement consent belongs to the reviewed periods and is reset after a n
  assert.equal(ui.nodes.replaceExisting.checked,false);
 });
 
+test('rejected Excel limit clears the previous selection and explains the safe next step',async()=>{
+ const cases=[
+  ['ZIP preflight unsupported or oversized entry',/128 МиБ/],
+  ['XLSX archive byte limit',/размер файла/i],
+  ['xl/worksheets/sheet1.xml: cell coordinate limit',/строки или столбца/],
+ ];
+ for(const [error,hint] of cases){
+  let reads=0,writes=0;
+  const ui=mount({chooseWideXlsx:async()=>reads?'/a/second.xlsx':'/a/first.xlsx',
+   nativeImportSheets:async()=>{if(reads++)throw Error(error);return [{name:'A',component:'sheet1.xml'}];},
+   nativeLegacyImportApply:async()=>{writes++;}});
+  await ui.nodes.excelFile.click();
+  assert.match(ui.nodes.excelFileStatus.textContent,/first\.xlsx/);
+  await ui.nodes.excelFile.click();
+  const text=ui.nodes.unifiedImportStatus.textContent;
+  assert.match(text,hint);
+  assert.match(text,/Данные не записаны/);
+  assert.doesNotMatch(text,/preflight|worksheets|\.xlsx|byte limit/);
+  assert.equal(ui.nodes.inspectFile.disabled,true);
+  assert.equal(ui.nodes.saveImport.disabled,true);
+  assert.equal(ui.nodes.sheetSelect.children.length,0);
+  assert.doesNotMatch(ui.nodes.excelFileStatus.textContent,/first\.xlsx/);
+  assert.equal(writes,0);
+ }
+});
+
 test('switching databases forgets the workbook and pending sheet selection even at an equal revision',async()=>{
  const choose=deferred();let previews=0;
  const ui=mount({chooseWideXlsx:async()=>'/a/book.xlsx',nativeImportSheets:()=>choose.promise,
@@ -1789,7 +1815,7 @@ async function directExcel({apply,preview,confirm,personal=false,period=false,se
  const send=async args=>{
   calls.apply++;
   sent=args;
-  return apply?apply(review):{...review};
+  return apply?apply(review,args):{...review};
  };
  const ui=mount({chooseWideXlsx:async()=>'/fixture/day.xlsx',nativePartsImportSources:async()=>[a,b],
   nativePartsImportPreview:async()=>preview?preview(review):review,nativePartsImportApply:send,
@@ -2028,4 +2054,79 @@ test('direct quality entry reads every period with bounded pages, global sorting
  assert.equal(reads.at(-1).f.kind,null);assert.equal(reads.at(-1).off,0);
  assert.equal(pages.length,2);
  ui.snapshot();await flush();assert.equal(pages.length,4);
+});
+
+test('K-039 reconcile a manual day by its native attempt only',async t=>{
+ for(const mode of ['confirmed','rejected','wrong-id','wrong-plan','refresh','unknown','unreachable']){
+  await t.test(mode,async()=>{
+   let sent,plan,queries=0;
+   const x=await directExcel({apply:(r,a)=>{sent=a;plan=r;throw Error('simulated reply failure: confidential');}});
+   x.ui.window.crypto=require('node:crypto').webcrypto;
+   x.ui.UI.api.nativePartsImportOutcome=async request=>{
+    queries++;
+    assert.equal(request.attemptId,sent.attemptId);
+    assert.equal(request.workspaceToken,sent.workspaceToken);
+    assert.equal(request.reviewToken,plan.reviewToken);
+    if(mode==='unreachable')throw Error('unavailable');
+    return {reviewToken:plan.reviewToken,attemptId:mode==='wrong-id'?'other':sent.attemptId,
+     status:mode.startsWith('wrong')?'confirmed':mode,reason:'review',
+     receipt:mode==='rejected'?null:mode==='wrong-plan'?{...plan,sourceName:'other.xlsx'}:plan};
+   };
+   await x.save();
+   assert.equal(x.calls.apply,1);assert.equal(queries,1);
+   assert.match(sent.attemptId,/^[a-f0-9]{32}$/);
+   assert.doesNotMatch(x.status(),/confidential/);
+   if(mode==='confirmed'){assert.match(x.status(),/Изменено дней: 1/);assert.equal(x.calls.refresh,1);}
+   else if(mode==='refresh'){assert.match(x.status(),/запись подтверждена/i);assert.match(x.status(),/обнов/i);}
+   else if(mode==='rejected'){assert.match(x.status(),/не записан/i);assert.match(x.status(),/проверьте Excel заново/i);}
+   else assertUnknownExcel(x);
+  });
+ }
+});
+
+test('K-039 restart retains only a warning for the affected destination',async()=>{
+ const items=new Map();
+ const storage={setItem:(k,v)=>items.set(k,v),getItem:k=>items.get(k),removeItem:k=>items.delete(k)};
+ const x=await directExcel({apply:()=>{throw Error('dropped');}});
+ x.ui.window.localStorage=storage;
+ await x.save();assertUnknownExcel(x);
+ assert.equal(items.size,1);
+ assert.deepEqual([...items.values()],['1']);
+ assert.doesNotMatch([...items.keys()][0],/lab|day.xlsx/);
+ const y=await directExcel();
+ y.ui.window.localStorage=storage;
+ await y.save();
+ assert.equal(y.calls.apply,0);
+ await y.inspect();assert.equal(y.n.saveImport.disabled,true);
+ assert.equal(y.n.sharedImportWarning.hidden,false);
+});
+
+test('K-039 shared period uses its own receipt on a lost reply',async()=>{
+ const x=await directExcel({period:true});
+ let requestId,read=0;
+ x.ui.window.crypto=require('node:crypto').webcrypto;
+ x.ui.UI.api.nativeLegacyImportApply=async(...args)=>{requestId=args[6];throw Error('lost');};
+ x.ui.UI.api.nativePartsImportOutcome=async request=>{
+  read++;
+  return {...request,status:'confirmed',receipt:{operation_id:'d'.repeat(64),revision:2,reports:1,rows:2,replaced:0}};
+ };
+ await x.save();
+ assert.match(requestId,/^[a-f0-9]{32}$/);assert.equal(read,1);
+ assert.match(x.status(),/Сохранено отчётов: 1/);
+});
+
+test('K-039 import reads its committed generation before refreshing the view',async()=>{
+ const x=await directExcel();
+ const sequence=[];
+ x.ui.window.sharedWorkspace.afterManualImport=async token=>{sequence.push(token);x.state.generation++;};
+ x.ui.UI.refresh=async()=>sequence.push(x.state.generation);
+ await x.save();
+ assert.deepEqual(sequence,['here',3]);
+ assert.match(x.status(),/Изменено дней: 1/);
+ const y=await directExcel();
+ y.ui.window.sharedWorkspace.afterManualImport=async()=>{throw Error('unavailable');};
+ await y.save();
+ assert.equal(y.calls.refresh,1);
+ assert.match(y.status(),/Изменено дней: 1.*обновить состояние/);
+ assert.doesNotMatch(y.status(),/неизвестен/);
 });

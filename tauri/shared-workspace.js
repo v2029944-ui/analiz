@@ -59,6 +59,21 @@
       .finally(() => { statusRefresh = null; });
   }
 
+  // The import already has a verified receipt. Read the local generation before
+  // refreshing the view so the next preview starts on our own committed head.
+  // A late reply must never restore an old selection or clear a pending write.
+  async function afterManualImport(token) {
+    const selected = state;
+    if (selected?.mode !== 'shared' || selected.workspace_token !== token) return;
+    const fresh = accepted(await raw('shared_workspace_status'));
+    if (state !== selected || fresh.workspace_token !== token || fresh.mode !== 'shared' ||
+        fresh.folder !== selected.folder || !fresh.available || fresh.pending ||
+        !selected.available || selected.pending || !Number.isSafeInteger(fresh.generation) ||
+        fresh.generation <= selected.generation) return;
+    state = fresh;
+    render();
+  }
+
   async function invoke(command, args) {
     const selected = state || await initial();
     if (!selected.available || selected.pending) throw Error(selected.error ? statusMessage(selected.error) : 'Общая база временно недоступна.');
@@ -849,5 +864,5 @@
     catch (failure) { render(statusMessage(failure)); }
     schedule();
   }
-  window.sharedWorkspace = Object.freeze({invoke, init, get state() { return state; }, get busy() { return busy; }});
+  window.sharedWorkspace = Object.freeze({invoke, init, afterManualImport, get state() { return state; }, get busy() { return busy; }});
 })();

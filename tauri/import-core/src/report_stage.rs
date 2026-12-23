@@ -340,6 +340,7 @@ impl Stage<'_> {
                 return Err(fail("Один столбец указан в нескольких наборах Excel."));
             }
         }
+        self.require_fields(&cfg.sheet, &mappings)?;
         let periods = legacy_periods(cfg, start, mappings.len())?;
         let date_notices = check_workbook_dates(&self.db, cfg, &mappings, periods[0].0, cancel)?;
         self.db.execute_batch(SCHEMA)?;
@@ -617,7 +618,7 @@ impl Stage<'_> {
         Ok(r.collect::<std::result::Result<_, _>>()?)
     }
 }
-fn detect(db: &Connection, sheet: &str) -> Result<Vec<TripleMapping>> {
+pub(super) fn detect(db: &Connection, sheet: &str) -> Result<Vec<TripleMapping>> {
     let mut stmt=db.prepare("SELECT c.row_num,c.col_num,CASE WHEN c.kind='s' THEN s.value ELSE c.value END FROM cells c LEFT JOIN strings s ON c.kind='s' AND s.id=CAST(c.value AS INTEGER) WHERE c.sheet=?1 AND c.row_num<=10 ORDER BY c.row_num,c.col_num")?;
     let mut rows = stmt.query([sheet])?;
     let mut q = None;

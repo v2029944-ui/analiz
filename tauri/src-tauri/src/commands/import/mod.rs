@@ -653,6 +653,7 @@ fn manual_import_access(kind: &str) -> crate::storage::shared_runtime::Access {
 }
 
 command_args!(WideImportApplyArgs {
+    attempt_id: Option<String> => "attemptId",
     source: String => "source",
     options: WideOptions => "options",
     review_token: String => "reviewToken",
@@ -669,6 +670,7 @@ pub async fn native_wide_import_apply(
     control: Option<JavaScriptChannelId>,
 ) -> Result<ImportReceipt, String> {
     let WideImportApplyArgs {
+        attempt_id,
         source,
         options,
         review_token,
@@ -702,7 +704,8 @@ pub async fn native_wide_import_apply(
         {
             return Ok(result);
         }
-        crate::native_shared_runtime::execute(&app, workspace_token.as_deref(), access, |routed_storage| {
+        app.state::<Runtime>().execute_excel(workspace_token.as_deref(), access, &review_token,
+            attempt_id.as_deref(), |routed_storage| {
         if review_token.len()!=64||!review_token.bytes().all(|b|b.is_ascii_hexdigit()) {
             return Err("Invalid import review token".into());
         }
@@ -815,12 +818,25 @@ pub async fn native_import_sheets(
                 }
                 let storage = routed_storage;
                 storage.revision()?;
-                let area = StageArea::open(storage.root().join("native-import-stages"))
-                    .map_err(|e| e.to_string())?;
+                let runtime = app.state::<Runtime>();
+                let private = if rule.is_none() && workspace_token.is_some() {
+                    runtime.manual_sheet_area(storage)?
+                } else {
+                    None
+                };
+                let retain = private.is_some();
+                let area = match private {
+                    Some(area) => area,
+                    None => StageArea::open(storage.root().join("native-import-stages"))
+                        .map_err(|e| e.to_string())?,
+                };
                 let cancel = AtomicBool::new(false);
-                let stage = area
-                    .ingest(path, Limits::default(), &cancel, |_| {})
-                    .map_err(|e| e.to_string())?;
+                let limits = if retain { Limits::shared_manual() } else { Limits::default() };
+                let stage = if retain {
+                    area.discover_manual(path, limits, &cancel, |_| {})
+                } else {
+                    area.ingest(path, limits, &cancel, |_| {})
+                }.map_err(|e| e.to_string())?;
                 let sheets = stage.sheet_names().map_err(|e| e.to_string())?;
                 if sheets.len() > 64 {
                     return Err("Too many Excel worksheets for native review".into());
@@ -858,6 +874,11 @@ pub async fn native_import_sheets(
                             layout,
                             classic_daily,
                         });
+                    }
+                }
+                if retain && !result.is_empty() {
+                    if let Some(session) = workspace_token.as_deref() {
+                        runtime.keep_manual_sheets(session, &source, stage, &cancel)?;
                     }
                 }
                 Ok(result)
@@ -957,6 +978,7 @@ pub async fn native_legacy_import_preview(
 }
 
 command_args!(LegacyImportApplyArgs {
+    attempt_id: Option<String> => "attemptId",
     source: String => "source",
     options: LegacyOptions => "options",
     review_token: String => "reviewToken",
@@ -973,6 +995,7 @@ pub async fn native_legacy_import_apply(
     control: Option<JavaScriptChannelId>,
 ) -> Result<ImportReceipt, String> {
     let LegacyImportApplyArgs {
+        attempt_id,
         source,
         options,
         review_token,
@@ -1006,7 +1029,8 @@ pub async fn native_legacy_import_apply(
         {
             return Ok(result);
         }
-        crate::native_shared_runtime::execute(&app, workspace_token.as_deref(), access, |routed_storage| {
+        app.state::<Runtime>().execute_excel(workspace_token.as_deref(), access, &review_token,
+            attempt_id.as_deref(), |routed_storage| {
         if review_token.len()!=64 || !review_token.bytes().all(|b|b.is_ascii_hexdigit()) {
             return Err("Invalid import review token".into());
         }
@@ -1668,7 +1692,18 @@ pub async fn native_parts_import_preview(
     .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+pub async fn native_parts_import_outcome(
+    app: tauri::AppHandle,
+    workspace_token: String,
+    review_token: String,
+    attempt_id: String,
+) -> Result<serde_json::Value, String> {
+    app.state::<Runtime>().manual_excel_outcome(&workspace_token, &review_token, &attempt_id)
+}
+
 command_args!(PartsImportApplyArgs {
+    attempt_id: Option<String> => "attemptId",
     control: Option<JavaScriptChannelId> => "control",
     source: String => "source",
     options: PartsWorkbook => "options",
@@ -1686,6 +1721,7 @@ pub async fn native_parts_import_apply(
     args: PartsImportApplyArgs,
 ) -> Result<PartsImportReview, String> {
     let PartsImportApplyArgs {
+        attempt_id,
         control,
         source,
         options,
@@ -1727,6 +1763,9 @@ pub async fn native_parts_import_apply(
             );
         }
         let _ = (webview, control);
+        if let Some(id) = attempt_id {
+            return runtime.apply_manual_excel(input, &review_token, &confirmation, legacy_choice.as_ref(), &id);
+        }
         if let Some(choice) = &legacy_choice {
             runtime.apply_legacy_replacement(input, &review_token, &confirmation, choice)
         } else {

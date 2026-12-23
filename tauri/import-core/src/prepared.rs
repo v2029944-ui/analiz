@@ -783,6 +783,10 @@ impl PreparedImport<'_> {
     pub fn processed_cell_count(&self) -> u64 {
         self.stage.stats.cells
     }
+    pub fn matches_source_path(&self, path: &Path) -> Result<bool> {
+        self.stage.matches_source_path(path)
+    }
+
     pub fn validate_source_and_database(&self, cancel: &AtomicBool) -> Result<()> {
         if self.stage.current_source_hash(cancel)? != self.stage.bound_source_hash() {
             return Err(fail("source changed since ingestion"));

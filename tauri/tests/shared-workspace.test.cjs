@@ -1009,3 +1009,22 @@ test('label rejection pauses automatic migration until explicit retry and networ
   assert.equal(f.timers.size,0);
   assert.equal(f.window.sharedWorkspace.busy,false);
 });
+
+test('K-039 local import head advances only for the active available workspace',async()=>{
+  const f=fixture(team);
+  const ws=f.window.sharedWorkspace;
+  await ws.init();
+  const before=f.refreshes.length;
+  f.scenario.server={...team,generation:1};
+  await ws.afterManualImport('foreign');
+  assert.equal(ws.state.generation,0);
+  await ws.afterManualImport(team.workspace_token);
+  assert.equal(ws.state.generation,1);
+  for(const change of [{generation:0},{pending:true},{available:false},{folder:'other'},{workspace_token:'other'}]){
+    f.scenario.server={...team,generation:2,...change};
+    await ws.afterManualImport(team.workspace_token);
+    assert.equal(ws.state.generation,1);
+  }
+  assert.equal(f.refreshes.length,before);
+  assert.ok(!f.calls.some(c=>c.name==='shared_workspace_sync'));
+});
