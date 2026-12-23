@@ -295,7 +295,7 @@ jobs:
             tauri/test-artifacts/reference-icon-*.png
             tauri/test-artifacts/reference-taskbar-*.png
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7
       - name: Build non-distributable GUI test installer with WebView2 CDP
         id: gui_smoke_build
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop/analiz-2' || github.ref == 'refs/heads/work/tauri-dropdown-updates-20261117'
@@ -359,7 +359,7 @@ jobs:
             tauri/test-artifacts/shared-smb-*.png
             tauri/test-artifacts/native-file-dialogs-inventory-shared-smb-*.json
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7
       - name: Run installed Windows application with real WebView2
         id: personal
         if: ${{ !cancelled() && matrix.lane != 'shared' && steps.gui_smoke_build.outcome == 'success' && steps.gui_smoke_dependencies.outcome == 'success' }}
@@ -387,7 +387,7 @@ jobs:
           name: Tauri-Windows-preview
           path: tauri/test-artifacts/*
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 2
       - name: Upload experimental installer
         id: experimental
         if: github.ref != 'refs/heads/work/tauri-dropdown-updates-20261117' && matrix.lane == 'shared'
@@ -397,7 +397,7 @@ jobs:
           # Preserve the original unsigned bundle; never upload the CDP-enabled GUI build.
           path: tauri/test-artifacts/setup.exe
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 2
       - name: Upload isolated Windows GUI smoke diagnostics
         id: diagnostics
         if: always() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop/analiz-2')
@@ -423,7 +423,7 @@ jobs:
             tauri/test-artifacts/shared-smb-*.json
             tauri/test-artifacts/shared-smb-error.txt
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7
       - name: Upload installed interface gallery
         id: gallery
         if: success() && github.event_name == 'pull_request' && matrix.lane == 'desktop'
@@ -432,7 +432,7 @@ jobs:
           name: Analiz-rabot-screens
           path: tauri/test-artifacts/reference-screens.html
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
       - name: Require successful steps and fresh evidence
         id: verified
         env:

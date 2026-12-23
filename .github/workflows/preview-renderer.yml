@@ -110,7 +110,7 @@ jobs:
           name: Preview-renderer
           path: qa-results/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
       - name: Require successful steps and fresh evidence
         if: steps.compare.outputs.review != 'required'
         id: verified

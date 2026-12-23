@@ -74,7 +74,7 @@ jobs:
           name: ${{ matrix.lane == 'coverage_app' && 'Preview-Rust-coverage' || 'Preview-Rust-coverage-storage' }}
           path: coverage-results/*/coverage.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
       - name: Require successful steps and fresh evidence
         id: verified
         env:
@@ -144,7 +144,7 @@ jobs:
             ${{ runner.temp }}/preview-unsigned/SHA256SUMS
             ${{ runner.temp }}/preview-unsigned/verification.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 2
       - name: Build a separate test-only Preview installer
         id: diagnostic
         working-directory: tauri
@@ -174,7 +174,7 @@ jobs:
           name: Preview-SMB-restarts
           path: ${{ runner.temp }}/generation-samples.json
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
       - name: Require successful steps and fresh evidence
         id: verified
         env:
