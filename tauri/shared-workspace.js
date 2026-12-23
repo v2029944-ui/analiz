@@ -258,6 +258,7 @@
 
   function schedule() {
     clearTimeout(timer);
+    if (state?.manual_retry_only) return;
     if (ready && (!state || state.mode === 'shared')) timer = setTimeout(() => {
       automaticCheck = check(false).finally(() => { automaticCheck = null; });
       return automaticCheck;
@@ -283,7 +284,7 @@
   }
 
   async function check(manual) {
-    if (busy) return;
+    if (busy || (!manual && state?.manual_retry_only)) return;
     if (window.tauriOperations?.updating) { schedule(); return; }
     const previous = state;
     busy = true;

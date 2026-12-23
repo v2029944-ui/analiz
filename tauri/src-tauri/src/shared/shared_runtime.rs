@@ -70,6 +70,8 @@ pub struct WorkspaceStatus {
     pub pending: bool,
     pub report_parts: bool,
     pub auto_import_blocked: bool,
+    /// A rejected label will not change by re-running the same cutover every five seconds.
+    pub manual_retry_only: bool,
     /// Source filters require a verified shared checkout or a validated personal v6.
     /// In either legacy mode, keep using the existing daily reads.
     pub daily_source_filters: bool,
@@ -239,27 +241,36 @@ impl Runtime {
         Self::with_cache(root.clone(), root.join("private-workspace"))
     }
     pub fn with_cache(personal_root: PathBuf, root: PathBuf) -> Result<Self, String> {
-        Self::with_profile(personal_root, root, None, false)
+        Self::with_profile(personal_root, root, None, false, &|_| {})
     }
     pub fn with_parts_only(
         personal_root: PathBuf,
         root: PathBuf,
         lease: &super::AppRestoreLock,
     ) -> Result<Self, String> {
-        Self::with_profile(personal_root, root, Some(lease), false)
+        Self::with_profile(personal_root, root, Some(lease), false, &|_| {})
     }
     pub fn with_incremental(
         personal_root: PathBuf,
         root: PathBuf,
         lease: &super::AppRestoreLock,
     ) -> Result<Self, String> {
-        Self::with_profile(personal_root, root, Some(lease), true)
+        Self::with_startup_progress(personal_root, root, lease, &|_| {})
+    }
+    pub fn with_startup_progress(
+        personal_root: PathBuf,
+        root: PathBuf,
+        lease: &super::AppRestoreLock,
+        progress: &dyn Fn(super::StartupPhase),
+    ) -> Result<Self, String> {
+        Self::with_profile(personal_root, root, Some(lease), true, progress)
     }
     fn with_profile(
         personal_root: PathBuf,
         root: PathBuf,
         parts_lease: Option<&super::AppRestoreLock>,
         incremental: bool,
+        progress: &dyn Fn(super::StartupPhase),
     ) -> Result<Self, String> {
         fs::create_dir_all(&root).map_err(err)?;
         // Keep the trusted root in the same form returned by Windows file
@@ -320,6 +331,7 @@ impl Runtime {
         {
             let mut state = runtime.state.write().map_err(err)?;
             if state.selection.folder.is_some() {
+                progress(super::StartupPhase::Shared);
                 let cache = runtime.cache_dir(&state)?;
                 let folder = state.selection.folder.as_deref().unwrap();
                 match Self::recover_pending(folder, &cache) {
@@ -340,7 +352,7 @@ impl Runtime {
                         state.error = Some(PENDING_STATUS.into());
                     }
                 } else if state.error.is_none() {
-                    match runtime.pull(&mut state) {
+                    match runtime.pull_with_progress(&mut state, progress) {
                         Ok(timings) => state.startup = Some(timings),
                         Err(error) => {
                             state.available = false;
@@ -348,6 +360,9 @@ impl Runtime {
                         }
                     }
                 }
+            }
+            if !state.available {
+                progress(super::StartupPhase::ConnectionProblem);
             }
         }
         Ok(runtime)
@@ -494,13 +509,14 @@ impl Runtime {
         Ok(checked_at)
     }
 
-    fn open_checked(&self, selection: &mut Selection, cache: &Path, create: bool)
+    fn open_checked(&self, selection: &mut Selection, cache: &Path, create: bool,
+                    progress: &dyn Fn(super::StartupPhase))
         -> Result<(Checkout, Instant), String>
     {
         let folder = selection.folder.as_deref().ok_or("Папка не выбрана.")?;
         if self.incremental {
             let checkout = live::open(folder, cache, selection.highest_generation,
-                selection.highest_digest.as_deref(), create,
+                selection.highest_digest.as_deref(), create, progress,
                 || Self::check_trust(selection).map(|_| ()))?;
             let generation = checkout.snapshot.generation();
             let id = checkout.snapshot.verified_digest().ok_or("Не проверено поколение.")?;
@@ -522,11 +538,17 @@ impl Runtime {
     }
 
     fn pull(&self, state: &mut State) -> Result<SharedStartupTimings, String> {
+        self.pull_with_progress(state, &|_| {})
+    }
+
+    fn pull_with_progress(&self, state: &mut State, progress: &dyn Fn(super::StartupPhase))
+        -> Result<SharedStartupTimings, String>
+    {
         let before_checkout = Instant::now();
         if !self.incremental { Self::check_trust(&state.selection)?; }
         let cache = self.cache_dir(state)?;
         let checkout_started = Instant::now();
-        let (mut checkout, checked_at) = self.open_checked(&mut state.selection, &cache, false)
+        let (mut checkout, checked_at) = self.open_checked(&mut state.selection, &cache, false, progress)
             .inspect_err(|error| Self::reject_checkout(state, error.clone()))?;
         let checkout_elapsed = checked_at.duration_since(checkout_started);
         let verification_elapsed = checkout_started.duration_since(before_checkout) + checked_at.elapsed();
@@ -645,6 +667,8 @@ impl Runtime {
             error: state.error.clone(),
             pending: state.pending.is_some(),
             report_parts: parts,
+            manual_retry_only: !state.available && state.pending.is_none()
+                && state.error.as_deref() == Some(live::LABEL_ERROR),
             auto_import_blocked: if state.selection.folder.is_some() {
                 parts
             } else {
@@ -834,7 +858,7 @@ impl Runtime {
             Self::select_pending(&mut state, selection, pending);
             return Ok(Self::snapshot(&state));
         }
-        let (mut checkout, checked_at) = match self.open_checked(&mut selection, &cache, create) {
+        let (mut checkout, checked_at) = match self.open_checked(&mut selection, &cache, create, &|_| {}) {
             Ok(opened) => opened,
             Err(error) => {
                 let current = state.selection.folder.as_ref() == Some(&folder);
@@ -859,7 +883,7 @@ impl Runtime {
                 }
                 live::recover(&folder, &cache, selection.highest_generation,
                     selection.highest_digest.as_deref().ok_or("Нет контрольной записи.")?)?;
-                self.open_checked(&mut selection, &cache, false)?
+                self.open_checked(&mut selection, &cache, false, &|_| {})?
             }
         };
         if create { self.sessions.lock().map_err(err)?.stop()?; }
@@ -2185,6 +2209,7 @@ impl Runtime {
             pending: mount.as_ref().is_none_or(|m| m.pending),
             workspace_token: state.token.clone(), error: state.error.clone(),
             report_parts: active.is_some_and(|m| m.generation.is_some()),
+            manual_retry_only: false,
             auto_import_blocked: true, daily_source_filters: false, personal_excel: false,
             parts_only: None, parts_restore_available: None, parts_folder_available: None,
             diagnostic_personal_excel: None, diagnostic_personal_switch: None,

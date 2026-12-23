@@ -987,3 +987,25 @@ for(const capability of ['personal_excel','diagnostic_personal_excel']){
   assert.equal(fields.children.length,0);
 });
 }
+
+test('label rejection pauses automatic migration until explicit retry and network polling resumes after success', async()=>{
+  const blocked={...team,available:false,manual_retry_only:true,error:'Не удалось проверить название.'};
+  const f=fixture(blocked);
+  await f.window.sharedWorkspace.init();
+  assert.equal(f.timers.size,0);
+  assert.equal(f.node('sharedWorkspaceRetry').hidden,false);
+  await f.click('sharedWorkspaceRetry');
+  assert.equal(f.calls.filter(c=>c.name==='shared_workspace_sync').length,1);
+  assert.equal(f.timers.size,0);
+  f.scenario.syncResult={...team,workspace_token:'fresh'};
+  await f.click('sharedWorkspaceRetry');
+  assert.equal(f.window.sharedWorkspace.state.available,true);
+  assert.equal(f.timers.size,1);
+  f.scenario.syncResult={...team,available:false,error:'Сеть недоступна.'};
+  await f.tick();
+  assert.equal(f.timers.size,1);
+  f.scenario.syncResult=blocked;
+  await f.tick();
+  assert.equal(f.timers.size,0);
+  assert.equal(f.window.sharedWorkspace.busy,false);
+});

@@ -333,6 +333,12 @@ pub(super) fn export_parts(conn: Connection, wire_file: &Path) -> Result<(), Str
 // Restores into a fresh private directory. Only the composed indexes are built
 // here. Ordinary reports follow the existing startup indexing path.
 pub(super) fn import_parts(storage: &mut Storage, wire_copy: &Path) -> Result<(), String> {
+    import_parts_with_progress(storage, wire_copy, None)
+}
+
+pub(super) fn import_parts_with_progress(
+    storage: &mut Storage, wire_copy: &Path, progress: Option<&dyn Fn(usize, usize)>,
+) -> Result<(), String> {
     let mut conn = storage.connect()?;
     report_parts::migrate_v4(&mut conn)?;
     // The target is newly initialized. Preserve the sender's IDs and labels.
@@ -340,6 +346,13 @@ pub(super) fn import_parts(storage: &mut Storage, wire_copy: &Path) -> Result<()
         .map_err(err)?;
     wire::import_tables(conn, wire_copy, PART_TABLES, |tx| {
         validate_parts(tx)?;
+        let total: usize = if let Some(notify) = progress {
+            let total = tx.query_row("SELECT count(*) FROM composed_report_days", [], |r| r.get(0))
+                .map_err(err)?;
+            notify(0, total);
+            total
+        } else { 0 };
+        let mut done = 0;
         let mut reports = tx
             .prepare("SELECT report_id FROM composed_report_days")
             .map_err(err)?;
@@ -354,6 +367,10 @@ pub(super) fn import_parts(storage: &mut Storage, wire_copy: &Path) -> Result<()
             crate::storage::management::index_management_report_in(
                 tx, &id, &crate::storage::ManagementJob::new(),
             )?;
+            if let Some(notify) = progress {
+                done += 1;
+                notify(done, total);
+            }
         }
         Ok(())
     })?;

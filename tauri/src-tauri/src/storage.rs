@@ -48,6 +48,33 @@ mod part_sources;
 #[path = "reports/report_parts.rs"]
 mod report_parts;
 
+/// Synchronous notifications for the startup window only. No filenames, SQL
+/// values or operation handles cross the UI thread boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartupPhase {
+    Starting,
+    Local,
+    Shared,
+    Backup,
+    CopiedBytes(u64, u64),
+    CheckCopy,
+    RestoreCheck,
+    RestoredDays(usize, usize),
+    RestoreIntegrity,
+    Convert,
+    PreparedDays(usize, usize),
+    Publish,
+    SavedParts(usize, usize),
+    Verify,
+    VerifiedTables(usize, usize),
+    Activate,
+    LocalCopy,
+    Synchronize,
+    Interface,
+    WaitingForBrowser,
+    ConnectionProblem,
+}
+
 #[path = "shared/shared_runtime.rs"]
 pub mod shared_runtime;
 

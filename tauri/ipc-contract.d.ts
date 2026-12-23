@@ -745,6 +745,7 @@ export interface WorkspaceStatus {
   pending: boolean;
   report_parts: boolean;
   auto_import_blocked: boolean;
+  manual_retry_only: boolean;
   daily_source_filters: boolean;
   personal_excel: boolean;
   parts_only?: boolean;

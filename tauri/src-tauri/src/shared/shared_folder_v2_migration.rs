@@ -101,13 +101,20 @@ fn archive(old:&Path,vault:&Path,copy:bool)->Result<BTreeMap<String,Hash>> {
 // Multiplicity, SQLite types and exact REAL bit patterns. Only the documented
 // local fields are excluded. This verification is never run on a normal edit.
 pub(super) fn business(db:&Connection,legacy:bool)->Result<Hash> {
+    business_with_progress(db, legacy, None)
+}
+
+pub(super) fn business_with_progress(db: &Connection, legacy: bool,
+                                    progress: Option<&dyn Fn(usize, usize)>) -> Result<Hash> {
     use rusqlite::types::ValueRef;
     records::schema(db)?;
     report_parts_snapshot::validate_parts(db)?;
     check(db.query_row("SELECT NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",[],|r|r.get(0))
         .map_err(err)?,"broken dependencies")?;
     let mut h=Sha256::new();
-    for &(table,fields) in wire::TABLES.iter().chain(report_parts_snapshot::PART_TABLES) {
+    let total = wire::TABLES.len() + report_parts_snapshot::PART_TABLES.len();
+    if let Some(notify) = progress { notify(0, total); }
+    for (index, &(table,fields)) in wire::TABLES.iter().chain(report_parts_snapshot::PART_TABLES).enumerate() {
         let cols=match table {
             "reports"=>"id,report_type,period_start,period_end,source_name,json_remove(CAST(json AS TEXT),'$.desktopFolder','$.desktopSource','$.fileName')",
             "kv"=>"name,json(CAST(json AS TEXT))",
@@ -140,6 +147,7 @@ pub(super) fn business(db:&Connection,legacy:bool)->Result<Hash> {
         h.update(table.as_bytes());
         h.update((hashes.len() as u64).to_be_bytes());
         for row in hashes { h.update(row); }
+        if let Some(notify) = progress { notify(index + 1, total); }
     }
     Ok(format!("{:x}",h.finalize()))
 }
