@@ -3,6 +3,10 @@
 #[cfg(windows)]
 mod windows_caption;
 #[cfg(windows)]
+mod windows_startup;
+#[cfg(windows)]
+mod windows_restart;
+#[cfg(windows)]
 mod windows_taskbar;
 #[macro_use]
 mod command_args;
@@ -829,6 +833,12 @@ fn main() {
             window.create = false;
         }
     }
+    #[cfg(windows)]
+    let startup = if model.parts_only() && startup_windows.iter().any(|window| window.visible) {
+        windows_startup::start()
+    } else {
+        None
+    };
     let builder = tauri::Builder::default().manage(model);
     #[cfg(windows)]
     let builder = builder.on_page_load(|webview, page| {
@@ -866,6 +876,12 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
+            #[cfg(windows)]
+            let mut startup = startup;
+            #[cfg(windows)]
+            if let Some(sender) = &startup {
+                let _ = sender.send(storage::StartupPhase::Local);
+            }
             #[cfg(feature = "ci-webview2")]
             let personal_smoke = personal_switch_smoke::confirmed_profile(smoke.as_ref().map(|(root, _)| root.as_path()))
                 .map_err(std::io::Error::other)?;
@@ -890,6 +906,8 @@ fn main() {
             let (lease, restored) = if parts_only {
                 use tauri_plugin_dialog::DialogExt;
                 storage::AppRestoreLock::acquire_for_parts_startup(&root).map_err(|error| {
+                    #[cfg(windows)]
+                    drop(startup.take());
                     app.dialog().message(&error).title("Не удалось открыть личную базу A/B").blocking_show();
                     std::io::Error::other(error)
                 })?
@@ -902,8 +920,14 @@ fn main() {
                 .as_ref()
                 .map(|(root, _)| root.join("shared-runtime"))
                 .unwrap_or(private_root);
+            let report = |_phase: storage::StartupPhase| {
+                #[cfg(windows)]
+                if let Some(sender) = &startup {
+                    let _ = sender.send(_phase);
+                }
+            };
             let desktop = || if parts_only {
-                storage::shared_runtime::Runtime::with_incremental(root.clone(), private_root, &lease)
+                storage::shared_runtime::Runtime::with_startup_progress(root.clone(), private_root, &lease, &report)
             } else {
                 storage::shared_runtime::Runtime::with_cache(root.clone(), private_root)
             };
@@ -940,6 +964,7 @@ fn main() {
             if native_shared_runtime::parts_activation_smoke_available().map_err(std::io::Error::other)? {
                 runtime.allow_shared_parts_activation_smoke().map_err(std::io::Error::other)?;
             }
+            report(storage::StartupPhase::Interface);
             app.manage(runtime);
             app.manage(storage::RestoreLaunchInfo(restored));
             #[cfg(any(windows, feature = "ci-webview2"))]
@@ -951,23 +976,44 @@ fn main() {
                     Vec::new()
                 };
                 for config in &startup_windows {
-                    let builder = tauri::WebviewWindowBuilder::from_config(app, config)?;
-                    #[cfg(windows)]
-                    let builder = builder.visible(false);
-                    #[cfg(feature = "ci-webview2")]
-                    let builder = if let Some((_, port)) = &smoke {
-                        builder.data_directory(root.join(format!("webview-profile-{port}")))
-                            .additional_browser_args(&format!(
-                                "--remote-debugging-address=127.0.0.1 --remote-debugging-port={port}"
-                            ))
-                    } else {
-                        builder
+                    let create = || -> tauri::Result<_> {
+                        let builder = tauri::WebviewWindowBuilder::from_config(app, config)?;
+                        #[cfg(windows)]
+                        let builder = builder.visible(false);
+                        #[cfg(feature = "ci-webview2")]
+                        let builder = if let Some((_, port)) = &smoke {
+                            builder.data_directory(root.join(format!("webview-profile-{port}")))
+                                .additional_browser_args(&format!(
+                                    "--remote-debugging-address=127.0.0.1 --remote-debugging-port={port}"
+                                ))
+                        } else {
+                            builder
+                        };
+                        #[cfg(feature = "ci-webview2")]
+                        let builder = if app.try_state::<isolated_smoke::Stand>().is_some() {
+                            builder.initialization_script(include_str!("commands/isolated-panel.js"))
+                        } else { builder };
+                        builder.build()
                     };
-                    #[cfg(feature = "ci-webview2")]
-                    let builder = if app.try_state::<isolated_smoke::Stand>().is_some() {
-                        builder.initialization_script(include_str!("commands/isolated-panel.js"))
-                    } else { builder };
-                    let _window = builder.build()?;
+                    #[cfg(windows)]
+                    let _window = if parts_only && config.visible {
+                        match windows_restart::open(create, || report(storage::StartupPhase::WaitingForBrowser)) {
+                            Err(error) if windows_restart::busy(&error) => {
+                                use tauri_plugin_dialog::DialogExt;
+                                drop(startup.take());
+                                app.dialog()
+                                    .message("Предыдущее окно ещё закрывается. Подождите несколько секунд и запустите приложение снова. Удалять профиль или базу не нужно.")
+                                    .title("Не удалось открыть окно приложения")
+                                    .blocking_show();
+                                return Err(error.into());
+                            }
+                            result => result?,
+                        }
+                    } else {
+                        create()?
+                    };
+                    #[cfg(not(windows))]
+                    let _window = create()?;
                     #[cfg(windows)]
                     {
                         match _window.hwnd() {

@@ -1,6 +1,6 @@
 [package]
 name = "analiz-rabot-tauri"
-version = "2.0.0-preview.9"
+version = "2.0.0-preview.10"
 description = "Анализ выполненных работ — Tauri и SQLite"
 authors = ["Analiz contributors"]
 edition = "2021"
@@ -33,7 +33,12 @@ icu_provider = { version = "1.5", features = ["sync"] }
 sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Graphics_Dwm", "Win32_Storage_EnhancedStorage", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"] }
+# Match the typed WebView2 creation error. These dependencies are already
+# part of the Windows Tauri build and retain their locked feature sets.
+tauri-runtime = { version = "2", default-features = false }
+wry = { version = "0.57", default-features = false }
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Graphics_Dwm", "Win32_Storage_EnhancedStorage", "Win32_System_Com_StructuredStorage", "Win32_System_LibraryLoader", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Controls"] }
 
 [dev-dependencies]
 zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }

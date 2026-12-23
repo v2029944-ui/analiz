@@ -415,11 +415,14 @@ pub(super) fn stage(db: &Connection, store: &Store, k: u64, old: Option<&str>,
     Ok(next)
 }
 
-pub(super) fn publish_checked(store: &Store, changes: &[Change]) -> Result<()> {
-    for Change(k,value) in changes {
+pub(super) fn publish_checked(store: &Store, changes: &[Change],
+                              progress: Option<&dyn Fn(usize, usize)>) -> Result<()> {
+    if let Some(notify) = progress { notify(0, changes.len()); }
+    for (index, Change(k,value)) in changes.iter().enumerate() {
         if let Some(item) = value {
             store.put(b'P', &encode(b'P', &(*k,item))?)?;
         }
+        if let Some(notify) = progress { notify(index + 1, changes.len()); }
     }
     Ok(())
 }
@@ -914,17 +917,24 @@ impl Input {
     }
 
     pub(super) fn plan(&self, client: &Client, review: Review) -> Result<Option<Intent>> {
+        self.plan_with_progress(client, review, None)
+    }
+
+    pub(super) fn plan_with_progress(&self, client: &Client, review: Review,
+                                    progress: Option<&dyn Fn(usize, usize)>) -> Result<Option<Intent>> {
         let base = client.local()?;
         check(base.id()? == self.base && version(&self.db)? == self.data_version, "stale input")?;
         let tx = self.db.unchecked_transaction().map_err(err)?;
-        let result = Self::changes(&tx, client, &base, review, self.initial)?;
+        let result = Self::changes(&tx, client, &base, review, self.initial, progress)?;
         tx.commit().map_err(err)?;
         check(version(&self.db)? == self.data_version, "changed input")?;
         Ok(result)
     }
 
     pub(super) fn changes(tx: &Transaction<'_>, client: &Client, base: &Commit,
-                          review: Review, initial: bool) -> Result<Option<Intent>> {
+                          review: Review, initial: bool, progress: Option<&dyn Fn(usize, usize)>)
+        -> Result<Option<Intent>>
+    {
         let mut delta = Vec::new();
         let store = &client.store;
         let previous = if initial { None } else { Some(installed_catalog(&client.db,store)?) };
@@ -994,7 +1004,9 @@ impl Input {
                 }
             }
         }
-        for d in dates {
+        let total = dates.len();
+        if let Some(notify) = progress { notify(0, total); }
+        for (index, d) in dates.into_iter().enumerate() {
             let key = day(&d)?;
             let id: Option<String> = tx.query_row(
                 "SELECT report_id FROM composed_report_days WHERE day=?1", [&d], |r| r.get(0)
@@ -1019,6 +1031,7 @@ impl Input {
             if value != local_item(&client.db, store, key)? {
                 delta.push(Change(key,value));
             }
+            if let Some(notify) = progress { notify(index + 1, total); }
         }
         if store.records { records::plan(tx,client,review,initial,&mut delta)?; }
         drop(changes);

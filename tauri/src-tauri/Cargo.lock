@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "analiz-rabot-tauri"
-version = "2.0.0-preview.9"
+version = "2.0.0-preview.10"
 dependencies = [
  "analiz-import-core",
  "chrono",
@@ -66,10 +66,13 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-updater",
+ "tauri-runtime",
  "tempfile",
  "utf16_iter",
  "utf8_iter",
+ "webview2-com",
  "windows",
+ "wry",
  "zip 2.4.2",
 ]
 

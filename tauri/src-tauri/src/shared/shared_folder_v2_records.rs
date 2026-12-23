@@ -250,7 +250,8 @@ fn only(v:&Value, fields:&str) -> Result<()> {
 }
 
 fn label(s:&str) -> Result<()> {
-    check(!s.contains('/'), "private value")?;
+    // IDs, filenames and untyped fields are not display names.
+    check(!s.contains('/') && !matches!(s.trim(), "." | ".."), "private value")?;
     business_label(s)
 }
 
@@ -260,8 +261,14 @@ fn work_label(s: &str) -> Result<()> {
 
 fn business_label(s:&str) -> Result<()> {
     safe_text(s)?;
-    check(!s.split('/').any(|part| matches!(part.trim(), "" | "." | "..")),
-        "invalid business label")?;
+    // Only typed labels: punctuation is data, not a path separator. Preserve
+    // the exact text (including trailing or repeated slashes). Reject roots
+    // and relative path components even with whitespace around them.
+    if s.contains('/') {
+        check(!s.trim_start().starts_with('/')
+            && !s.split('/').any(|part| matches!(part.trim(), "." | "..")),
+            "invalid business label")?;
+    }
     let lower=s.to_lowercase();
     check(!["password","bearer","token","secret=",".json",".zip",".txt",".db",".sqlite","api_key"]
         .iter().any(|p|lower.contains(p)), "private value")
@@ -913,4 +920,19 @@ pub(super) fn edit(client:&Client,request:author::Request<'_>,meta:&Catalog,delt
         if old.get(&key)!=Some(&item) { delta.push(Change(key,Some(item))); }
     }
     Ok(())
+}
+
+#[test]
+fn startup_validates_only_display_fields_as_names() {
+    let validate = |name: &str| core_settings(Some(serde_json::json!({
+        "orgNames":["Бригада"],"groups":[{"id":"a","name":name,"works":[]}],"catalog":[]
+    }).to_string()));
+    for name in [".", "..", "Труба/", "м//шт.", "Метр / / Штука"] {
+        assert!(validate(name).is_ok(), "{name}");
+        assert!(source(name).is_err());
+    }
+    for name in ["/local", "   /root", "//server/x", "https://host", "C:/folder", r"C:\x", "../file",
+        "Имя/../секция", "Узел/./файл", "x//../a", "x / .. / y", "пароль.xlsx", "password=value", "a\0b"] {
+        assert!(validate(name).is_err(), "{name}");
+    }
 }

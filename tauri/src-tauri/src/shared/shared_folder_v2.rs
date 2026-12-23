@@ -1086,6 +1086,12 @@ impl Client {
     }
 
     fn submit(&mut self, intent: &Intent) -> Result<Commit> {
+        self.submit_with_progress(intent, None)
+    }
+
+    fn submit_with_progress(&mut self, intent: &Intent, progress: Option<&dyn Fn(usize, usize)>)
+        -> Result<Commit>
+    {
         if self.store.durable {
             check(self.store.bootstrap.as_ref()==Some(&intent.id()?) && self.local()?.number==1,"use author journal")?;
         }
@@ -1113,7 +1119,7 @@ impl Client {
         self.store.counters.borrow_mut().journal_commits += 1;
         self.store.counters.borrow_mut().local_writes += bytes.len() as u64;
         self.store.stop(Fault::AfterIntent)?;
-        self.publish(&base, intent)
+        self.publish_with_progress(&base, intent, progress)
     }
 
     #[cfg(test)]
@@ -1133,6 +1139,11 @@ impl Client {
     }
 
     fn publish(&mut self, base: &Commit, intent: &Intent) -> Result<Commit> {
+        self.publish_with_progress(base, intent, None)
+    }
+
+    fn publish_with_progress(&mut self, base: &Commit, intent: &Intent,
+                             progress: Option<&dyn Fn(usize, usize)>) -> Result<Commit> {
         let store = &self.store;
         let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
         if store.records {
@@ -1153,7 +1164,7 @@ impl Client {
                 author::check_root(&tx,store,self.profile,intent,root.as_deref())?;
             }
             // Only validated payloads can escape the private transaction.
-            parts::publish_checked(store, &intent.chunks)?;
+            parts::publish_checked(store, &intent.chunks, progress)?;
         }
         check(store.tip()? == *base, "stale before publication")?;
         store.writable()?;

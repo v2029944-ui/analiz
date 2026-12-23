@@ -2,6 +2,9 @@
 //! publication lock. The final directory name is deliberately invalid as a
 //! Preview 8 generation. One no-replace rename both fences and activates.
 use super::*;
+use crate::storage::StartupPhase;
+
+type Progress<'a> = &'a dyn Fn(StartupPhase);
 
 #[cfg(test)]
 thread_local! {
@@ -34,6 +37,7 @@ const SEAL: &str = "activation";
 const BACKUP: &str = "preview8-original.snapshot";
 const DATA: &str = "store";
 const CACHE: &str = "local-parts-v9";
+pub(in crate::storage) const LABEL_ERROR: &str = "Не удалось открыть общую базу А/Б. Одно из названий похоже на путь к файлу или содержит недопустимые данные. Не удаляйте исходную базу и копии. После проверки названий повторите подключение.";
 const RECOVER: &str = "Переход общей базы А/Б не подтверждён. Проверьте связь, права на папку и свободное место. Закройте старые клиенты и повторите подключение. Не удаляйте оригинал, резервную копию или файлы перехода.";
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -80,7 +84,7 @@ fn integrity(db: &Connection) -> Result<()> {
 
 // The raw transport file is inert. Restore it into a newly initialized,
 // private local schema. Never open SQLite directly on the share.
-fn restore(file: &Path, header: PartsHeader, cache: &Path) -> Result<Hash> {
+fn restore(file: &Path, header: PartsHeader, cache: &Path, progress: Progress<'_>) -> Result<Hash> {
     let mut input = open_regular(file)?;
     check(PartsHeader::read(&mut input)? == header, "заголовок копии отличается")?;
     let work = tempfile::tempdir_in(cache).map_err(err)?;
@@ -88,7 +92,10 @@ fn restore(file: &Path, header: PartsHeader, cache: &Path) -> Result<Hash> {
     header.verify_payload(&mut input, payload.as_file_mut())?;
     payload.as_file().sync_all().map_err(err)?;
     let mut storage = Storage::new(work.path().to_owned())?;
-    report_parts_snapshot::import_parts(&mut storage, &payload.into_temp_path())?;
+    report_parts_snapshot::import_parts_with_progress(
+        &mut storage, &payload.into_temp_path(), Some(&counter(progress, StartupPhase::RestoredDays)),
+    )?;
+    progress(StartupPhase::RestoreIntegrity);
     let db = storage.connect()?;
     integrity(&db)?;
     migration::business(&db, true)
@@ -101,7 +108,40 @@ fn reserve(folder: &Path, cache: &Path, size: u64) -> Result<()> {
     check_space(cache, need)
 }
 
-fn backup(folder: &Path, stage: &Path, cache: &Path, old: u64) -> Result<(Hash, Hash, Hash)> {
+// Emit at most one notification per whole percentage point. Work never
+// waits for the window to repaint, even for a large number of small objects.
+fn counter(progress: Progress<'_>, event: fn(usize, usize) -> StartupPhase)
+    -> impl Fn(usize, usize) + '_
+{
+    let last = std::cell::Cell::new(None);
+    move |done, total| {
+        if total != 0 {
+            let percent = done as u128 * 100 / total as u128;
+            if last.replace(Some(percent)) != Some(percent) {
+                progress(event(done, total));
+            }
+        }
+    }
+}
+
+fn copy_backup(input: &mut impl std::io::Read, out: &mut impl std::io::Write,
+               size: u64, progress: Progress<'_>) -> Result<()> {
+    use std::io::Read;
+    let mut written = 0;
+    let block = size.div_ceil(100).max(512 * 1024);
+    while written < size {
+        let count = block.min(size - written);
+        let n = std::io::copy(&mut input.by_ref().take(count), out).map_err(err)?;
+        check(n == count, "неполная резервная копия")?;
+        written += n;
+        if written < size {
+            progress(StartupPhase::CopiedBytes(written, size));
+        }
+    }
+    check(input.read(&mut [0u8]).map_err(err)? == 0, "изменился размер оригинала")
+}
+
+fn backup(folder: &Path, stage: &Path, cache: &Path, old: u64, progress: Progress<'_>) -> Result<(Hash, Hash, Hash)> {
     let control = checkpoint::read(folder)?.ok_or("нет контрольной записи А/Б")?;
     check(!control.has_pin(), "завершите предыдущую публикацию в исходном профиле")?;
     let src = path(folder, old);
@@ -110,13 +150,16 @@ fn backup(folder: &Path, stage: &Path, cache: &Path, old: u64) -> Result<(Hash, 
     check(header.number()? == old, "неверное поколение оригинала")?;
     check_parts_lineage(folder, header)?;
     input.rewind().map_err(err)?;
-    reserve(folder, cache, input.metadata().map_err(err)?.len())?;
+    let size = input.metadata().map_err(err)?.len();
+    reserve(folder, cache, size)?;
+    progress(StartupPhase::Backup);
     let file = stage.join(BACKUP);
     let mut out = OpenOptions::new().write(true).create_new(true).open(&file).map_err(err)?;
-    std::io::copy(&mut input, &mut out).map_err(err)?;
+    copy_backup(&mut input, &mut out, size, progress)?;
     out.sync_all().map_err(err)?;
     drop(out);
     files::sync_directory(stage)?;
+    progress(StartupPhase::CheckCopy);
     let digest = migration::digest(&file)?;
     check(migration::digest(&src)? == digest, "копия не совпала с оригиналом")?;
     #[cfg(test)]
@@ -124,7 +167,8 @@ fn backup(folder: &Path, stage: &Path, cache: &Path, old: u64) -> Result<(Hash, 
         BREAK.set("");
         fs::write(&file, b"damaged").map_err(err)?;
     }
-    let proof = restore(&file, header, cache)?;
+    progress(StartupPhase::RestoreCheck);
+    let proof = restore(&file, header, cache, progress)?;
     Ok((hex_digest(header.digest), digest, proof))
 }
 
@@ -134,7 +178,7 @@ fn random_id() -> Result<[u8; 16]> {
 }
 
 fn seed(stage: &Path, cache: &Path, db: Connection, old: u64,
-        saved: Option<(Hash, Hash, Hash)>) -> Result<Binding> {
+        saved: Option<(Hash, Hash, Hash)>, progress: Progress<'_>) -> Result<Binding> {
     integrity(&db)?;
     let proof = migration::business(&db, true)?;
     if let Some((_, _, expected)) = &saved {
@@ -147,15 +191,20 @@ fn seed(stage: &Path, cache: &Path, db: Connection, old: u64,
     let (_, mut client) = parts::open(records::store(&dir, identity)?.initialize()?,
         1, writer.path(), true)?;
     client.sync()?;
-    let plan = parts::Input::start(db, &client)?.plan(&client, parts::Review::default())?
+    let plan = parts::Input::start(db, &client)?.plan_with_progress(
+        &client, parts::Review::default(), Some(&counter(progress, StartupPhase::PreparedDays)),
+    )?
         .ok_or("не удалось сформировать начальное поколение")?;
-    let initial = client.submit(&plan)?;
+    progress(StartupPhase::Publish);
+    let initial = client.submit_with_progress(&plan, Some(&counter(progress, StartupPhase::SavedParts)))?;
     check(initial.number == 2 && initial.root.is_some(), "неполное начальное поколение")?;
+    progress(StartupPhase::Verify);
     let fresh = tempfile::tempdir_in(cache).map_err(err)?;
     let (_, mut other) = parts::open(records::store(&dir, identity)?, 2, fresh.path(), true)?;
     check(other.sync()? == initial, "версия изменилась при проверке")?;
     integrity(&other.db)?;
-    check(migration::business(&other.db, false)? == proof,
+    check(migration::business_with_progress(&other.db, false,
+        Some(&counter(progress, StartupPhase::VerifiedTables)))? == proof,
         "не совпали источники, отчёты, периоды или настройки после переноса")?;
     let binding = Binding {
         old, original: saved.as_ref().map(|s| s.0.clone()),
@@ -174,7 +223,7 @@ fn empty(cache: &Path) -> Result<(TempDir, Connection)> {
 }
 
 fn transition(folder: &Path, cache: &Path, create: bool,
-              before: impl FnOnce() -> Result<()>) -> Result<()> {
+              progress: Progress<'_>, before: impl FnOnce() -> Result<()>) -> Result<()> {
     let (old, parts) = head_with_format(folder)?;
     if create {
         check(old == 0 && !parts, "выберите пустую папку")?;
@@ -195,14 +244,15 @@ fn transition(folder: &Path, cache: &Path, create: bool,
     let staged = directory(stage.path())?;
     let binding = if create {
         let (_temp, db) = empty(cache)?;
-        seed(&staged, cache, db, 0, None)?
+        seed(&staged, cache, db, 0, None, progress)?
     } else {
-        let saved = backup(folder, &staged, cache, old)?;
+        let saved = backup(folder, &staged, cache, old, progress)?;
         #[cfg(test)]
         stop("verified")?;
+        progress(StartupPhase::Convert);
         let source = Checkout::open(folder, cache)?;
         check(source.snapshot.generation == old, "изменился источник")?;
-        seed(&staged, cache, source.storage.connect()?, old, Some(saved))?
+        seed(&staged, cache, source.storage.connect()?, old, Some(saved), progress)?
     };
     check(unseal::<Binding>(b'9', &bytes(&staged.join(SEAL))?)? == binding,
           "не прошла проверка активации")?;
@@ -216,6 +266,7 @@ fn transition(folder: &Path, cache: &Path, create: bool,
     files::sync_directory(&staged)?;
     #[cfg(test)]
     stop("ready")?;
+    progress(StartupPhase::Activate);
     move_once(&staged, &folder.join(ENTRY))?;
     // No cleanup after an uncertain rename, especially no fallback to old.
     let _ = stage.keep();
@@ -360,7 +411,7 @@ fn private_config(db: &Connection) -> Result<()> {
 pub(in crate::storage) const REBUILD: &str = "Не удалось проверить локальную копию А/Б. Выберите эту общую папку повторно для восстановления.";
 
 fn mount(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
-         create: bool, before: impl FnOnce() -> Result<()>) -> Result<Checkout> {
+         create: bool, progress: Progress<'_>, before: impl FnOnce() -> Result<()>) -> Result<Checkout> {
     let folder = directory(folder)?;
     let cache = directory(cache)?;
     separate(&folder, &cache)?;
@@ -374,7 +425,7 @@ fn mount(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
     if !folder.join(ENTRY).try_exists().map_err(err)? {
         check(!bound && !folder.join(FLOOR).try_exists().map_err(err)?,
             "активная общая база недоступна, возврат к прежней версии запрещён")?;
-        transition(&folder, &cache, create, before)?;
+        transition(&folder, &cache, create, progress, before)?;
     } else {
         check(!create, "в этой папке уже есть общая база")?;
     }
@@ -383,6 +434,7 @@ fn mount(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
     let profile = profile(&cache);
     if !target.try_exists().map_err(err)? {
         check(!bound, REBUILD)?;
+        progress(StartupPhase::LocalCopy);
         let temp = tempfile::tempdir_in(&cache).map_err(err)?;
         let store = records::store(&open.store.folder, open.store.identity)?;
         let (_, mut receiver) = parts::open(store, profile, temp.path(), true)?;
@@ -405,6 +457,7 @@ fn mount(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
         BREAK.set("");
         client.store.fault.set(Fault::BeforeLocalCommit);
     }
+    progress(StartupPhase::Synchronize);
     let tip = committed(&mut client, &open.tip)?;
     #[cfg(test)]
     LAST.replace(Some(client.store.take_counts()));
@@ -417,9 +470,14 @@ fn mount(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
 }
 
 pub(in crate::storage) fn open(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
-    create: bool, before: impl FnOnce() -> Result<()>) -> Result<Checkout> {
-    mount(folder, cache, previous, digest, create, before)
-        .map_err(|e| if e.starts_with(REBUILD) { e } else { format!("{RECOVER} Причина: {e}") })
+    create: bool, progress: Progress<'_>, before: impl FnOnce() -> Result<()>) -> Result<Checkout> {
+    mount(folder, cache, previous, digest, create, progress, before)
+        .map_err(|e| match e.as_str() {
+            "unsafe label" | "invalid business label" | "private value" | "local source path" =>
+                LABEL_ERROR.to_owned(),
+            msg if msg.starts_with(REBUILD) => e,
+            _ => format!("{RECOVER} Причина: {e}"),
+        })
 }
 
 pub(in crate::storage) struct Reviewed(Intent);
@@ -450,7 +508,7 @@ pub(in crate::storage) fn stage_change<T>(checkout: &Checkout,
     parts::Input::watch(&tx, true, false, true)?;
     let (review, approve) = inspect(&tx)?;
     let changes = if let Some(flags) = approve {
-        let intent = parts::Input::changes(&tx, &base, &active.tip, flags, false)?
+        let intent = parts::Input::changes(&tx, &base, &active.tip, flags, false, None)?
             .ok_or("проверенные изменения не найдены")?;
         Some(Reviewed(intent))
     } else {
@@ -604,4 +662,37 @@ pub(in crate::storage) fn recover(folder: &Path, cache: &Path, previous: u64, pi
     move_once(staging.path(), &local)?;
     let _ = staging.keep();
     Ok(())
+}
+
+#[test]
+fn backup_progress_counts_written_bytes_and_detects_truncation_or_growth() {
+    const BLOCK: usize = 512 * 1024;
+    let bytes = vec![0x57; BLOCK * 2 + 3];
+    let size = bytes.len() as u64;
+    let events = std::cell::RefCell::new(Vec::new());
+    let mut target = Vec::new();
+    copy_backup(&mut bytes.as_slice(), &mut target, size,
+        &|event| events.borrow_mut().push(event)).unwrap();
+    assert_eq!(target, bytes);
+    assert_eq!(events.into_inner(), [
+        StartupPhase::CopiedBytes(BLOCK as u64, size),
+        StartupPhase::CopiedBytes(2 * BLOCK as u64, size),
+    ]);
+    for advertised in [size - 1, size + 1] {
+        assert!(copy_backup(&mut bytes.as_slice(), &mut Vec::new(), advertised, &|_| {}).is_err());
+    }
+    let mut short = [0u8; 32];
+    assert!(copy_backup(&mut bytes.as_slice(), &mut short.as_mut_slice(), size,
+        &|_| panic!("failed write was counted")).is_err());
+}
+
+#[test]
+fn startup_counter_is_bounded_for_large_transfers() {
+    let events = std::cell::RefCell::new(Vec::new());
+    let report = |e| events.borrow_mut().push(e);
+    let notify = counter(&report, StartupPhase::SavedParts);
+    notify(0, 0);
+    for i in 0..=50000 { notify(i, 50000); }
+    assert_eq!(events.borrow().len(), 101);
+    assert_eq!(events.borrow().last(), Some(&StartupPhase::SavedParts(50000, 50000)));
 }
