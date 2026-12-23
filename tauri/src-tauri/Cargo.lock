@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "analiz-rabot-tauri"
-version = "2.0.0-preview.10"
+version = "2.0.0-preview.11"
 dependencies = [
  "analiz-import-core",
  "chrono",

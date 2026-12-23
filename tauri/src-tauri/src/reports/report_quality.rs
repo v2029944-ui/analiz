@@ -333,6 +333,7 @@ impl<'de> Visitor<'de> for EntryRead {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Entry, A::Error> {
         let mut issue = QualityIssue::default();
+        let mut native_totals = [None, None, None, None];
         let mut reason = None;
         let mut legacy_kind = None;
         let mut legacy_row = None;
@@ -409,6 +410,15 @@ impl<'de> Visitor<'de> for EntryRead {
                 "amount_cell" | "amountCell" => {
                     issue.amount_cell = label(map.next_value_seed(scalar)?.text())
                 }
+                "expected_count" | "expected_amount" | "actual_count" | "actual_amount" => {
+                    let index = match key.as_str() {
+                        "expected_count" => 0,
+                        "expected_amount" => 1,
+                        "actual_count" => 2,
+                        _ => 3,
+                    };
+                    native_totals[index] = map.next_value_seed(scalar)?.metric();
+                }
                 "expected" => {
                     if let Field::Comparison(v) = map.next_value_seed(ValueShape::Comparison)? {
                         issue.expected = Some(v)
@@ -484,6 +494,17 @@ impl<'de> Visitor<'de> for EntryRead {
                 issue.reason = reason;
                 issue.kind = issue.kind.or(legacy_kind);
                 issue.source_row = issue.source_row.or(legacy_row);
+                // Reconstruct the same UI aliases from a native shared issue.
+                if issue.cells.is_empty() {
+                    issue.cells.extend([&issue.work_cell, &issue.count_cell, &issue.amount_cell]
+                        .into_iter().flatten().cloned());
+                }
+                if let [Some(ec), Some(ea), Some(ac), Some(aa)] = native_totals {
+                    if ac.is_number() && issue.expected.is_none() && issue.actual.is_none() {
+                        issue.expected = Some(serde_json::json!({"count": ec, "amount": ea}));
+                        issue.actual = Some(serde_json::json!({"count": ac, "amount": aa}));
+                    }
+                }
                 issue
             }),
         })

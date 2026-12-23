@@ -44,6 +44,11 @@ impl WideReader<'_> {
             [sheet],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+        // Paired daily columns have a separate, bounded layout. The wider
+        // address space for explicit triples must never index its lookup table.
+        if width > 2048 {
+            return Err(fail("Для листа шире 2048 столбцов выберите тройки столбцов вручную."));
+        }
         if let Some(m) = manual {
             if m.header_row == 0
                 || m.header_row > height

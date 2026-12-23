@@ -281,7 +281,7 @@ fn decode_stage(
                     },
                 );
             }
-            after = ((row as i64 - 1) * 2048) + (col as i64);
+            after = stage.page_cursor(row, col).map_err(err)?;
         }
         if count < 100 {
             break;

@@ -417,3 +417,44 @@ fn expanded_native_limits_keep_anti_bomb_guards_and_support_older_row_gap() {
     );
     assert!(!tmp.path().join("reports.sqlite3").exists());
 }
+
+#[test]
+fn shared_sparse_addresses_preserve_paging_and_enforce_physical_budgets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("edge.xlsx");
+    let area = StageArea::open(tmp.path().join("stage")).unwrap();
+    let cancel = AtomicBool::new(false);
+    let sheet = "xl/worksheets/sheet1.xml";
+    let sparse = Limits::shared_manual();
+    let normal = Limits::default();
+    assert_eq!(sparse.cells, normal.cells);
+    assert_eq!(sparse.component_bytes, normal.component_bytes);
+    assert_eq!(sparse.total_bytes, normal.total_bytes);
+    assert_eq!(sparse.archive_bytes, normal.archive_bytes);
+    assert_eq!(sparse.stage_bytes, normal.stage_bytes);
+    assert_eq!(sparse.ratio, normal.ratio);
+    let xml = r#"<worksheet><dimension ref="A1"/>
+        <row r="1"><c r="BZT1"><v>0</v></c><c r="BZU1"><v>1</v></c>
+        <c r="GJH1"><v>2</v></c><c r="NTP1"><v>3</v></c></row>
+        <row r="30005"><c r="NTP30005"><v>4</v></c></row></worksheet>"#;
+    book(&file, xml);
+    assert!(area.ingest(&file, normal, &cancel, |_| {}).is_err());
+    let stage = area.ingest(&file, sparse, &cancel, |_| {}).unwrap();
+    assert_eq!(stage.stats().cells, 5);
+    for (col, address, value) in [(2048, "BZU1", "1"), (2049, "GJH1", "2"),
+                                  (5000, "NTP1", "3"), (10000, "NTP30005", "4")] {
+        let page = stage.page(sheet, stage.page_cursor(1, col).unwrap(), 1).unwrap();
+        assert_eq!((page[0].address.as_str(), page[0].value.as_str()), (address, value));
+    }
+    assert!(stage.page_cursor(1, 10_001).is_err());
+    assert!(stage.page(sheet, stage.page_cursor(30005, 10000).unwrap(), 1).unwrap().is_empty());
+    drop(stage);
+    for limits in [Limits { cells: 4, ..sparse },
+                   Limits { component_bytes: xml.len() as u64 - 1, ..sparse }] {
+        assert!(area.ingest(&file, limits, &cancel, |_| {}).is_err());
+    }
+    book(&file, &xml.replace("NTP30005", "NTQ30005"));
+    assert!(area.ingest(&file, sparse, &cancel, |_| {}).is_err());
+    book(&file, r#"<worksheet><dimension ref="A1:XFD1048576"/><c r="A1"><v>0</v></c></worksheet>"#);
+    assert_eq!(area.ingest(&file, sparse, &cancel, |_| {}).unwrap().stats().cells, 1);
+}

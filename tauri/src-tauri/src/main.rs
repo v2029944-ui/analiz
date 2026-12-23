@@ -93,7 +93,7 @@ use native_import::{
     native_folder_import_apply, native_folder_import_preview, native_folder_import_session,
     native_import_sheets, native_legacy_import_apply, native_legacy_import_preview,
     native_legacy_import_sheets, native_parts_import_apply, native_parts_import_preview,
-    native_parts_import_sources, native_preview_quality_csv, native_preview_quality_page,
+    native_parts_import_outcome, native_parts_import_sources, native_preview_quality_csv, native_preview_quality_page,
     native_wide_import_apply, native_wide_import_preview,
 };
 
@@ -1180,6 +1180,7 @@ fn main() {
             native_parts_import_sources,
             native_parts_import_preview,
             native_parts_import_apply,
+            native_parts_import_outcome,
             native_parts_watch,
             native_import_form,
             native_import_periods,

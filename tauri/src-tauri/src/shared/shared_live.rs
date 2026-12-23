@@ -342,16 +342,22 @@ impl Open {
 // Retry only an occupied lock, before reading the head or changing state.
 // Never replay a transition, an import or a publication after an I/O error.
 fn read_guard(folder: &Path) -> Result<File> {
+    lock_existing(folder, std::thread::sleep)
+}
+
+// Keep the six-second contention budget. A brief overlapping check should
+// not force a three-second wait. No retries for network or permission errors.
+pub(super) fn lock_existing(folder: &Path, mut sleep: impl FnMut(std::time::Duration)) -> Result<File> {
     let busy = fs2::lock_contended_error().raw_os_error();
-    let mut retries = 2;
+    let mut waits = [50, 100, 200, 400, 750, 1000, 1500, 2000].into_iter();
     loop {
         let file = open_verified_file(&folder.join(".analiz-publication.lock"), true)?;
         match fs2::FileExt::try_lock_exclusive(&file) {
             Ok(()) => return Ok(file),
-            Err(error) if retries > 0 && busy.is_some() && error.raw_os_error() == busy => {
+            Err(error) if busy.is_some() && error.raw_os_error() == busy => {
+                let Some(ms) = waits.next() else { return Err(err(error)); };
                 drop(file);
-                retries -= 1;
-                std::thread::sleep(std::time::Duration::from_secs(3));
+                sleep(std::time::Duration::from_millis(ms));
             }
             Err(error) => return Err(err(error)),
         }
@@ -480,7 +486,15 @@ pub(in crate::storage) fn open(folder: &Path, cache: &Path, previous: u64, diges
         })
 }
 
-pub(in crate::storage) struct Reviewed(Intent);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::storage) enum ExcelPhase {
+    Checking,
+    Submitting,
+    Published,
+}
+
+pub(in crate::storage) type ExcelProgress = std::rc::Rc<std::cell::Cell<ExcelPhase>>;
+pub(in crate::storage) struct Reviewed(Intent, pub(in crate::storage) Option<ExcelProgress>);
 
 // Never copy the entire projection for a preview, a no-op, or an Excel
 // replacement. Use the normal importer in a rollback-only transaction.
@@ -501,6 +515,9 @@ pub(in crate::storage) fn stage_change<T>(checkout: &Checkout,
     check(base.local()? == active.tip && pending(&base.db, &base.store)?.is_none(),
           "нет проверенной исходной версии")?;
     let mut db = checkout.storage.connect()?;
+    // This connection is private to a single rollback-only review. Keep dirty
+    // pages of a large replacement resident instead of spilling them repeatedly.
+    db.pragma_update(None, "cache_size", -16384).map_err(err)?;
     let revision = crate::storage::read_model::revision(&db)?;
     let tx = crate::storage::report_parts::begin_write(&mut db, revision)?;
     check(marker(&tx, &base.store, base.profile)?.version.as_ref() == Some(&active.tip),
@@ -510,7 +527,7 @@ pub(in crate::storage) fn stage_change<T>(checkout: &Checkout,
     let changes = if let Some(flags) = approve {
         let intent = parts::Input::changes(&tx, &base, &active.tip, flags, false, None)?
             .ok_or("проверенные изменения не найдены")?;
-        Some(Reviewed(intent))
+        Some(Reviewed(intent, None))
     } else {
         None
     };
@@ -537,8 +554,9 @@ pub(in crate::storage) fn publish(candidate: &Checkout, previous: u64, saved: &s
         profile(cache), &fixed_dir(cache, CACHE)?, false)?;
     check(writer.local()? == active.tip && pending(&writer.db, &writer.store)?.is_none(),
         "не завершена предыдущая операция")?;
+    let progress = book.as_ref().and_then(|review| review.1.clone());
     let changes = match book {
-        Some(Reviewed(intent)) => {
+        Some(Reviewed(intent, _)) => {
             intent.validate(&active.tip)?;
             Some(intent)
         }
@@ -555,7 +573,36 @@ pub(in crate::storage) fn publish(candidate: &Checkout, previous: u64, saved: &s
             }),
             _ => {}
         }
-        let next = writer.submit(&intent)?;
+        let next = if let Some(phase) = progress {
+            // Bound the cache only for the lifetime of this writer connection.
+            writer.db.pragma_update(None, "cache_size", -16384).map_err(err)?;
+            // The intent binds a random nonce, the verified parent and the exact edits.
+            // Keep the same publication lock. Never resubmit after a lost acknowledgement.
+            let operation = intent.id()?;
+            phase.set(ExcelPhase::Submitting);
+            let next = match writer.submit(&intent) {
+                Ok(next) => next,
+                Err(error) => {
+                    let tip = writer.store.tip()?;
+                    if writer.store.successor(&active.tip, &tip)?.as_ref() != Some(&operation)
+                        || pending(&writer.db, &writer.store)?.as_ref()
+                            .map(Intent::id).transpose()?.as_ref() != Some(&operation)
+                    {
+                        return Err(error);
+                    }
+                    phase.set(ExcelPhase::Published);
+                    writer.receive(Some(&operation))?
+                }
+            };
+            check(next.operation == operation && next.parent.as_ref() == Some(&intent.base),
+                  "Не удалось подтвердить операцию Excel.")?;
+            phase.set(ExcelPhase::Published);
+            next
+        } else {
+            writer.submit(&intent)?
+        };
+        #[cfg(test)]
+        stop("after_excel")?;
         active.witness(folder, &next)?;
     }
     Ok(())

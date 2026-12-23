@@ -1,6 +1,7 @@
 //! Disk-backed XLSX ingestion. No report conversion or live-database writes here.
 mod legacy_layout;
 mod prepared;
+mod manual;
 mod report_stage;
 pub use prepared::{
     ImportMode, PrepareProgress, PreparedImport, PreparedReport, QualityCounts, SourceDiagnostics,
@@ -71,9 +72,19 @@ impl Default for Limits {
         }
     }
 }
+impl Limits {
+    /// Manual shared imports store only physically present cells. A distant
+    /// coordinate grants no extra XML, decompression, cell or staging budget.
+    pub fn shared_manual() -> Self {
+        Self { columns: 10_000, ..Self::default() }
+    }
+}
+
 #[derive(Default, Debug, Clone)]
 pub struct Stats {
     pub cells: u64,
+    pub stored_cells: u64,
+    pub stored_strings: u64,
     pub empty_cells: u64,
     pub strings: u64,
     pub unpacked_bytes: u64,
@@ -89,13 +100,14 @@ pub struct Cell {
 }
 pub struct StageArea {
     root: PathBuf,
-    recovery_lock: File,
+    recovery_lock: std::sync::Arc<File>,
 }
 pub struct Stage<'a> {
     db: Connection,
     dir: TempDir,
-    _recovery_lock: &'a File,
+    _recovery_lock: std::borrow::Cow<'a, std::sync::Arc<File>>,
     stats: Stats,
+    projection: Option<manual::Projection>,
     pub source_hash: String,
     source_path: PathBuf,
     opened_source: Option<File>,
@@ -144,7 +156,7 @@ impl StageArea {
         }
         Ok(Self {
             root,
-            recovery_lock: lock,
+            recovery_lock: std::sync::Arc::new(lock),
         })
     }
     pub fn ingest(
@@ -157,7 +169,7 @@ impl StageArea {
         check_cancel(cancel)?;
         let source_path = fs::canonicalize(source)?;
         let file = File::open(&source_path)?;
-        let stage = self.ingest_file(source_path, file, None, limits, cancel, progress)?;
+        let stage = self.ingest_file(source_path, file, None, limits, cancel, progress, None)?;
         if fingerprint(source, cancel, limits.archive_bytes)? != stage.source_hash {
             return Err(fail("source changed during ingestion"));
         }
@@ -178,7 +190,7 @@ impl StageArea {
             return Err(fail("expected an absolute path to a regular XLSX"));
         }
         let retained = file.try_clone()?;
-        self.ingest_file(source_path, file, Some(retained), limits, cancel, progress)
+        self.ingest_file(source_path, file, Some(retained), limits, cancel, progress, None)
     }
 
     fn ingest_file(
@@ -189,6 +201,7 @@ impl StageArea {
         limits: Limits,
         cancel: &AtomicBool,
         mut progress: impl FnMut(&Stats),
+        projection: Option<manual::Projection>,
     ) -> Result<Stage<'_>> {
         check_cancel(cancel)?;
         file.seek(SeekFrom::Start(0))?;
@@ -221,8 +234,9 @@ impl StageArea {
         let mut stage = Stage {
             dir,
             db,
-            _recovery_lock: &self.recovery_lock,
+            _recovery_lock: std::borrow::Cow::Borrowed(&self.recovery_lock),
             stats: Stats::default(),
+            projection,
             source_hash: hash.clone(),
             bound_hash: hash,
             source_path,
@@ -230,6 +244,9 @@ impl StageArea {
             limits,
             retain_amount_without_quantity: false,
         };
+        if stage.projection.is_some() {
+            zip.entries.sort_by_key(|entry| entry.name == "xl/sharedStrings.xml");
+        }
         for info in &zip.entries {
             check_cancel(cancel)?;
             if info.name.ends_with('/') {
@@ -274,6 +291,9 @@ impl StageArea {
         {
             return Err(fail("source changed during ingestion"));
         }
+        if let Some(plan) = &mut stage.projection {
+            plan.finish(stage.stats.strings)?;
+        }
         let missing:i64=stage.db.query_row("SELECT COUNT(*) FROM cells c LEFT JOIN strings s ON s.id=CAST(c.value AS INTEGER) WHERE c.kind='s' AND (s.id IS NULL OR CAST(c.value AS INTEGER)<0)",[],|r|r.get(0))?;
         if missing != 0 {
             return Err(fail("missing shared string reference"));
@@ -290,6 +310,27 @@ impl StageArea {
     }
 }
 impl Stage<'_> {
+    /// Keep the private directory under the manager's exclusive recovery
+    /// lock while moving the stage between separate manual IPC calls.
+    pub fn retain(self) -> Stage<'static> {
+        Stage {
+            _recovery_lock: std::borrow::Cow::Owned(self._recovery_lock.into_owned()),
+            ..self
+        }
+    }
+
+    pub fn stage_fingerprint(&self, cancel: &AtomicBool) -> Result<String> {
+        fingerprint(&self.dir.path().join("stage.sqlite3"), cancel, self.limits.stage_bytes)
+    }
+
+    pub fn matches_source_path(&self, path: &Path) -> Result<bool> {
+        Ok(self.opened_source.is_none() && fs::canonicalize(path)? == self.source_path)
+    }
+
+    pub fn source_unchanged(&self, path: &Path, cancel: &AtomicBool) -> Result<bool> {
+        Ok(self.matches_source_path(path)? && self.current_source_hash(cancel)? == self.bound_hash)
+    }
+
     fn current_source_hash(&self, cancel: &AtomicBool) -> Result<String> {
         match &self.opened_source {
             Some(file) => {
@@ -321,14 +362,25 @@ impl Stage<'_> {
     pub fn stats(&self) -> &Stats {
         &self.stats
     }
-    /// Keyset page: the cursor is row * 2048 + column, zero-based.
+    /// Cursor for an actual cell, using this stage's coordinate stride.
+    pub fn page_cursor(&self, row: u32, col: u32) -> Result<i64> {
+        if row == 0 || col == 0 || col > self.limits.columns || row > self.limits.rows {
+            return Err(fail("invalid preview position"));
+        }
+        i64::from(row - 1).checked_mul(i64::from(self.limits.columns))
+            .and_then(|v| v.checked_add(i64::from(col)))
+            .ok_or_else(|| fail("invalid preview position"))
+    }
+
+    /// Zero starts the first page. Resume with page_cursor(last_row, last_col).
     pub fn page(&self, sheet: &str, after: i64, limit: usize) -> Result<Vec<Cell>> {
-        if !(1..=100).contains(&limit) || after < 0 {
+        let stride = i64::from(self.limits.columns);
+        if !(1..=100).contains(&limit) || after < 0 || stride == 0 || after == i64::MAX {
             return Err(fail("invalid preview page"));
         }
         let mut stmt=self.db.prepare("SELECT c.address,CASE WHEN c.kind='s' THEN s.value ELSE c.value END,c.kind,c.style,c.formula FROM cells c LEFT JOIN strings s ON c.kind='s' AND s.id=CAST(c.value AS INTEGER) WHERE c.sheet=?1 AND (c.row_num,c.col_num)>(?2,?3) ORDER BY c.row_num,c.col_num LIMIT ?4")?;
         let rows = stmt.query_map(
-            params![sheet, after / 2048 + 1, after % 2048, limit as i64],
+            params![sheet, after / stride + 1, after % stride, limit as i64],
             |r| {
                 Ok(Cell {
                     address: r.get(0)?,
@@ -589,11 +641,7 @@ fn parse_component<R: Read>(
                     shared = true;
                     text.clear();
                     if empty {
-                        stage.db.execute(
-                            "INSERT INTO strings VALUES(?1,'')",
-                            [stage.stats.strings as i64],
-                        )?;
-                        stage.stats.strings += 1;
+                        write_string(stage, "")?;
                         shared = false;
                     }
                 }
@@ -681,11 +729,7 @@ fn parse_component<R: Read>(
                         write_cell(stage, name, c, l, progress)?;
                     }
                     "si" if strings => {
-                        stage.db.execute(
-                            "INSERT INTO strings VALUES(?1,?2)",
-                            params![stage.stats.strings as i64, text],
-                        )?;
-                        stage.stats.strings += 1;
+                        write_string(stage, &text)?;
                         shared = false;
                     }
                     "t" | "v" => capture = false,
@@ -751,6 +795,16 @@ fn append_value(
     }
     Ok(())
 }
+fn write_string(stage: &mut Stage<'_>, value: &str) -> Result<()> {
+    let index = stage.stats.strings;
+    if stage.projection.as_ref().is_none_or(|p| p.referenced(index)) {
+        stage.db.prepare_cached("INSERT INTO strings VALUES(?1,?2)")?
+            .execute(params![index as i64, value])?;
+        stage.stats.stored_strings += 1;
+    }
+    stage.stats.strings += 1;
+    Ok(())
+}
 fn write_cell(
     stage: &mut Stage<'_>,
     sheet: &str,
@@ -761,21 +815,29 @@ fn write_cell(
     if stage.stats.cells >= l.cells {
         return Err(fail("native processed cell budget"));
     }
+    let keep = stage.projection.as_mut().is_none_or(|p| p.keep(sheet, &c));
     if c.kind == "s" {
-        c.value
-            .parse::<i64>()
-            .map_err(|_| fail("invalid shared string index"))?;
+        let index = c.value.parse::<i64>().map_err(|_| fail("invalid shared string index"))?;
+        if let Some(plan) = &mut stage.projection {
+            plan.reference(index, keep, l)?;
+        }
     }
-    stage.db.execute(
-        "INSERT INTO cells VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-        params![sheet, c.row, c.col, c.address, c.kind, c.style, c.value, c.formula],
-    )?;
+    if keep {
+        stage.db.prepare_cached(
+            "INSERT INTO cells VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        )?.execute(params![sheet, c.row, c.col, c.address, c.kind, c.style, c.value, c.formula])?;
+        stage.stats.stored_cells += 1;
+        // Bound transaction size by actual writes. Physical validation,
+        // cancellation and progress below still count every input cell.
+        if stage.stats.stored_cells.is_multiple_of(2048) {
+            stage.db.execute_batch("COMMIT; BEGIN;")?;
+        }
+    }
     stage.stats.cells += 1;
     if c.value.trim().is_empty() && !c.formula {
         stage.stats.empty_cells += 1;
     }
     if stage.stats.cells.is_multiple_of(2048) {
-        stage.db.execute_batch("COMMIT; BEGIN;")?;
         progress(&stage.stats);
     }
     Ok(())

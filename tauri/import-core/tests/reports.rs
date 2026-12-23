@@ -1173,3 +1173,154 @@ fn repeated_department_controls_are_checked_per_section() {
         }
     }
 }
+
+// Both the discovery and the remapping pass must still validate the entire
+// package. The ordinary reader consumes dates outside the three data columns.
+fn projected_book(path: &std::path::Path, late_strings: bool, tail: &str) {
+    let mut z = ZipWriter::new(fs::File::create(path).unwrap());
+    let strings = r#"<sst><si><t>Альфа</t></si><si><t>Примечание</t></si><si><t>Бета</t></si></sst>"#;
+    let xml = format!(r#"<worksheet><cols><col min="2" max="2" hidden="1"/></cols><sheetData>
+        <row r="1"><c r="A1" t="inlineStr"><is><t>Раздел</t></is></c></row>
+        <row r="2"><c r="A2" t="inlineStr"><is><t>Начало периода</t></is></c><c r="B2" t="d"><v>2024-01-05</v></c></row>
+        <row r="3"><c r="A3" t="inlineStr"><is><t>Работа</t></is></c><c r="B3" t="inlineStr"><is><t>Количество</t></is></c><c r="C3" t="inlineStr"><is><t>Сумма</t></is></c>
+        <c r="D3" t="inlineStr"><is><t>Работа</t></is></c><c r="E3" t="inlineStr"><is><t>Количество</t></is></c><c r="F3" t="inlineStr"><is><t>Сумма</t></is></c></row>
+        <row r="65"><c r="A65" t="inlineStr"><is><t>СМУ16</t></is></c><c r="B65"><v>3</v></c><c r="C65"><v>13</v></c>
+        <c r="D65" t="inlineStr"><is><t>СМУ16</t></is></c><c r="E65"><v>1</v></c><c r="F65"><v>20</v></c></row>
+        <row r="66" hidden="1"><c r="A66" t="s"><v>0</v></c><c r="B66"><v>3</v></c><c r="C66"><f>G66*B66</f><v>12</v></c>
+        <c r="D66" t="s"><v>2</v></c><c r="E66"><v>1</v></c><c r="F66"><v>20</v></c><c r="G66"><v>4</v></c></row>
+        <row r="67"><c r="A67"/><c r="D67"/><c r="G67" t="s"><v>1</v></c></row>
+        <row r="68"><c r="G68" t="e"><v>#N/A</v></c>{tail}</row></sheetData>
+        <mergeCells><mergeCell ref="A1:C1"/></mergeCells></worksheet>"#);
+    let mut put = |name: &str, contents: &str| {
+        z.start_file(name, SimpleFileOptions::default()).unwrap();
+        z.write_all(contents.as_bytes()).unwrap();
+    };
+    if !late_strings { put("xl/sharedStrings.xml", strings); }
+    put("xl/worksheets/sheet1.xml", &xml);
+    put("xl/worksheets/sheet2.xml", &xml.replace("<v>12</v>", "<v>15</v>"));
+    if late_strings { put("xl/sharedStrings.xml", strings); }
+    z.finish().unwrap();
+}
+
+#[test]
+fn manual_projection_matches_full_conversion_after_sheet_or_field_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("choice.xlsx");
+    let area = StageArea::open(tmp.path().join("staging")).unwrap();
+    let cancel = AtomicBool::new(false);
+    let limits = Limits::shared_manual();
+    for late in [false, true] {
+        projected_book(&file, late, "");
+        for (sheet, first) in [(1, Some(1)), (1, Some(4)), (2, Some(1)), (1, None)] {
+            let mut cfg = options("day", "2024-01-06");
+            cfg.sheet = format!("xl/worksheets/sheet{sheet}.xml");
+            cfg.mappings = first.map(|c| vec![TripleMapping {
+                header_row: 3, work_col: c, count_col: c+1, amount_col: c+2,
+            }]);
+            let mut full = area.ingest(&file, limits, &cancel, |_| {}).unwrap();
+            let mut scan = area.discover_manual(&file, limits, &cancel, |_| {}).unwrap();
+            assert_eq!(full.stats().cells, 52);
+            assert_eq!(scan.stats().cells, full.stats().cells);
+            assert_eq!(scan.stats().stored_cells, 18);
+            assert_eq!(scan.stats().stored_strings, 0);
+            assert_eq!(scan.worksheet_layout(&cfg.sheet).unwrap(), full.worksheet_layout(&cfg.sheet).unwrap());
+            assert!(scan.convert_legacy(&cfg, &cancel, |_| {}).is_err());
+            let mut picked = scan.retain().select_manual(Some(&cfg), &cancel).unwrap();
+            assert_eq!(picked.stats().stored_strings, if first.is_some() { 1 } else { 2 });
+            assert!(picked.stats().stored_cells < full.stats().cells);
+            let cells = picked.page(&cfg.sheet, 0, 90).unwrap();
+            assert!(!cells.iter().any(|c| c.address.starts_with('G')));
+            assert_eq!(cells.iter().any(|c| c.address == "C66" && c.formula), first != Some(4));
+            let result = |stage: &mut analiz_import_core::Stage<'_>| {
+                stage.convert_legacy(&cfg, &cancel, |_| {}).unwrap();
+                let docs = stage.report_page(0, 10).unwrap();
+                assert_eq!(docs.len(), if first.is_some() { 1 } else { 2 });
+                let mut out = vec![format!("{docs:?}")];
+                for doc in docs {
+                    let rows = stage.report_rows(&doc.id, 0, 50).unwrap();
+                    let issues = stage.report_issues(&doc.id, 0, 50).unwrap();
+                    assert_eq!(rows.len(), 1);
+                    if first == Some(1) {
+                        assert!(format!("{issues:?}").contains("B2"));
+                        assert!(format!("{issues:?}").contains("Альфа") || format!("{rows:?}").contains("Альфа"));
+                    }
+                    let totals = stage.report_totals(&doc.id, 0, 50).unwrap();
+                    let orgs = stage.report_organizations(&doc.id).unwrap();
+                    out.push(format!("{rows:?}{issues:?}{totals:?}{orgs:?}"));
+                }
+                out
+            };
+            assert_eq!(result(&mut full), result(&mut picked));
+        }
+    }
+}
+
+#[test]
+fn skipped_cells_obey_reference_uniqueness_limits_cancellation_and_source_binding() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("check.xlsx");
+    let area = StageArea::open(tmp.path().join("staging")).unwrap();
+    let c = AtomicBool::new(false);
+    let limits = Limits::shared_manual();
+    for invalid in [r#"<c r="H68" t="s"><v>99</v></c>"#, r#"<c r="G68"/>"#,
+                    r#"<c r="H68" t="s"><v>-1</v></c>"#, r#"<c r="NTQ68"/>"#] {
+        projected_book(&file, true, invalid);
+        assert!(area.ingest(&file, limits, &c, |_| {}).is_err());
+        assert!(area.discover_manual(&file, limits, &c, |_| {}).is_err());
+    }
+    projected_book(&file, true, r#"<c r="A68"/>"#);
+    let unsorted = area.discover_manual(&file, limits, &c, |_| {}).unwrap();
+    assert_eq!(unsorted.stats().stored_cells, unsorted.stats().cells);
+    drop(unsorted);
+    projected_book(&file, false, "");
+    assert!(area.discover_manual(&file, Limits { cells: 44, ..limits }, &c, |_| {}).is_err());
+    let cfg = options("day", "2024-01-06");
+    let scan = area.discover_manual(&file, limits, &c, |_| {}).unwrap().retain();
+    assert!(scan.select_manual(Some(&cfg), &AtomicBool::new(true)).is_err());
+    let scan = area.discover_manual(&file, limits, &c, |_| {}).unwrap().retain();
+    projected_book(&file, true, "");
+    assert!(scan.select_manual(Some(&cfg), &c).is_err());
+    let scan = area.discover_manual(&file, limits, &c, |_| {}).unwrap().retain();
+    let complete = scan.select_manual(None, &c).unwrap();
+    assert_eq!(complete.stats().stored_cells, complete.stats().cells);
+    assert_eq!(complete.stats().stored_strings, 3);
+}
+
+#[test]
+fn manual_discovery_bounds_numeric_header_noise_but_keeps_adjacent_dates() {
+    let tmp = tempfile::tempdir().unwrap();
+    let area = StageArea::open(tmp.path().join("staging")).unwrap();
+    let file = tmp.path().join("date.xlsx");
+    let mut z = ZipWriter::new(fs::File::create(&file).unwrap());
+    for (name, xml) in [
+        ("xl/workbook.xml", r#"<workbook><workbookPr date1904="0"/></workbook>"#),
+        ("xl/styles.xml", r#"<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>"#),
+        ("xl/worksheets/sheet1.xml", r#"<worksheet><sheetData>
+        <row r="1"><c r="A1"/><c r="D1"/><c r="F1"/></row>
+        <row r="2"><c r="B2" t="inlineStr"><is><t>Начало периода</t></is></c><c r="C2" s="1"><v>45296</v></c></row>
+        <row r="3"><c r="A3" t="inlineStr"><is><t>Работа</t></is></c><c r="D3" t="inlineStr"><is><t>Количество</t></is></c><c r="F3" t="inlineStr"><is><t>Сумма</t></is></c></row>
+        <row r="4"><c r="A4" t="inlineStr"><is><t>СМУ16</t></is></c><c r="D4"><v>1</v></c><c r="F4"><v>30</v></c></row>
+        <row r="5"><c r="A5" t="inlineStr"><is><t>Тест, м</t></is></c><c r="C5"><v>42</v></c>
+        <c r="D5"><v>1</v></c><c r="E5"><v>42</v></c><c r="F5"><v>30</v></c><c r="NTP5"><v>99</v></c></row>
+        </sheetData></worksheet>"#),
+    ] {
+        z.start_file(name, SimpleFileOptions::default()).unwrap();
+        z.write_all(xml.as_bytes()).unwrap();
+    }
+    drop(z.finish().unwrap());
+    let mut cfg = options("day", "2024-01-06");
+    cfg.mappings = Some(vec![TripleMapping { header_row: 3, work_col: 1, count_col: 4, amount_col: 6 }]);
+    let cancel = AtomicBool::new(false);
+    let mut scan = area.discover_manual(&file, Limits::shared_manual(), &cancel, |_| {}).unwrap();
+    assert_eq!((scan.stats().cells, scan.stats().stored_cells), (17, 14));
+    let mut full = area.ingest(&file, Limits::shared_manual(), &cancel, |_| {}).unwrap();
+    let mut results = vec![];
+    for stage in [&mut scan, &mut full] {
+        stage.convert_legacy(&cfg, &cancel, |_| {}).unwrap();
+        let id = &stage.report_page(0, 1).unwrap()[0].id;
+        let issues = stage.report_issues(id, 0, 10).unwrap();
+        assert!(format!("{issues:?}").contains("C2"));
+        results.push(format!("{:?} {issues:?}", stage.report_rows(id, 0, 10).unwrap()));
+    }
+    assert_eq!(results[0], results[1]);
+}

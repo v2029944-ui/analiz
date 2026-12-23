@@ -218,17 +218,13 @@ impl<'de> Visitor<'de> for Rows<'_> {
         use serde::de::Error;
         let mut n = 0i64;
         let mut valid = true;
-        let sql = if self.1.is_some() {
-            "INSERT INTO report_rows(report_id,row_index,organization,work,count,amount)
-             VALUES(?6,?1,?2,?3,?4,?5) ON CONFLICT(report_id,row_index) DO UPDATE SET
-             organization=excluded.organization,work=excluded.work,
-             count=excluded.count,amount=excluded.amount
-             WHERE organization<>excluded.organization OR work<>excluded.work
-                OR count IS NOT excluded.count OR amount IS NOT excluded.amount"
+        let mut direct_rows = self.1.map(|d| crate::storage::report_parts::DayRows::index(self.0, d.id));
+        let mut staging = if direct_rows.is_none() {
+            Some(self.0.prepare("INSERT INTO temp.an_row VALUES(?1,?2,?3,?4,?5)")
+                .map_err(A::Error::custom)?)
         } else {
-            "INSERT INTO temp.an_row VALUES(?1,?2,?3,?4,?5)"
+            None
         };
-        let mut stmt = self.0.prepare(sql).map_err(A::Error::custom)?;
         let mut org = self.0.prepare("INSERT OR IGNORE INTO temp.an_org VALUES(?1)")
             .map_err(A::Error::custom)?;
         loop {
@@ -252,12 +248,10 @@ impl<'de> Visitor<'de> for Rows<'_> {
                             .map_err(A::Error::custom)?;
                         org.execute([&o])
                             .map_err(A::Error::custom)?;
-                        if let Some(direct) = self.1 {
+                        if let (Some(direct), Some(batch)) = (self.1, &mut direct_rows) {
                             direct.visited.set(direct.visited.get()+1);
-                            let changed = stmt.execute(params![n,o,w,c,m,direct.id])
-                                .map_err(A::Error::custom)?;
-                            direct.written.set(direct.written.get()+changed);
-                        } else {
+                            batch.push(n, o, w, c, m).map_err(A::Error::custom)?;
+                        } else if let Some(stmt) = &mut staging {
                             stmt.execute(params![n, o, w, c, m]).map_err(A::Error::custom)?;
                         }
                     } else if self.1.is_some() {
@@ -276,7 +270,8 @@ impl<'de> Visitor<'de> for Rows<'_> {
                 .checked_add(1)
                 .ok_or_else(|| A::Error::custom("Too many rows"))?;
         }
-        if let Some(direct) = self.1 {
+        if let (Some(direct), Some(mut batch)) = (self.1, direct_rows) {
+            direct.written.set(direct.written.get() + batch.flush().map_err(A::Error::custom)?);
             direct.length.set(n as usize);
         }
         Ok(valid)

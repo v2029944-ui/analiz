@@ -467,13 +467,22 @@ fn review9_only_confirmed_replacement_of_period_reaches_peer() {
             let start = if kind == "week" { "2024-01-01" } else { "2024-02-01" };
             let input = import_apply_tests::prepared(&area, &source, kind, start);
             let token = writer.status().unwrap().workspace_token;
-            writer.execute(Some(&token), Access::ManualPeriodWrite, |store| {
+            let attempt = kind.len() as u64 * 100 + n as u64 * 2 + u64::from(allow);
+            let attempt = format!("{attempt:032x}");
+            let review = "f".repeat(64);
+            let result = writer.execute_excel(Some(&token), Access::ManualPeriodWrite, &review, Some(&attempt), |store| {
                 let preview = store.preview_import(&input)?;
                 let result = store.apply_import(&input, &preview, ImportConfirmation {
                     replace_exact: allow, ..Default::default()
                 }, &ImportJob::new(), |_| {})?;
                 Ok(result)
-            })
+            });
+            let proof = writer.manual_excel_outcome(&token, &review, &attempt).unwrap();
+            assert_eq!(proof["status"], if result.is_ok() { "confirmed" } else { "rejected" });
+            if let Ok(ref receipt) = result {
+                assert_eq!(proof["receipt"], serde_json::to_value(receipt).unwrap());
+            }
+            result
         };
         assert_eq!(apply(2, false).unwrap().reports, 1);
         let before = reader.sync().unwrap().generation;
@@ -749,4 +758,252 @@ fn startup_reports_actual_steps_without_second_migration() {
     assert_eq!(counts.first_imports, 0);
     assert_eq!(counts.data_read, 0);
     assert!(counts.indexed.is_empty());
+}
+
+#[test]
+fn manual_excel_recovers_an_exact_lost_ack_without_resubmission() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = base.join("legacy");
+    let (_lease, writer) = launch(&root.path().join("writer"));
+    connect(&writer, &folder, false);
+    let peer = root.path().join("reader");
+    let (lease, reader) = launch(&peer);
+    connect(&reader, &folder, false);
+    let n = reader.status().unwrap().generation.unwrap();
+    live::interrupt("lost");
+    replace(&writer, &root.path().join("a.xlsx"));
+    assert_eq!(reader.sync().unwrap().generation, Some(n + 1));
+    assert_eq!(amounts(&reader), [130.,60.,40.,20.]);
+    drop((reader, lease));
+    let (_lease2, reopened) = launch(&peer);
+    assert_eq!(amounts(&reopened), amounts(&writer));
+}
+
+#[test]
+fn manual_attempt_proof_separates_refusal_publication_and_unavailable_copy() {
+    use crate::storage::shared_runtime::WorkbookInput;
+    for (fault, expected) in [
+        ("changed", "rejected"),
+        ("peer", "rejected"),
+        ("before", "unknown"),
+        ("lost", "confirmed"),
+        ("after_excel", "refresh"),
+        ("ok", "confirmed"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("p8");
+        tests::source(&base, 100);
+        let folder = base.join("legacy");
+        let profile = root.path().join("author");
+        let (lease, writer) = launch(&profile);
+        let token = connect(&writer, &folder, false);
+        let (_b, reader) = launch(&root.path().join("other"));
+        connect(&reader, &folder, false);
+        let n = reader.status().unwrap().generation.unwrap();
+        let source = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+        let options = PartsWorkbook::Legacy { options: LegacyOptions {
+            sheet: "xl/worksheets/sheet1.xml".into(), kind: "day".into(), start: "2024-01-06".into(),
+            organizations: ["СМУ16".into(), "АВТО".into(), "ТРАК".into(), "ЦЕНТР".into()],
+            period_dates: Some(vec!["2024-01-06".into(), "2024-01-07".into()]),
+            mappings: Some((0..2).map(|i| TripleMapping {
+                header_row: 1, work_col: 3*i+1, count_col: 3*i+2, amount_col: 3*i+3,
+            }).collect()),
+        }};
+        let path = root.path().join("single.xlsx");
+        tests::write_book(&path, "СМУ16", 10, 130, 40);
+        let file = path.to_str().unwrap();
+        // Recheck without reopening the picker. The previous stage holds an
+        // exclusive recovery lock and must be dropped before replacement.
+        writer.preview_parts_import(&token, file, &options, &source).unwrap();
+        assert_eq!(amounts(&writer), [100., 60., 40., 20.]);
+        let review = writer.preview_parts_import(&token, file, &options, &source).unwrap();
+        let flags = PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: true };
+        match fault {
+            "changed" => tests::write_book(&path, "СМУ16", 10, 132, 40),
+            "peer" => replace(&reader, &path),
+            "ok" => {}
+            _ => live::interrupt(fault),
+        }
+        let attempt = "acef".repeat(8);
+        let call = || writer.apply_manual_excel(WorkbookInput {
+            workspace: &token, source: file, options: &options, source_id: &source,
+        }, &review.review_token, &flags, None, &attempt);
+        let result = call();
+        assert_eq!(result.is_ok(), expected=="confirmed", "{fault}: {:?}", result.err());
+        assert!(call().is_err());
+        let proof = writer.manual_excel_outcome(&token, &review.review_token, &attempt).unwrap();
+        assert_eq!(proof["status"], expected, "{fault}");
+        if matches!(expected, "confirmed" | "refresh") {
+            assert_eq!(proof["receipt"], serde_json::to_value(&review).unwrap());
+        }
+        assert!(writer.manual_excel_outcome(&token, "foreign", &attempt).is_err());
+        assert!(writer.manual_excel_outcome("foreign", &review.review_token, &attempt).is_err());
+        assert!(writer.manual_excel_outcome(&token, &review.review_token, &"b".repeat(32)).is_err());
+        let changed = !matches!(fault,"changed" | "before");
+        assert_eq!(reader.sync().unwrap().generation, Some(n + u64::from(changed)), "{fault}");
+        assert_eq!(amounts(&reader), [if changed {130.} else {100.}, 60., 40., 20.]);
+        drop((writer, lease));
+        let (_lease, reopened) = launch(&profile);
+        if !reopened.status().unwrap().available { assert!(reopened.sync().unwrap().available); }
+        assert_eq!(amounts(&reopened), amounts(&reader));
+    }
+}
+
+#[test]
+fn manual_shared_sheet_reuse_revalidates_files_and_prepared_documents() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let profile = root.path().join("client");
+    let (_lease, writer) = launch(&profile);
+    let token = connect(&writer, &base.join("legacy"), false);
+    let id = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+    let options = PartsWorkbook::Legacy { options: LegacyOptions {
+        sheet: "xl/worksheets/sheet1.xml".into(), kind: "day".into(), start: "2024-01-06".into(),
+        organizations: ["СМУ16".into(), "АВТО".into(), "ТРАК".into(), "ЦЕНТР".into()],
+        period_dates: Some(vec!["2024-01-06".into(), "2024-01-07".into()]),
+        mappings: Some((0..2).map(|i| TripleMapping {
+            header_row: 1, work_col: 3*i+1, count_col: 3*i+2, amount_col: 3*i+3,
+        }).collect()),
+    }};
+    let path = root.path().join("input.xlsx");
+    let file = path.to_str().unwrap();
+    let flags = PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: true };
+    for tamper in [true, false] {
+        tests::write_book(&path, "СМУ16", 10, 130, 40);
+        // Two triples require another pass. Discovery omits both numeric sums.
+        let discovery = discover_for_review(&writer, &token, &path, &profile);
+        let review = writer.preview_parts_import(&token, file, &options, &id).unwrap();
+        assert!(!discovery.exists(), "release incomplete discovery before selecting both triples");
+        let dir = only_manual_stage(&profile);
+        let document = dir.join("report-1.json");
+        assert!(document.is_file());
+        if tamper {
+            fs::write(&document, b"{}").unwrap();
+        }
+        let applied = writer.apply_parts_import(&token, file, &options, &id, &review.review_token, &flags);
+        if tamper {
+            assert!(applied.is_err(), "must verify sealed documents, not reparse over corruption");
+            assert_eq!(amounts(&writer), [100., 60., 40., 20.]);
+        } else {
+            applied.unwrap();
+            assert_eq!(amounts(&writer), [130., 60., 40., 20.]);
+        }
+        assert!(!dir.exists(), "one-shot cache retained after apply");
+    }
+}
+
+#[test]
+fn manual_overlap_backoff_rechecks_a_short_lock_and_stops_at_the_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = directory(root.path()).unwrap();
+    let mut guard = Some(lock_publication(&folder).unwrap());
+    let mut waits = Vec::new();
+    let acquired = live::lock_existing(&folder, |delay| {
+        waits.push(delay.as_millis());
+        if waits.iter().sum::<u128>() >= 200 {
+            drop(guard.take());
+        }
+    }).unwrap();
+    assert_eq!(waits, [50, 100, 200]);
+    let mut total = 0;
+    assert!(live::lock_existing(&folder, |delay| total += delay.as_millis()).is_err());
+    assert_eq!(total, 6000);
+    drop(acquired);
+    assert!(live::lock_existing(&folder, |_| panic!("uncontended lock slept")).is_ok());
+    assert!(live::lock_existing(&folder.join("missing"), |_| panic!("retried I/O error")).is_err());
+}
+
+#[test]
+fn manual_far_columns_keep_diagnostics_and_facts_on_both_clients() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("p8");
+    tests::source(&base, 100);
+    let folder = base.join("legacy");
+    let (_a, writer) = launch(&root.path().join("author"));
+    let token = connect(&writer, &folder, false);
+    let (_b, peer) = launch(&root.path().join("peer"));
+    connect(&peer, &folder, false);
+    let id = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+    let options = PartsWorkbook::Legacy { options: LegacyOptions {
+        sheet: "xl/worksheets/sheet1.xml".into(), kind: "day".into(), start: "2024-01-06".into(),
+        organizations: ["СМУ16".into(), "АВТО".into(), "ТРАК".into(), "ЦЕНТР".into()],
+        period_dates: Some(vec!["2024-01-06".into()]),
+        mappings: Some(vec![TripleMapping {
+            header_row: 1, work_col: 2049, count_col: 5000, amount_col: 10000,
+        }]),
+    }};
+    let path = root.path().join("physical.xlsx");
+    let file = path.to_str().unwrap();
+    let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+    zip.start_file("xl/worksheets/sheet1.xml", zip::write::SimpleFileOptions::default()).unwrap();
+    write!(zip, r#"<worksheet><dimension ref="A1"/><sheetData>
+        <row r="1"><c r="BZU1" t="inlineStr"><is><t>Работа</t></is></c><c r="GJH1" t="inlineStr"><is><t>Количество</t></is></c><c r="NTP1" t="inlineStr"><is><t>Сумма</t></is></c></row>
+        <row r="2"><c r="BZU2" t="inlineStr"><is><t>СМУ16</t></is></c><c r="GJH2"><v>10</v></c><c r="NTP2"><v>131</v></c></row>
+        <row r="30005"><c r="BZT30005"><v>999</v></c><c r="BZU30005" t="inlineStr"><is><t>Монтаж, м</t></is></c><c r="GJH30005"><v>10</v></c><c r="NTP30005"><v>130</v></c></row>
+        </sheetData></worksheet>"#).unwrap();
+    zip.start_file("xl/workbook.xml", zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(r#"<workbook xmlns:r="r"><sheets><sheet name="Отчёт" r:id="r1"/></sheets></workbook>"#.as_bytes()).unwrap();
+    zip.start_file("xl/_rels/workbook.xml.rels", zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(br#"<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>"#).unwrap();
+    drop(zip.finish().unwrap());
+    let profile = root.path().join("author");
+    let discovery = discover_for_review(&writer, &token, &path, &profile);
+    let flags = PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: false };
+    let r = writer.preview_parts_import(&token, file, &options, &id).unwrap();
+    // All three fields were already captured, including the far edge.
+    assert_eq!(only_manual_stage(&profile), discovery);
+    assert!(discovery.join("report-1.json").is_file());
+    assert!(writer.apply_parts_import(&token, file, &options, &id, &r.review_token, &flags).is_err());
+    assert!(!discovery.exists(), "release the cache even on refusal");
+    assert_eq!(amounts(&writer), [100., 60., 40., 20.]);
+    let review = writer.preview_parts_import(&token, file, &options, &id).unwrap();
+    let accepted = PartsImportConfirmation { accept_quality: true, ..flags };
+    writer.apply_parts_import(&token, file, &options, &id, &review.review_token, &accepted).unwrap();
+    assert!(peer.sync().unwrap().available);
+    for client in [&writer, &peer] {
+        assert_eq!(amounts(client), [130., 60., 40., 20.]);
+        client.execute(Some(&client.status().unwrap().workspace_token), Access::Read, |store| {
+            let db = store.connect()?;
+            let issue: String = db.query_row("SELECT issues FROM daily_report_part_quality
+                WHERE day='2024-01-06' AND source_id=?1", [&id], |r| r.get(0)).map_err(err)?;
+            let issues: serde_json::Value = serde_json::from_str(&issue).map_err(err)?;
+            assert!(issues.as_array().unwrap().iter().any(|entry|
+                entry["expected_amount"] == 131.0 && entry["actual_amount"] == 130.0));
+            let report: String = db.query_row(
+                "SELECT report_id FROM composed_report_days WHERE day='2024-01-06'",
+                [], |row| row.get(0),
+            ).map_err(err)?;
+            let page = store.report_quality_page(store.revision()?, &report,
+                crate::storage::QualityScope::Report, 0, 50)?;
+            let page = serde_json::to_value(page).map_err(err)?;
+            assert!(page["issues"].as_array().unwrap().iter().any(|row|
+                row["expected"]["amount"] == 131.0 && row["actual"]["amount"] == 130.0
+                && row["cells"].as_array().is_some_and(|cells| !cells.is_empty())));
+            Ok(())
+        }).unwrap();
+    }
+}
+
+fn only_manual_stage(profile: &Path) -> std::path::PathBuf {
+    let mut dirs = fs::read_dir(profile.join("cache/manual-sheet-cache")).unwrap()
+        .map(|entry| entry.unwrap().path()).filter(|path| path.is_dir());
+    let dir = dirs.next().expect("manual stage missing");
+    assert!(dirs.next().is_none(), "more than one staging directory");
+    dir
+}
+
+fn discover_for_review(writer: &Runtime, token: &str, path: &Path, profile: &Path) -> std::path::PathBuf {
+    writer.execute(Some(token), Access::Read, |store| {
+        let area = writer.manual_sheet_area(store)?.unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let stage = area.discover_manual(path, analiz_import_core::Limits::shared_manual(), &cancel, |_| {})
+            .map_err(err)?;
+        assert_eq!(stage.sheet_names().map_err(err)?.len(), 1);
+        assert!(stage.stats().stored_cells < stage.stats().cells);
+        writer.keep_manual_sheets(token, path.to_str().unwrap(), stage, &cancel)
+    }).unwrap();
+    only_manual_stage(profile)
 }

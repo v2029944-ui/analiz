@@ -252,6 +252,65 @@ fn update_source_name(
     Ok(())
 }
 
+// One bounded statement per group amortizes SQLite statement journals.
+// Keep the transaction, foreign keys, triggers and row order intact. Only
+// constant placeholders are repeated. All incoming values remain bound.
+const GROUP_ROWS: usize = 64;
+const FIELDS: usize = 5;
+pub(super) struct DayRows<'a> {
+    db: &'a Connection,
+    keys: Vec<rusqlite::types::Value>,
+    values: Vec<rusqlite::types::Value>,
+    changed: usize,
+}
+
+impl<'a> DayRows<'a> {
+    fn part(db: &'a Connection, part: &DayPart<'_>) -> Self {
+        Self {
+            db,
+            keys: vec![part.day.to_owned().into(), part.source_id.to_owned().into()],
+            values: Vec::new(),
+            changed: 0,
+        }
+    }
+
+    pub(super) fn index(db: &'a Connection, id: &str) -> Self {
+        Self { db, keys: vec![id.to_owned().into()], values: Vec::new(), changed: 0 }
+    }
+
+    pub(super) fn push(&mut self, n: i64, org: String, work: String, count: Option<f64>,
+        amount: Option<f64>) -> Result<(), String> {
+        self.values.extend([n.into(), org.into(), work.into(), count.into(), amount.into()]);
+        if self.values.len() == FIELDS * GROUP_ROWS {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn flush(&mut self) -> Result<usize, String> {
+        if !self.values.is_empty() {
+            let rows = self.values.len() / FIELDS;
+            let (prefix, tuple, suffix) = if self.keys.len() == 2 {
+                ("INSERT INTO daily_report_part_rows VALUES", "(?1,?2,?,?,?,?,?)", "")
+            } else {
+                ("INSERT INTO report_rows(report_id,row_index,organization,work,count,amount) VALUES",
+                 "(?1,?,?,?,?,?)",
+                 " ON CONFLICT(report_id,row_index) DO UPDATE SET
+                  organization=excluded.organization,work=excluded.work,
+                  count=excluded.count,amount=excluded.amount
+                  WHERE organization<>excluded.organization OR work<>excluded.work
+                     OR count IS NOT excluded.count OR amount IS NOT excluded.amount")
+            };
+            let sql = format!("{prefix}{}{suffix}", vec![tuple; rows].join(","));
+            self.changed += self.db.prepare_cached(&sql).map_err(err)?
+                .execute(rusqlite::params_from_iter(self.keys.iter().chain(&self.values)))
+                .map_err(err)?;
+            self.values.clear();
+        }
+        Ok(self.changed)
+    }
+}
+
 #[derive(Clone, Copy, Serialize)]
 pub struct PartRow<'a> {
     pub organization: &'a str,
@@ -615,27 +674,14 @@ pub(super) fn apply_checked_part(
         )
         .map_err(err)?;
     }
-    {
-        let mut insert = tx
-            .prepare("INSERT INTO daily_report_part_rows VALUES(?1,?2,?3,?4,?5,?6,?7)")
-            .map_err(err)?;
-        let mut row_no = 0;
-        visit_rows(&mut |row| {
-            insert
-                .execute(params![
-                    part.day,
-                    part.source_id,
-                    row_no,
-                    row.organization,
-                    row.work,
-                    row.count,
-                    row.amount
-                ])
-                .map_err(err)?;
-            row_no += 1;
-            Ok(())
-        })?;
-    }
+    let mut rows = DayRows::part(tx, part);
+    let mut row_no = 0;
+    visit_rows(&mut |row| {
+        rows.push(row_no, row.organization.into(), row.work.into(), row.count, row.amount)?;
+        row_no += 1;
+        Ok(())
+    })?;
+    rows.flush()?;
     rebuild_daily_report(tx, part.day, &report_id)?;
     Ok(PartChange::Published)
 }

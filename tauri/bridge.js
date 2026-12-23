@@ -462,9 +462,9 @@
     nativeFolderImportApply:(request,reviewToken)=>checkedCall('native_folder_import_apply',{request,reviewToken},'saves'),
     /** @param {string} source @param {WideOptions} options */
     nativeWideImportPreview:(source,options)=>checkedCall('native_wide_import_preview',{source,options}),
-    /** @param {string} source @param {WideOptions} options @param {string} reviewToken @param {NativeWideConfirmation} confirmation @param {(progress: ImportProgress)=>void} [onProgress] @param {AbortSignal} [signal] */
-    nativeWideImportApply:(source,options,reviewToken,confirmation,onProgress,signal)=>applyImport(
-      'native_wide_import_apply',{source,options,reviewToken,confirmation},onProgress,signal),
+    /** @param {string} source @param {WideOptions} options @param {string} reviewToken @param {NativeWideConfirmation} confirmation @param {(progress: ImportProgress)=>void} [onProgress] @param {AbortSignal} [signal] @param {string} [attemptId] */
+    nativeWideImportApply:(source,options,reviewToken,confirmation,onProgress,signal,attemptId)=>applyImport(
+      'native_wide_import_apply',{source,options,reviewToken,confirmation,...(attemptId?{attemptId}:{})},onProgress,signal),
     /** @param {string} workspaceToken */
     nativePartsImportSources:workspaceToken=>checkedCall('native_parts_import_sources',{workspaceToken}),
     /** @param {IpcCommands['native_import_form']['args']['form']} form */
@@ -477,6 +477,10 @@
       :checkedCall('native_parts_watch',args,args.action.kind==='register'?'reads':'saves'),
     /** @param {IpcCommands['native_parts_import_preview']['args']} args */
     nativePartsImportPreview:(args,signal)=>checkedCancellableCall('native_parts_import_preview',args,signal),
+    // A failed pull can invalidate the selected workspace token. Only the exact
+    // original attempt may read its outcome. This command never writes or retries.
+    /** @param {IpcCommands['native_parts_import_outcome']['args']} args */
+    nativePartsImportOutcome:args=>tauri.core.invoke('native_parts_import_outcome',args),
     /** @param {IpcCommands['native_parts_import_apply']['args']} args */
     nativePartsImportApply:(args,signal)=>checkedCancellableCall('native_parts_import_apply',args,signal,'saves'),
     /** @param {IpcCommands['smoke_personal_rename_source']['args']} args */
@@ -492,9 +496,9 @@
     nativeImportSheets:(source,rule=null)=>checkedCall('native_import_sheets',{source,...(rule?{rule}:{})}),
     /** @param {string} source @param {LegacyOptions} options */
     nativeLegacyImportPreview:(source,options)=>checkedCall('native_legacy_import_preview',{source,options}),
-    /** @param {string} source @param {LegacyOptions} options @param {string} reviewToken @param {NativeWideConfirmation} confirmation @param {(progress: ImportProgress)=>void} [onProgress] @param {AbortSignal} [signal] */
-    nativeLegacyImportApply:(source,options,reviewToken,confirmation,onProgress,signal)=>applyImport(
-      'native_legacy_import_apply',{source,options,reviewToken,confirmation},onProgress,signal),
+    /** @param {string} source @param {LegacyOptions} options @param {string} reviewToken @param {NativeWideConfirmation} confirmation @param {(progress: ImportProgress)=>void} [onProgress] @param {AbortSignal} [signal] @param {string} [attemptId] */
+    nativeLegacyImportApply:(source,options,reviewToken,confirmation,onProgress,signal,attemptId)=>applyImport(
+      'native_legacy_import_apply',{source,options,reviewToken,confirmation,...(attemptId?{attemptId}:{})},onProgress,signal),
     chooseSqliteBackupPath:async defaultPath=>{
       if(operations.updating)throw Error('Дождитесь завершения обновления программы.');
       if(typeof tauri.dialog.save!=='function')throw Error('Диалог резервного копирования недоступен.');

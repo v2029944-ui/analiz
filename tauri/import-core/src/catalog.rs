@@ -61,6 +61,9 @@ impl Stage<'_> {
         cancel: &AtomicBool,
         mut accept: impl FnMut(&str, &str) -> Result<()>,
     ) -> Result<u64> {
+        if self.projection.is_some() {
+            return Err(fail("catalog requires complete worksheet data"));
+        }
         if names.len() != 4 || names.iter().any(|s| s.trim().is_empty()) {
             return Err(fail("catalog requires four organizations"));
         }

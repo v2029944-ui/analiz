@@ -136,8 +136,8 @@ test('IPC checks accept Windows line endings and reject Rust or bridge contract 
    "'unified_clear_reports',{revision:null,")
   .replace("'unified_report_deletion_count',{revision,scope})",
    "'unified_report_deletion_count',{revision,scope:{kind:'unknown'}})")
-  .replace("'native_legacy_import_apply',{source,options,reviewToken,confirmation},onProgress,signal)",
-   "'native_legacy_import_apply',{source,options,reviewToken,confrimation:confirmation},onProgress,signal)")
+  .replace("'native_legacy_import_apply',{source,options,reviewToken,confirmation,...(attemptId?{attemptId}:{})},onProgress,signal)",
+   "'native_legacy_import_apply',{source,options,reviewToken,confrimation:confirmation,...(attemptId?{attemptId}:{})},onProgress,signal)")
   .replace("'reference_summary_csv',{request,destination},'saves')",
    "'reference_summary_csv',{request,destinatoin:destination},'saves')")
   .replace("'unified_group_tree_edit',{revision,action,",

@@ -20,8 +20,8 @@ from windows_smoke import NativeConfirmations
 
 LEGACY = "2.0.0-preview.8"
 LEGACY_PIN = "b2af80495ddd561e7e935d121d549d55befb61deee2016c354e1feb903638463"
-PREVIOUS = "2.0.0-preview.9"
-PIN = "6489cd86224ef0fef8e9e3d548b464738ee0bd2ae7138f73bd183a6f12a973bd"
+PREVIOUS = "2.0.0-preview.10"
+PIN = "c9abf0311bd815ffb0a1ceb219d96a0a0022d37935985e4e34c4e1a5ca7f9b40"
 REPO = "v2029944-ui/analiz"
 FILE = "Analiz-rabot-Preview-Windows-x64-setup.exe"
 
@@ -176,7 +176,18 @@ def verify_shared(stand, upgraded):
         assert rows == [("2024-01-06", 1, 100), ("2024-01-06", 2, 60),
                         ("2024-01-07", 1, 40), ("2024-01-07", 2, 20)], rows
         assert db.execute("SELECT count(*) FROM state WHERE pending IS NULL").fetchone() == (1,)
-    return (state["highest_digest"], (active / "activation").stat().st_mtime_ns,
+        identity = db.execute(
+            "SELECT r.day, r.source_id, r.row_no, r.organization, r.work, r.count, r.amount, d.report_id "
+            "FROM daily_report_part_rows r JOIN composed_report_days d ON d.day=r.day "
+            "ORDER BY r.day,r.source_id,r.row_no"
+        ).fetchall()
+        assert len(identity) == len(rows)
+        indexed = db.execute(
+            "SELECT d.day, count(*), sum(r.amount) FROM report_rows r "
+            "JOIN composed_report_days d ON d.report_id=r.report_id GROUP BY d.day ORDER BY d.day"
+        ).fetchall()
+        assert indexed == [("2024-01-06", 2, 160), ("2024-01-07", 2, 60)], indexed
+    return (state["highest_digest"], identity, (active / "activation").stat().st_mtime_ns,
             digest(active / "activation"), digest(active / "store/analiz-generation-root.snapshot"))
 
 
@@ -268,8 +279,8 @@ def main():
 
 
 def upgrade(root, db, revision, exe, dest, version, channel, previous):
-    # Preview 9 already migrates this share. Verify the legacy state with 8
-    # and capture the activated state with 9 before installing the candidate.
+    # Verify the original with Preview 8, then use the last published
+    # installer to activate the share before upgrading to the candidate.
     shared = previous_shared(root)
     close(launch(exe, LEGACY, set_size=True))
     verify_shared(shared, False)
@@ -293,6 +304,7 @@ def upgrade(root, db, revision, exe, dest, version, channel, previous):
     if channel:
         controls(process.pid, "Test-PreviewOffer 'Установлена актуальная версия.' $false")
     close(process)
+    verify(root, db, revision)
     first = verify_shared(shared, True)
     assert first == activated, "The upgrade replaced the already active shared database"
     close(launch(exe, version))

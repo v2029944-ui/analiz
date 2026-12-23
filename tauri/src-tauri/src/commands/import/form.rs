@@ -57,6 +57,10 @@ pub struct SheetChoice {
 }
 
 fn column(input: &str) -> Result<u32, String> {
+    column_in(input, Limits::default().columns)
+}
+
+fn column_in(input: &str, maximum: u32) -> Result<u32, String> {
     let label = input.trim();
     if !(1..=3).contains(&label.len()) || !label.bytes().all(|c| c.is_ascii_alphabetic()) {
         return Err("Укажите буквы столбца Excel.".into());
@@ -64,13 +68,13 @@ fn column(input: &str) -> Result<u32, String> {
     let column = label.bytes().fold(0, |n, c| {
         n * 26 + u32::from(c.to_ascii_uppercase() - b'A' + 1)
     });
-    if column > Limits::default().columns {
+    if column > maximum {
         return Err("Столбец вне допустимого диапазона.".into());
     }
     Ok(column)
 }
 
-fn legacy_columns(rows: Vec<ColumnSet>) -> Result<Vec<TripleMapping>, String> {
+fn legacy_columns(rows: Vec<ColumnSet>, maximum: u32) -> Result<Vec<TripleMapping>, String> {
     if !(1..=64).contains(&rows.len()) {
         return Err("Укажите от 1 до 64 наборов столбцов.".into());
     }
@@ -85,7 +89,7 @@ fn legacy_columns(rows: Vec<ColumnSet>) -> Result<Vec<TripleMapping>, String> {
                 .filter(|n| (1..=60_000).contains(n))
                 .ok_or("Укажите номер строки заголовка от 1 до 60000.")?;
             let (work_col, count_col, amount_col) =
-                (column(&r.work)?, column(&r.count)?, column(&r.amount)?);
+                (column_in(&r.work, maximum)?, column_in(&r.count, maximum)?, column_in(&r.amount, maximum)?);
             if work_col == count_col || work_col == amount_col || count_col == amount_col {
                 return Err(
                     "Работа, количество и сумма должны находиться в разных столбцах.".into(),
@@ -224,13 +228,16 @@ impl ImportForm {
                 {
                     return Err("Некорректная дата набора.".into());
                 }
+                // Form parsing grants no access. The selected stage enforces
+                // the narrower limit for personal and automatic imports.
+                let maximum = if kind == "day" { Limits::shared_manual().columns } else { Limits::default().columns };
                 Ok(PartsWorkbook::Legacy {
                     options: LegacyOptions {
                         kind,
                         start,
                         organizations,
                         sheet: form.sheet,
-                        mappings: form.mappings.map(legacy_columns).transpose()?,
+                        mappings: form.mappings.map(|rows| legacy_columns(rows, maximum)).transpose()?,
                         period_dates: form.period_dates,
                     },
                 })

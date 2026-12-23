@@ -189,6 +189,8 @@ pub struct Runtime {
     // A/B folder choices belong to this client and workspace only. Never
     // write a client's paths or rules into a verified or published database.
     preview_folder: Mutex<Option<(String, String)>>,
+    manual_receipt: Mutex<Option<parts_import::ManualReceipt>>,
+    manual_book: Mutex<Option<parts_import::ManualBook>>,
     sessions: Mutex<super::FolderImportCancellation>,
     state: RwLock<State>,
 }
@@ -306,6 +308,8 @@ impl Runtime {
             incremental,
             root,
             preview_folder: Mutex::new(None),
+            manual_receipt: Mutex::new(None),
+            manual_book: Mutex::new(None),
             sessions,
             state: RwLock::new(State {
                 isolated: None,
