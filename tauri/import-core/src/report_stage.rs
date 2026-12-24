@@ -854,7 +854,9 @@ impl Context<'_> {
         Ok(())
     }
     fn process(&mut self, row: u32, values: &[Option<String>; 3]) -> Result<bool> {
-        let work = values[0].as_deref().unwrap_or("").trim_matches(js_space);
+        // Use trimmed text only for recognizing structure and blank names.
+        let original_work = values[0].as_deref().unwrap_or("");
+        let work = original_work.trim_matches(js_space);
         let q = number(values[1].as_deref());
         let a = number(values[2].as_deref());
         let active = self.active.map(|x| x.org);
@@ -1058,7 +1060,7 @@ impl Context<'_> {
             self.retain_amount_without_quantity && !raw_present(1) && a.is_some();
         if usable_count.is_some() || amount_without_quantity {
             if active.is_some() {
-                self.add(row, work, usable_count, a)?;
+                self.add(row, original_work, usable_count, a)?;
             } else {
                 self.issue(
                     "skipped",

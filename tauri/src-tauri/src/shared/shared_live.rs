@@ -480,7 +480,8 @@ pub(in crate::storage) fn open(folder: &Path, cache: &Path, previous: u64, diges
     create: bool, progress: Progress<'_>, before: impl FnOnce() -> Result<()>) -> Result<Checkout> {
     mount(folder, cache, previous, digest, create, progress, before)
         .map_err(|e| match e.as_str() {
-            "unsafe label" | "invalid business label" | "private value" | "local source path" =>
+            "unsafe label" | "invalid business label" | "private value" | "local source path"
+            | "work-length" | "work-control" | "work-link" | "work-path" | "work-secret" | "work-empty" =>
                 LABEL_ERROR.to_owned(),
             msg if msg.starts_with(REBUILD) => e,
             _ => format!("{RECOVER} Причина: {e}"),

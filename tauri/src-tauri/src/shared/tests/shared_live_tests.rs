@@ -45,6 +45,7 @@ fn replace(writer: &Runtime, path: &Path) {
     let file = path.to_str().unwrap();
     let review = writer.preview_parts_import(&token, file, &options, &source).unwrap();
     let mut flags = PartsImportConfirmation {
+        accept_updated_clients: false,
         replace_part: false, accept_other_source: true, accept_quality: true,
     };
     assert!(writer.apply_parts_import(&token, file, &options, &source, &review.review_token, &flags).is_err());
@@ -437,6 +438,7 @@ fn preview9_confirmed_xlsx_can_replace_two_identical_keys() {
         let source = writer.parts_import_sources(&token).unwrap()[0].id.clone();
         let review = writer.preview_parts_import(&token, file, &options, &source).unwrap();
         let mut flags = PartsImportConfirmation {
+            accept_updated_clients: false,
             replace_part: false, accept_other_source: false, accept_quality: true,
         };
         if amount == 65 {
@@ -820,7 +822,7 @@ fn manual_attempt_proof_separates_refusal_publication_and_unavailable_copy() {
         writer.preview_parts_import(&token, file, &options, &source).unwrap();
         assert_eq!(amounts(&writer), [100., 60., 40., 20.]);
         let review = writer.preview_parts_import(&token, file, &options, &source).unwrap();
-        let flags = PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: true };
+        let flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true };
         match fault {
             "changed" => tests::write_book(&path, "СМУ16", 10, 132, 40),
             "peer" => replace(&reader, &path),
@@ -874,7 +876,7 @@ fn manual_shared_sheet_reuse_revalidates_files_and_prepared_documents() {
     }};
     let path = root.path().join("input.xlsx");
     let file = path.to_str().unwrap();
-    let flags = PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: true };
+    let flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true };
     for tamper in [true, false] {
         tests::write_book(&path, "СМУ16", 10, 130, 40);
         // Two triples require another pass. Discovery omits both numeric sums.
@@ -946,7 +948,7 @@ fn manual_far_columns_keep_diagnostics_and_facts_on_both_clients() {
     write!(zip, r#"<worksheet><dimension ref="A1"/><sheetData>
         <row r="1"><c r="BZU1" t="inlineStr"><is><t>Работа</t></is></c><c r="GJH1" t="inlineStr"><is><t>Количество</t></is></c><c r="NTP1" t="inlineStr"><is><t>Сумма</t></is></c></row>
         <row r="2"><c r="BZU2" t="inlineStr"><is><t>СМУ16</t></is></c><c r="GJH2"><v>10</v></c><c r="NTP2"><v>131</v></c></row>
-        <row r="30005"><c r="BZT30005"><v>999</v></c><c r="BZU30005" t="inlineStr"><is><t>Монтаж, м</t></is></c><c r="GJH30005"><v>10</v></c><c r="NTP30005"><v>130</v></c></row>
+        <row r="30005"><c r="BZT30005"><v>999</v></c><c r="BZU30005" t="inlineStr"><is><t xml:space="preserve">  private-work\2  </t></is></c><c r="GJH30005"><v>10</v></c><c r="NTP30005"><v>130</v></c></row>
         </sheetData></worksheet>"#).unwrap();
     zip.start_file("xl/workbook.xml", zip::write::SimpleFileOptions::default()).unwrap();
     zip.write_all(r#"<workbook xmlns:r="r"><sheets><sheet name="Отчёт" r:id="r1"/></sheets></workbook>"#.as_bytes()).unwrap();
@@ -955,8 +957,9 @@ fn manual_far_columns_keep_diagnostics_and_facts_on_both_clients() {
     drop(zip.finish().unwrap());
     let profile = root.path().join("author");
     let discovery = discover_for_review(&writer, &token, &path, &profile);
-    let flags = PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: false };
+    let flags = PartsImportConfirmation { accept_updated_clients: true, replace_part: true, accept_other_source: true, accept_quality: false };
     let r = writer.preview_parts_import(&token, file, &options, &id).unwrap();
+    assert!(r.requires_updated_clients);
     // All three fields were already captured, including the far edge.
     assert_eq!(only_manual_stage(&profile), discovery);
     assert!(discovery.join("report-1.json").is_file());
@@ -971,6 +974,10 @@ fn manual_far_columns_keep_diagnostics_and_facts_on_both_clients() {
         assert_eq!(amounts(client), [130., 60., 40., 20.]);
         client.execute(Some(&client.status().unwrap().workspace_token), Access::Read, |store| {
             let db = store.connect()?;
+            let work: String = db.query_row(
+                "SELECT work FROM daily_report_part_rows WHERE day='2024-01-06' AND source_id=?1",
+                [&id], |r| r.get(0)).map_err(err)?;
+            assert_eq!(work, r"  private-work\2  ");
             let issue: String = db.query_row("SELECT issues FROM daily_report_part_quality
                 WHERE day='2024-01-06' AND source_id=?1", [&id], |r| r.get(0)).map_err(err)?;
             let issues: serde_json::Value = serde_json::from_str(&issue).map_err(err)?;
@@ -1014,6 +1021,10 @@ fn discover_for_review(writer: &Runtime, token: &str, path: &Path, profile: &Pat
 
 // Two years, two dates per sheet. The invalid field may occur after good days.
 fn wide_pair_book(path: &Path, second: &str, warning: bool) {
+    pair_labels(path, "Монтаж / демонтаж", second, warning, 4);
+}
+
+fn pair_labels(path: &Path, first: &str, second: &str, warning: bool, row: usize) {
     use std::io::Write;
     let mut book = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
     let mut part = |name: &str, text: &str| {
@@ -1026,20 +1037,21 @@ fn wide_pair_book(path: &Path, second: &str, warning: bool) {
     part("xl/_rels/workbook.xml.rels", r#"<Relationships>
         <Relationship Id="r1" Target="worksheets/sheet4.xml" Type="worksheet"/>
         <Relationship Id="r2" Target="worksheets/sheet3.xml" Type="worksheet"/></Relationships>"#);
-    for (n, year, work) in [(4, 2024, "Монтаж / демонтаж"), (3, 2025, second)] {
+    for (n, year, work) in [(4, 2024, first), (3, 2025, second)] {
         let control = if warning { 131 } else { 130 };
+        let (year, d1, d2) = if row == 3638 && n == 4 { (2023, "09", "10") } else { (year, "05", "06") };
         part(&format!("xl/worksheets/sheet{n}.xml"), &format!(r#"<worksheet><sheetData>
             <row r="1"><c r="A1" t="inlineStr"><is><t>Работа</t></is></c>
-            <c r="B1" t="inlineStr"><is><t>{year}-01-05</t></is></c>
-            <c r="D1" t="inlineStr"><is><t>{year}-01-06</t></is></c></row>
+            <c r="B1" t="inlineStr"><is><t>{year}-01-{d1}</t></is></c>
+            <c r="D1" t="inlineStr"><is><t>{year}-01-{d2}</t></is></c></row>
             <row r="2"><c r="B2" t="inlineStr"><is><t>Количество</t></is></c>
             <c r="C2" t="inlineStr"><is><t>Сумма</t></is></c>
             <c r="D2" t="inlineStr"><is><t>Количество</t></is></c>
             <c r="E2" t="inlineStr"><is><t>Сумма</t></is></c></row>
             <row r="3"><c r="A3" t="inlineStr"><is><t>СМУ16</t></is></c>
             <c r="B3"><v>1</v></c><c r="C3"><v>21</v></c><c r="D3"><v>1</v></c><c r="E3"><v>{control}</v></c></row>
-            <row r="4"><c r="A4" t="inlineStr"><is><t>{work}</t></is></c>
-            <c r="B4"><v>1</v></c><c r="C4"><v>21</v></c><c r="D4"><v>1</v></c><c r="E4"><v>130</v></c></row>
+            <row r="{row}"><c r="A{row}" t="inlineStr"><is><t>{work}</t></is></c>
+            <c r="B{row}"><v>1</v></c><c r="C{row}"><v>21</v></c><c r="D{row}"><v>1</v></c><c r="E{row}"><v>130</v></c></row>
             </sheetData><mergeCells><mergeCell ref="A1:A2"/><mergeCell ref="B1:C1"/>
             <mergeCell ref="D1:E1"/></mergeCells></worksheet>"#));
     }
@@ -1065,7 +1077,7 @@ fn manual_wide_rejects_private_work_in_preview_and_rechecks_consent() {
     let file = path.to_str().unwrap();
     let preview = || writer.preview_parts_import(&token, file, &options, &id);
     let input = || WorkbookInput { workspace: &token, source: file, options: &options, source_id: &id };
-    for invalid in ["private-work\n/ демонтаж", "private-work\\2", "private-work token=xyz"] {
+    for invalid in ["private-work\n/ демонтаж", r"private-work\..\2", r"C:\private-work\2", "private-work token=xyz"] {
         wide_pair_book(&path, invalid, false);
         let refused = preview().err().expect("unsafe work passed preview");
         for part in ["XLSX-WORK", "лист 2", "2025-01-05", "A4"] {
@@ -1082,7 +1094,7 @@ fn manual_wide_rejects_private_work_in_preview_and_rechecks_consent() {
     assert!(first.quality.requires_acknowledgment());
     let checked = preview().unwrap();
     assert_eq!(first.review_token, checked.review_token);
-    let mut flags = PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: false };
+    let mut flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: false };
     let attempt = "12".repeat(16);
     assert!(writer.apply_manual_excel(input(), &checked.review_token, &flags, None, &attempt).is_err());
     let evidence = writer.manual_excel_outcome(&token, &checked.review_token, &attempt).unwrap();
@@ -1126,7 +1138,7 @@ fn manual_pair_contributions_and_neighbor_survive_repeat_and_restart() {
             header_row: 1, work_col: 3*i+1, count_col: 3*i+2, amount_col: 3*i+3,
         }).collect()),
     }};
-    let flags = PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: true };
+    let flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true };
     let mut generation = peer.status().unwrap().generation.unwrap();
     for (slot, value, days, expected) in [
         (0, 100, 2, vec![100., 40.]),
@@ -1151,4 +1163,93 @@ fn manual_pair_contributions_and_neighbor_survive_repeat_and_restart() {
     let (_a, reopened) = launch(&profile);
     if !reopened.status().unwrap().available { assert!(reopened.sync().unwrap().available); }
     assert_eq!(amounts(&reopened), [130., 60., 40., 20.]);
+}
+
+#[test]
+fn manual_work_labels_exact_in_wide_book_and_peer_cache() {
+    let temp = tempfile::tempdir().unwrap();
+    // The installed upgrade test needs a second, isolated workspace with
+    // a prior selection. Never import or export an existing user profile.
+    let root = if std::env::var("ANALIZ_UPGRADE_FIXTURE").as_deref() == Ok("work-labels") {
+        let root = std::env::temp_dir().join("analiz-work-label-fixture");
+        fs::create_dir(&root).unwrap();
+        assert_eq!(directory(&root).unwrap(), directory(&std::env::temp_dir()).unwrap().join("analiz-work-label-fixture"));
+        root
+    } else {
+        temp.path().to_owned()
+    };
+    let folder = root.join("empty");
+    fs::create_dir(&folder).unwrap();
+    let profile = root.join("peer");
+    let (_lease, writer) = launch(&root.join("writer"));
+    let token = connect(&writer, &folder, true);
+    let (lease, peer) = launch(&profile);
+    connect(&peer, &folder, false);
+    {
+        let (_lease, older) = launch(&root.join("older"));
+        connect(&older, &folder, false);
+    }
+    // Preserve a complete, closed generation for the installed reader.
+    // Copy only the empty synthetic store created above, never a client cache.
+    if std::env::var("ANALIZ_UPGRADE_FIXTURE").as_deref() == Ok("work-labels") {
+        fn save_tree(src: &Path, dst: &Path) {
+            fs::create_dir(dst).unwrap();
+            for entry in fs::read_dir(src).unwrap() {
+                let entry = entry.unwrap();
+                let kind = entry.file_type().unwrap();
+                let to = dst.join(entry.file_name());
+                if kind.is_dir() {
+                    save_tree(&entry.path(), &to);
+                } else {
+                    assert!(kind.is_file());
+                    fs::copy(entry.path(), to).unwrap();
+                }
+            }
+        }
+        save_tree(&folder, &root.join("prior"));
+    }
+    let before = peer.status().unwrap().generation.unwrap();
+    let source = &writer.parts_import_sources(&token).unwrap()[0].id;
+    let options = PartsWorkbook::Wide { options: Default::default() };
+    let book = root.join("pair.xlsx");
+    let file = book.to_str().unwrap();
+    let preview = || writer.preview_parts_import(&token, file, &options, source);
+    let first = r"Монтаж\демонтаж";
+    let second = "Монтаж/демонтаж";
+    pair_labels(&book, first, second, false, 3638);
+    let review = preview().unwrap();
+    assert_eq!(review.report_count, 4);
+    assert_eq!(peer.sync().unwrap().generation, Some(before));
+    let flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true };
+    assert!(review.requires_updated_clients);
+    let denied = writer.apply_parts_import(&token, file, &options, source, &review.review_token, &flags);
+    assert!(denied.err().unwrap().contains("Preview 13"));
+    assert_eq!(peer.sync().unwrap().generation, Some(before));
+    assert!(amounts(&writer).is_empty());
+    let flags = PartsImportConfirmation { accept_updated_clients: true, ..flags };
+    writer.apply_parts_import(&token, file, &options, source, &review.review_token, &flags).unwrap();
+    assert_eq!(peer.sync().unwrap().generation, Some(before + 1));
+    let verify = |session: &Runtime| {
+        assert_eq!(amounts(session), [21.,130.,21.,130.]);
+        let id = session.status().unwrap().workspace_token;
+        let actual: Vec<String> = session.execute(Some(&id), Access::Read, |store| {
+            let db = store.connect()?;
+            let mut sql = db.prepare("SELECT work FROM daily_report_part_rows ORDER BY day").map_err(err)?;
+            let work = sql.query_map([], |r| r.get(0)).map_err(err)?
+                .collect::<rusqlite::Result<_>>().map_err(err)?;
+            Ok(work)
+        }).unwrap();
+        assert_eq!(actual, [first, first, second, second]);
+    };
+    verify(&peer);
+    verify(&writer);
+    drop((peer, lease));
+    let (_lease, reopened) = launch(&profile);
+    assert!(reopened.sync().unwrap().available);
+    verify(&reopened);
+    pair_labels(&book, first, r"D:\private\last", false, 3638);
+    let failure = preview().err().expect("path in last worksheet passed");
+    assert!(failure.contains("XLSX-WORK") && failure.contains("A3638") && !failure.contains("private"));
+    assert_eq!(reopened.sync().unwrap().generation, Some(before + 1));
+    verify(&reopened);
 }

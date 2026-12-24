@@ -187,6 +187,7 @@ fn manual_excel_parts_replace_only_the_confirmed_source_and_survive_restart() {
     let id_a = &sources[0].id;
     let id_b = &sources[1].id;
     let accept = PartsImportConfirmation {
+        accept_updated_clients: false,
         replace_part: true,
         accept_other_source: false,
         accept_quality: true,
@@ -326,6 +327,7 @@ fn repacked_shared_excel_preserves_generation_and_checks_other_source_consent() 
             &sources[idx].id,
             token,
             &PartsImportConfirmation {
+                accept_updated_clients: false,
                 replace_part: true,
                 accept_other_source,
                 accept_quality: true,
@@ -373,6 +375,7 @@ fn repacked_shared_excel_preserves_generation_and_checks_other_source_consent() 
             &sources[1].id,
             &mapped.review_token,
             &PartsImportConfirmation {
+                accept_updated_clients: false,
                 replace_part: true,
                 accept_other_source: false,
                 accept_quality: true,
@@ -399,6 +402,7 @@ fn manual_excel_parts_distinguish_null_zero_and_fail_atomically_on_a_legacy_day(
     let ws = &active.workspace_token;
     let sources = runtime.parts_import_sources(ws).unwrap();
     let confirmation = PartsImportConfirmation {
+        accept_updated_clients: false,
         replace_part: true,
         accept_other_source: false,
         accept_quality: true,
@@ -589,6 +593,7 @@ fn manual_excel_parts_accept_the_wide_daily_converter_and_keep_exact_work_labels
         .unwrap();
     assert_eq!(review.sample_days[0].source_amount, Some(2.));
     let confirm = PartsImportConfirmation {
+        accept_updated_clients: false,
         replace_part: false,
         accept_other_source: false,
         accept_quality: true,
@@ -757,6 +762,7 @@ fn active_parts_retains_manual_week_and_month_without_allowing_legacy_day_overwr
             source,
             &preview.review_token,
             &crate::storage::shared_runtime::PartsImportConfirmation {
+                accept_updated_clients: false,
                 replace_part: false,
                 accept_other_source: false,
                 accept_quality: true,

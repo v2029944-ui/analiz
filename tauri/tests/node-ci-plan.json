@@ -1084,6 +1084,7 @@
     ["work search defers composition, clears immediately and separates full-list from grouped pages"],
     ["work timeline cancellation is delivered even before SQLite reports readiness"],
     ["work timelines send the ordered keys and scope in one read"],
+    ["work with backslash requires separate confirmation of updated shared clients before writing"],
     ["workbook quality serializes scans and executes only the latest valid input after a slow preview"],
     ["worksheet auto-rule metadata forwards only the selected native rule"],
     ["worksheet metadata discovery is a tracked read with the original source path"],

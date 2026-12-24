@@ -1147,6 +1147,7 @@ export interface PartsJointDay {
 }
 
 export interface PartsImportReview {
+  requiresUpdatedClients: boolean;
   reviewToken: string;
   revision: number;
   source: PartsSource;
@@ -1227,6 +1228,7 @@ export interface PartsImportConfirmation {
   replacePart: boolean;
   acceptOtherSource: boolean;
   acceptQuality: boolean;
+  acceptUpdatedClients?: boolean;
 }
 
 export interface UnifiedNameOption {

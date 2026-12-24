@@ -291,6 +291,7 @@ fn eligible(review: &PartsImportReview, source_id: &str) -> bool {
         && review.changed_count <= review.report_count
         && review.replacement_count == 0
         && review.other_source_count == 0
+        && !review.requires_updated_clients
         && review.legacy_replacement.is_none()
         && quality
             == &QualityCounts {
@@ -538,6 +539,7 @@ impl PartsWatcher {
                     replace_part: false,
                     accept_other_source: false,
                     accept_quality: false,
+                    accept_updated_clients: false,
                 };
                 if files
                     .review(&binding, Some((&review.review_token, &confirmation)))

@@ -1057,12 +1057,16 @@ fn review9_large_value_blocks_round_trip_and_shrink() {
     let root = tempfile::tempdir().unwrap();
     let (_old, mut input, mut w, mut r) = prepare(root.path());
     for size in [1100, 30000, 3] {
-        let text = "Я".repeat(size);
+        let text = format!(r"Узел\Б / В {}", "Я".repeat(size));
         let rows = vec![value(&text, Some(0.), Some(2.)); 63];
         apply(&mut input.db, DAY, 1, &["СМУ16"], &rows, None, 71).unwrap();
         transfer(&mut input, &mut w, &mut r);
         assert_eq!(amount(&r.db, DAY), 186.);
         for db in [&w.db, &r.db] {
+            let exact: usize = db.query_row(
+                "SELECT count(*) FROM daily_report_part_rows WHERE day=?1 AND work=?2",
+                [DAY,&text], |r| r.get(0)).unwrap();
+            assert_eq!(exact, 63);
             let max: usize = db.query_row("SELECT max(length(value)) FROM v2_chunks", [],
                                           |row| row.get(0)).unwrap();
             assert!(max <= LIMIT);
@@ -1246,4 +1250,24 @@ fn returning_to_a_prior_sum_reuses_verified_pages_without_rewriting_them() {
         assert_eq!(reopened.store.take_counts().data_read, 0);
         assert_eq!(proofs(&reopened.db), proofs(&input.db));
     }
+}
+
+#[test]
+fn typed_work_punctuation_and_private_values_use_the_same_rules() {
+    for value in [r"private-work\2", "Монтаж/демонтаж", r"Узел\\секция//", r"М...02\Т.01",
+                  "  Узел 1\nØ80 × 1,5\tм² / смена  ", r"ГОСТ 12.0.1\А-01 (№ 3)"] {
+        parts::check_import_work(value).unwrap();
+    }
+    for value in [r"Смета C:\dir\book", "D:/root", r"\\host\share", r"\root", "//host/path",
+                  "/etc/local", "строка\n /root", "https://example.invalid", "file:///folder",
+                  r"data\..\private", "x/ ./y", "../file", r".\x", r"..\x", r"~\x",
+                  r"План (\\host\share)", r"Объект %TEMP%\file", r"План X:folder", "шаг /private/name",
+                  "secret = example", "API-Key: example", "пароль = example", "токен: example",
+                  "token=example", "password=example", "bearer example", "a\0b", "a\u{7f}b"] {
+        assert!(parts::check_import_work(value).is_err(), "{value:?}");
+    }
+    for (n,ok) in [(32768,true),(32769,false)] {
+        assert_eq!(parts::check_import_work(&"Я".repeat(n)).is_ok(), ok);
+    }
+    assert!(parts::check_import_work(&r"A\".repeat(22000)).is_err());
 }

@@ -1822,7 +1822,7 @@ async function directExcel({apply,preview,confirm,personal=false,period=false,se
   nativeLegacyImportPreview:async()=>({reviewToken:'a'.repeat(64),revision:1,reportCount:1,rowCount:2,
    conflicts:{new_reports:1,replacements:0},quality:{},sampleReports:[],...periodPlan}),nativeLegacyImportApply:send,sharedSync:()=>{calls.sync++;}});
  ui.window.sharedWorkspace={state,sync:()=>{calls.sync++;}};
- ui.window.confirm=()=>{calls.confirm++;return confirm?confirm(ui):true;};
+ ui.window.confirm=message=>{calls.confirm++;return confirm?confirm(ui,message):true;};
  ui.UI.refresh=async()=>{calls.refresh++;ui.snapshot();};
  ui.snapshot();const n=ui.nodes;
  await n.excelFile.click();n.importFormat.value='legacy';await n.importFormat.fire('change');await flush();
@@ -2150,4 +2150,21 @@ test('K-039 import reads its committed generation before refreshing the view',as
  assert.equal(y.calls.refresh,1);
  assert.match(y.status(),/Изменено дней: 1.*обновить состояние/);
  assert.doesNotMatch(y.status(),/неизвестен/);
+});
+
+test('work with backslash requires separate confirmation of updated shared clients before writing',async()=>{
+ for(const answer of [false,true]){
+  const prompts=[];let sent;
+  const x=await directExcel({
+   preview:r=>Object.assign(r,{requiresUpdatedClients:true}),
+   confirm:(_,message)=>{prompts.push(message);return answer;},
+   apply:(r,args)=>{sent=args;return {...r};}
+  });
+  await x.save();
+  assert.match(prompts[0],/Preview 12.*не смогут открыть.*Preview 13/);
+  assert.equal(x.calls.apply,answer?1:0);
+  assert.equal(prompts.length,answer?2:1);
+  if(answer)assert.equal(sent.confirmation.acceptUpdatedClients,true);
+  else assert.match(x.status(),/Сохранение отменено/);
+ }
 });

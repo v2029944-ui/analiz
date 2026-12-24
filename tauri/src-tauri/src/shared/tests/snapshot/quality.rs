@@ -161,6 +161,7 @@ fn parts_quality_contract_survives_replacement_restart_and_rejected_copy() {
         assert_eq!(review.quality.rows, 1);
         let expected_generation = read_head(&folder).unwrap().unwrap();
         let mut confirm = PartsImportConfirmation {
+            accept_updated_clients: false,
             replace_part: true,
             accept_other_source: previous_amounts.is_some(),
             accept_quality: false,
@@ -282,6 +283,7 @@ fn f32_nullable_quantity_preserves_amount_and_quality_from_actual_excel() {
     let amount_only_day = "2024-01-07";
     let zero_day = "2024-01-08";
     let confirmation = PartsImportConfirmation {
+        accept_updated_clients: false,
         accept_quality: true,
         replace_part: true,
         accept_other_source: true,
