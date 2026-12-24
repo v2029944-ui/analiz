@@ -787,6 +787,7 @@ fn manual_attempt_proof_separates_refusal_publication_and_unavailable_copy() {
     for (fault, expected) in [
         ("changed", "rejected"),
         ("peer", "rejected"),
+        ("prepare_excel", "rejected"),
         ("before", "unknown"),
         ("lost", "confirmed"),
         ("after_excel", "refresh"),
@@ -835,13 +836,16 @@ fn manual_attempt_proof_separates_refusal_publication_and_unavailable_copy() {
         assert!(call().is_err());
         let proof = writer.manual_excel_outcome(&token, &review.review_token, &attempt).unwrap();
         assert_eq!(proof["status"], expected, "{fault}");
+        if fault == "changed" { assert_eq!(proof["reason"], "snapshot"); }
+        if fault == "prepare_excel" { assert_eq!(proof["reason"], "prepare"); }
+        if fault == "peer" { assert_eq!(proof["reason"], "stale"); }
         if matches!(expected, "confirmed" | "refresh") {
             assert_eq!(proof["receipt"], serde_json::to_value(&review).unwrap());
         }
         assert!(writer.manual_excel_outcome(&token, "foreign", &attempt).is_err());
         assert!(writer.manual_excel_outcome("foreign", &review.review_token, &attempt).is_err());
         assert!(writer.manual_excel_outcome(&token, &review.review_token, &"b".repeat(32)).is_err());
-        let changed = !matches!(fault,"changed" | "before");
+        let changed = !matches!(fault,"changed" | "before" | "prepare_excel");
         assert_eq!(reader.sync().unwrap().generation, Some(n + u64::from(changed)), "{fault}");
         assert_eq!(amounts(&reader), [if changed {130.} else {100.}, 60., 40., 20.]);
         drop((writer, lease));
@@ -1006,4 +1010,145 @@ fn discover_for_review(writer: &Runtime, token: &str, path: &Path, profile: &Pat
         writer.keep_manual_sheets(token, path.to_str().unwrap(), stage, &cancel)
     }).unwrap();
     only_manual_stage(profile)
+}
+
+// Two years, two dates per sheet. The invalid field may occur after good days.
+fn wide_pair_book(path: &Path, second: &str, warning: bool) {
+    use std::io::Write;
+    let mut book = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let mut part = |name: &str, text: &str| {
+        book.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        book.write_all(text.as_bytes()).unwrap();
+    };
+    part("xl/workbook.xml", r#"<workbook xmlns:r="r"><sheets>
+        <sheet name="first" sheetId="1" r:id="r1"/>
+        <sheet name="private-name" sheetId="2" r:id="r2"/></sheets></workbook>"#);
+    part("xl/_rels/workbook.xml.rels", r#"<Relationships>
+        <Relationship Id="r1" Target="worksheets/sheet4.xml" Type="worksheet"/>
+        <Relationship Id="r2" Target="worksheets/sheet3.xml" Type="worksheet"/></Relationships>"#);
+    for (n, year, work) in [(4, 2024, "Монтаж / демонтаж"), (3, 2025, second)] {
+        let control = if warning { 131 } else { 130 };
+        part(&format!("xl/worksheets/sheet{n}.xml"), &format!(r#"<worksheet><sheetData>
+            <row r="1"><c r="A1" t="inlineStr"><is><t>Работа</t></is></c>
+            <c r="B1" t="inlineStr"><is><t>{year}-01-05</t></is></c>
+            <c r="D1" t="inlineStr"><is><t>{year}-01-06</t></is></c></row>
+            <row r="2"><c r="B2" t="inlineStr"><is><t>Количество</t></is></c>
+            <c r="C2" t="inlineStr"><is><t>Сумма</t></is></c>
+            <c r="D2" t="inlineStr"><is><t>Количество</t></is></c>
+            <c r="E2" t="inlineStr"><is><t>Сумма</t></is></c></row>
+            <row r="3"><c r="A3" t="inlineStr"><is><t>СМУ16</t></is></c>
+            <c r="B3"><v>1</v></c><c r="C3"><v>21</v></c><c r="D3"><v>1</v></c><c r="E3"><v>{control}</v></c></row>
+            <row r="4"><c r="A4" t="inlineStr"><is><t>{work}</t></is></c>
+            <c r="B4"><v>1</v></c><c r="C4"><v>21</v></c><c r="D4"><v>1</v></c><c r="E4"><v>130</v></c></row>
+            </sheetData><mergeCells><mergeCell ref="A1:A2"/><mergeCell ref="B1:C1"/>
+            <mergeCell ref="D1:E1"/></mergeCells></worksheet>"#));
+    }
+    book.finish().unwrap();
+}
+
+#[test]
+fn manual_wide_rejects_private_work_in_preview_and_rechecks_consent() {
+    use crate::storage::shared_runtime::WorkbookInput;
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().join("seed");
+    tests::source(&base, 100);
+    let folder = base.join("legacy");
+    let profile = root.path().join("writer");
+    let (lease, writer) = launch(&profile);
+    let token = connect(&writer, &folder, false);
+    let (_other, reader) = launch(&root.path().join("reader"));
+    connect(&reader, &folder, false);
+    let generation = reader.status().unwrap().generation.unwrap();
+    let id = writer.parts_import_sources(&token).unwrap()[0].id.clone();
+    let options = PartsWorkbook::Wide { options: Default::default() };
+    let path = root.path().join("private-file.xlsx");
+    let file = path.to_str().unwrap();
+    let preview = || writer.preview_parts_import(&token, file, &options, &id);
+    let input = || WorkbookInput { workspace: &token, source: file, options: &options, source_id: &id };
+    for invalid in ["private-work\n/ демонтаж", "private-work\\2", "private-work token=xyz"] {
+        wide_pair_book(&path, invalid, false);
+        let refused = preview().err().expect("unsafe work passed preview");
+        for part in ["XLSX-WORK", "лист 2", "2025-01-05", "A4"] {
+            assert!(refused.contains(part), "{refused}");
+        }
+        assert!(!refused.contains("private") && !refused.contains("xyz"));
+        assert_eq!(reader.sync().unwrap().generation, Some(generation));
+        assert_eq!(amounts(&writer), [100., 60., 40., 20.]);
+        assert_eq!(amounts(&reader), amounts(&writer));
+    }
+    wide_pair_book(&path, "Монтаж\nм² / смена", true);
+    let first = preview().unwrap();
+    assert_eq!(first.report_count, 4);
+    assert!(first.quality.requires_acknowledgment());
+    let checked = preview().unwrap();
+    assert_eq!(first.review_token, checked.review_token);
+    let mut flags = PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: false };
+    let attempt = "12".repeat(16);
+    assert!(writer.apply_manual_excel(input(), &checked.review_token, &flags, None, &attempt).is_err());
+    let evidence = writer.manual_excel_outcome(&token, &checked.review_token, &attempt).unwrap();
+    assert_eq!(evidence["status"], "rejected");
+    assert_eq!(evidence["reason"], "consent");
+    assert!(evidence["receipt"].is_null());
+    assert_eq!(reader.sync().unwrap().generation, Some(generation));
+    flags.accept_quality = true;
+    let current = preview().unwrap();
+    let outcome = writer.apply_manual_excel(input(), &current.review_token, &flags, None, &"34".repeat(16)).unwrap();
+    assert_eq!(outcome.changed_count, 4);
+    assert_eq!(reader.sync().unwrap().generation, Some(generation+1));
+    let expected = [21.,130.,60.,40.,20.,21.,130.];
+    assert_eq!(amounts(&reader), expected);
+    let same = preview().unwrap();
+    let repeat = writer.apply_manual_excel(input(), &same.review_token, &flags, None, &"56".repeat(16)).unwrap();
+    assert_eq!(repeat.changed_count, 0);
+    assert_eq!(reader.sync().unwrap().generation, Some(generation+1));
+    drop((writer, lease));
+    let (_lease, reopened) = launch(&profile);
+    if !reopened.status().unwrap().available { assert!(reopened.sync().unwrap().available); }
+    assert_eq!(amounts(&reopened), expected);
+}
+
+#[test]
+fn manual_pair_contributions_and_neighbor_survive_repeat_and_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("empty");
+    fs::create_dir(&folder).unwrap();
+    let profile = root.path().join("a");
+    let (lease, writer) = launch(&profile);
+    let token = connect(&writer, &folder, true);
+    let (_b, peer) = launch(&root.path().join("b"));
+    connect(&peer, &folder, false);
+    let sources = writer.parts_import_sources(&token).unwrap();
+    let options = PartsWorkbook::Legacy { options: LegacyOptions {
+        sheet: "xl/worksheets/sheet1.xml".into(), kind: "day".into(), start: "2024-01-06".into(),
+        organizations: ["СМУ16".into(), "АВТО".into(), "ТРАК".into(), "ЦЕНТР".into()],
+        period_dates: Some(vec!["2024-01-06".into(), "2024-01-07".into()]),
+        mappings: Some((0..2).map(|i| TripleMapping {
+            header_row: 1, work_col: 3*i+1, count_col: 3*i+2, amount_col: 3*i+3,
+        }).collect()),
+    }};
+    let flags = PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: true };
+    let mut generation = peer.status().unwrap().generation.unwrap();
+    for (slot, value, days, expected) in [
+        (0, 100, 2, vec![100., 40.]),
+        (1, 60, 2, vec![100., 60., 40., 20.]),
+        (0, 130, 1, vec![130., 60., 40., 20.]),
+        (0, 130, 0, vec![130., 60., 40., 20.]),
+    ] {
+        let file = root.path().join(if days == 0 { "renamed.xlsx" } else { "pairs.xlsx" });
+        let org = if slot == 0 { "СМУ16" } else { "АВТО" };
+        tests::write_book(&file, org, 10, value, if slot == 0 { 40 } else { 20 });
+        let id = &sources[slot].id;
+        let path = file.to_str().unwrap();
+        let check = writer.preview_parts_import(&token, path, &options, id).unwrap();
+        assert_eq!(check.changed_count, days);
+        writer.apply_parts_import(&token, path, &options, id, &check.review_token, &flags).unwrap();
+        generation += u64::from(days != 0);
+        assert_eq!(peer.sync().unwrap().generation, Some(generation));
+        assert_eq!(amounts(&peer), expected);
+        assert_eq!(amounts(&writer), expected);
+    }
+    drop((writer, lease));
+    let (_a, reopened) = launch(&profile);
+    if !reopened.status().unwrap().available { assert!(reopened.sync().unwrap().available); }
+    assert_eq!(amounts(&reopened), [130., 60., 40., 20.]);
 }

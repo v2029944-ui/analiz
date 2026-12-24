@@ -122,13 +122,13 @@ test('an active synchronization or pending publication keeps the running version
 
 test('Preview only checks on request and requires confirmation before installation',async()=>{
   const version=require('../src-tauri/tauri.preview.conf.json').version;
-  const f=await fixture({preview:true,version,currentVersion:'2.0.0-preview.10'});
+  const f=await fixture({preview:true,version,currentVersion:'2.0.0-preview.11'});
   assert.equal(f.counts().checks,0);
   assert.match(f.ids.appUpdateStatus.textContent,/Preview/);
   assert.equal(f.ids.installAppUpdate.hidden,true);
   await f.ids.checkAppUpdate.listeners.click();
   assert.equal(f.counts().checks,1);
-  assert.equal(f.ids.appUpdateStatus.textContent,'Доступна версия 2.0.0-preview.11 (установлена 2.0.0-preview.10).');
+  assert.equal(f.ids.appUpdateStatus.textContent,'Доступна версия 2.0.0-preview.12 (установлена 2.0.0-preview.11).');
   assert.equal(f.ids.installAppUpdate.hidden,false);
   await f.ids.installAppUpdate.listeners.click();
   assert.equal(f.counts().downloads,0);

@@ -2108,15 +2108,22 @@ function init(showConfirmation){
     const evidence=await api.nativePartsImportOutcome({attemptId,workspaceToken:checked.workspace,reviewToken:checked.review.reviewToken});
     if(evidence?.attemptId!==attemptId||evidence.reviewToken!==checked.review.reviewToken||sharedTarget()!==target)throw failure;
     if(evidence.status==='rejected'&&evidence.receipt===null){
-     const hint={
-      workspace:'Общая база изменилась или недоступна. Обновите данные и проверьте подключение.',
-      review:'Не удалось подтвердить файл, параметры или согласия.',
-      backup:'Не удалось подтвердить резервную копию. Проверьте место и права.',
-      publish:'Общая база не приняла изменения. Обновите данные и проверьте доступ.'
-     }[evidence.reason];
+     // Only a recognized native refusal bound to this attempt may clear
+     // the guard. Never interpolate an IPC error or an arbitrary reason.
+     const hints=new Map([
+      ['workspace','[XLSX-BASE] Общая база изменилась или недоступна. Проверьте подключение и обновите данные.'],
+      ['snapshot','[XLSX-FILE] Не удалось сверить файл и его проверенную копию. Выберите актуальный файл и проверьте Excel заново.'],
+      ['stale','[XLSX-STALE] База, файл или параметры изменились после проверки. Обновите данные и проверьте Excel заново.'],
+      ['consent','[XLSX-CONSENT] Не все изменения подтверждены. Проверьте Excel заново и сверьте замену, источники и замечания.'],
+      ['review','[XLSX-REVIEW] Не удалось сверить данные отчётов. Проверьте Excel заново. При повторном отказе сообщите код ошибки.'],
+      ['prepare','[XLSX-PREPARE] Не удалось подготовить изменения для общей базы. Сообщите код ошибки. Повторная проверка того же файла может не помочь.'],
+      ['backup','[XLSX-BACKUP] Не удалось подтвердить резервную копию. Проверьте место и права.'],
+      ['publish','[XLSX-PUBLISH] Общая база не приняла изменения. Обновите данные и проверьте доступ.']
+     ]);
+     const hint=hints.get(evidence.reason);
      if(!hint)throw failure;
      awaitingSharedResult=false;guardWrite(target,false);resetReview();
-     status('unifiedImportStatus','Отчёты не записаны. '+hint+' Проверьте Excel заново.');
+     status('unifiedImportStatus','Отчёты не записаны. '+hint);
      return;
     }
     if(!['confirmed','refresh'].includes(evidence.status)||!matchesSharedImport(evidence.receipt,checked.review))throw failure;

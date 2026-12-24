@@ -2084,6 +2084,27 @@ test('K-039 reconcile a manual day by its native attempt only',async t=>{
  }
 });
 
+test('K-039 only known native refusal stages unlock the affected import',async t=>{
+ for(const [reason,code] of [
+  ['workspace','XLSX-BASE'],['snapshot','XLSX-FILE'],['stale','XLSX-STALE'],
+  ['consent','XLSX-CONSENT'],['prepare','XLSX-PREPARE'],['review','XLSX-REVIEW'],
+  ['backup','XLSX-BACKUP'],['publish','XLSX-PUBLISH'],['constructor'],['__proto__'],[['review']],['private']
+ ]){
+  await t.test(Array.isArray(reason)?'array':reason,async()=>{
+   const x=await directExcel({apply:()=>{throw Error('private source');}});
+   x.ui.window.crypto=require('node:crypto').webcrypto;
+   x.ui.UI.api.nativePartsImportOutcome=async request=>({...request,status:'rejected',reason,receipt:null});
+   await x.save();
+   assert.equal(x.calls.apply,1);
+   assert.doesNotMatch(x.status(),/private/);
+   if(!code)return assertUnknownExcel(x);
+   assert.ok(x.status().includes('['+code+']'),x.status());
+   assert.match(x.status(),/не записаны/i);
+   if(reason==='prepare')assert.doesNotMatch(x.status(),/проверьте Excel заново/i);
+  });
+ }
+});
+
 test('K-039 restart retains only a warning for the affected destination',async()=>{
  const items=new Map();
  const storage={setItem:(k,v)=>items.set(k,v),getItem:k=>items.get(k),removeItem:k=>items.delete(k)};
