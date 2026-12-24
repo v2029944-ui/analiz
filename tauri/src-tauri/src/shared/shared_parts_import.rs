@@ -433,6 +433,16 @@ impl WorkbookTarget<'_> {
     }
 }
 
+fn work_refusal(work: &str) -> &'static str {
+    if work.split(['\r','\n','\t']).any(|line| line.trim_start().starts_with('/')) {
+        "Строка названия работы начинается с «/». Проверьте перенос строки и знак «/» в копии книги."
+    } else if work.contains('\\') {
+        "В названии работы есть обратная косая черта. Проверьте название в копии книги и уберите этот знак."
+    } else {
+        "Название работы не подходит для общей базы. Проверьте длину, служебные символы, пути и ссылки в копии книги."
+    }
+}
+
 impl WorkbookReview<'_> {
     fn inspect(
         &self,
@@ -441,7 +451,10 @@ impl WorkbookReview<'_> {
         options_key: &[u8],
         expected: Option<(&str, &PartsImportConfirmation)>,
         cancel: &AtomicBool,
+        reason: &mut &'static str,
     ) -> Result<PartsImportReview, String> {
+        *reason = "review";
+        let preflight = expected.is_none() && matches!(target, WorkbookTarget::Incremental(..));
         let conn = target.connection();
         let revision = super::super::read_model::revision(conn)?;
         let source = conn
@@ -501,6 +514,7 @@ impl WorkbookReview<'_> {
         }
         let base_token = format!("{:x}", hash.finalize());
         if expected.is_some_and(|(token, _)| !token.starts_with(&base_token)) {
+            *reason = "stale";
             return Err(
                 "Файл, параметры, источник или ревизия изменились. Повторите предпросмотр.".into(),
             );
@@ -634,6 +648,12 @@ impl WorkbookReview<'_> {
             }
             issues.write_all(b"]").map_err(err)?;
             let issues = String::from_utf8(issues.0).map_err(err)?;
+            if preflight {
+                live::check_import_header(&names, &issues).map_err(|code| {
+                    let field = if code == "XLSX-ORG" { "названия подразделений" } else { "замечания к данным" };
+                    format!("[{code}] {day}. Проверьте {field} в копии книги перед загрузкой в общую базу.")
+                })?;
+            }
             serde_json::to_writer(&mut contents, &issues).map_err(err)?;
             let replace_id = review
                 .legacy_replacement
@@ -644,8 +664,13 @@ impl WorkbookReview<'_> {
             } else {
                 None
             };
+            // compare_part and insertion may visit the same rows more than once.
+            // Validate during the first traversal, without an extra workbook pass.
+            // Apply still validates the sealed book and the actual fragment intent.
+            let check_rows = std::cell::Cell::new(preflight);
             let change = target
                 .apply_day(current_revision, &part, &issues, replace_id, |visit| {
+                    let check_work = check_rows.replace(false);
                     let mut after = 0;
                     loop {
                         super::super::ensure_import_active(cancel)?;
@@ -655,6 +680,22 @@ impl WorkbookReview<'_> {
                         }
                         for row in rows {
                             after = row.row_index;
+                            if check_work && live::check_import_work(&row.work).is_err() {
+                                let sheet = prepared.sheet_position(&report)
+                                    .map(|n| format!("лист {n}, ")).unwrap_or_default();
+                                // Only a validated address, never a raw label, path or sheet name.
+                                let cell = &row.work_cell;
+                                let column = cell.trim_end_matches(|c: char| c.is_ascii_digit());
+                                let location = if (1..=3).contains(&column.len())
+                                    && column.bytes().all(|c| c.is_ascii_uppercase())
+                                    && cell[column.len()..] == row.source_row.to_string()
+                                {
+                                    format!("ячейка {cell}")
+                                } else {
+                                    format!("строка {}", row.source_row)
+                                };
+                                return Err(format!("[XLSX-WORK] {sheet}{location}. {}", work_refusal(&row.work)));
+                            }
                             visit(PartRow {
                                 organization: &row.organization,
                                 work: &row.work,
@@ -768,8 +809,10 @@ impl WorkbookReview<'_> {
         review.review_token = format!("{base_token}{:x}", contents.finalize());
         if let Some((token, confirmation)) = expected {
             if token != review.review_token {
+                *reason = "stale";
                 return Err("Содержимое предпросмотра изменилось. Повторите предпросмотр.".into());
             }
+            *reason = "consent";
             if review.replacement_count != 0 && !confirmation.replace_part {
                 return Err("Подтвердите замену части выбранного источника.".into());
             }
@@ -793,6 +836,7 @@ impl WorkbookReview<'_> {
             }
         }
         if matches!(target, WorkbookTarget::Shared(..) | WorkbookTarget::Incremental(..)) {
+            *reason = "snapshot";
             prepared.validate(cancel).map_err(err)?;
         }
         Ok(review)
@@ -990,7 +1034,7 @@ impl Runtime {
                     mount.workbook(workspace, selected_id, &binding, expected, |profile, tx| {
                         let review = WorkbookReview {
                             workspace, source, selected_id, options, replace_legacy: false,
-                        }.inspect(WorkbookTarget::Personal(profile, tx), prepared, options_key, None, cancel)?;
+                        }.inspect(WorkbookTarget::Personal(profile, tx), prepared, options_key, None, cancel, &mut seen.reason)?;
                         prepared.validate(cancel).map_err(err)?;
                         Ok(review)
                     })
@@ -1000,26 +1044,35 @@ impl Runtime {
         let _action = WorkspaceAction::enter(&self.state)?;
         let mut state = self.state.write().map_err(err)?;
         Self::checked_workspace(&state, Some(workspace))?;
-        self.latest(&mut state)?;
+        if let Err(error) = self.latest(&mut state) {
+            // latest rotates the token both on a successful pull and on loss
+            // of access. Only an available new checkout proves a stale review.
+            if state.available && state.token != workspace {
+                seen.reason = "stale";
+            }
+            return Err(error);
+        }
         let checkout = Self::active_parts_checkout(&state)?;
         let cache = self.cache_dir(&state)?;
         let directory = cache.join("parts-manual-import");
         let live = state.selection.incremental();
         let candidate = if live { None } else { Some(self.fork_for_change(&state, checkout)?) };
         let cancel = Arc::new(AtomicBool::new(false));
-        seen.reason = "review";
+        seen.reason = "snapshot";
         let (review, book) = self.manual_workbook(
             directory, workspace, source, options, expected.map(|(token, _)| token), cancel, |prepared, options_key, cancel| {
                 let request = WorkbookReview { workspace, source, selected_id, options, replace_legacy };
                 if let Some(fork) = &candidate {
                     let result = request.inspect(
                         WorkbookTarget::Shared(checkout, &mut fork.storage.connect()?),
-                        prepared, options_key, expected, cancel)?;
+                        prepared, options_key, expected, cancel, &mut seen.reason)?;
                     return Ok((result, None));
                 }
+                seen.reason = "workspace";
                 live::stage_change(checkout, |tx| {
                     let review = request.inspect(WorkbookTarget::Incremental(checkout, tx),
-                        prepared, options_key, expected, cancel)?;
+                        prepared, options_key, expected, cancel, &mut seen.reason)?;
+                    seen.reason = "prepare";
                     // inspect just re-read the workbook, validated the token,
                     // and enforced acknowledgments for this exact selection.
                     let approved = expected.filter(|_| review.changed_count != 0).map(|(_, flags)| {
@@ -1109,6 +1162,7 @@ impl Runtime {
                 }
             }
         } else if live {
+            seen.reason = "workspace";
             self.latest(&mut state)?;
         }
         Ok(review)

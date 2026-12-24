@@ -2,6 +2,7 @@
 //! publication lock. The final directory name is deliberately invalid as a
 //! Preview 8 generation. One no-replace rename both fences and activates.
 use super::*;
+pub(in crate::storage) use super::parts::{check_import_header, check_import_work};
 use crate::storage::StartupPhase;
 
 type Progress<'a> = &'a dyn Fn(StartupPhase);
@@ -525,6 +526,8 @@ pub(in crate::storage) fn stage_change<T>(checkout: &Checkout,
     parts::Input::watch(&tx, true, false, true)?;
     let (review, approve) = inspect(&tx)?;
     let changes = if let Some(flags) = approve {
+        #[cfg(test)]
+        stop("prepare_excel")?;
         let intent = parts::Input::changes(&tx, &base, &active.tip, flags, false, None)?
             .ok_or("проверенные изменения не найдены")?;
         Some(Reviewed(intent, None))

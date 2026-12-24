@@ -20,8 +20,8 @@ from windows_smoke import NativeConfirmations
 
 LEGACY = "2.0.0-preview.8"
 LEGACY_PIN = "b2af80495ddd561e7e935d121d549d55befb61deee2016c354e1feb903638463"
-PREVIOUS = "2.0.0-preview.10"
-PIN = "c9abf0311bd815ffb0a1ceb219d96a0a0022d37935985e4e34c4e1a5ca7f9b40"
+PREVIOUS = "2.0.0-preview.11"
+PIN = "5bf22e1fb25882a712bab3aa9dda88f8ef40e143aac656604c947c8187325193"
 REPO = "v2029944-ui/analiz"
 FILE = "Analiz-rabot-Preview-Windows-x64-setup.exe"
 

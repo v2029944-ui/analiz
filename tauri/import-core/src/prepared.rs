@@ -750,6 +750,15 @@ impl PreparedImport<'_> {
     pub fn operation_id(&self) -> &str {
         &self.operation
     }
+    /// One-based tab order for diagnostics. Neither sheet IDs nor ZIP member
+    /// numbers necessarily match the order displayed by the workbook.
+    pub fn sheet_position(&self, report: &PreparedReport) -> Option<usize> {
+        let name = report.sheet_name.as_ref()?;
+        self.stage.sheet_names().ok()?.iter()
+            .position(|(title, path)| title == name && path == &report.info.sheet)
+            .map(|index| index + 1)
+    }
+
     pub fn source_name(&self) -> &str {
         &self.source_name
     }

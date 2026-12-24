@@ -205,6 +205,22 @@ fn check_quality(text: &str) -> Result<()> {
     Ok(())
 }
 
+// The review and the fragment encoder must agree on what can be published.
+// Preserve the text verbatim, including permitted Excel line breaks.
+pub(in crate::storage) fn check_import_work(work: &str) -> Result<()> {
+    work_text(work, safe_text)
+}
+
+pub(in crate::storage) fn check_import_header(names: &[&str], issues: &str) -> Result<()> {
+    for name in names {
+        safe_text(name).map_err(|_| "XLSX-ORG")?;
+    }
+    if issues != "[]" {
+        check_quality(issues).map_err(|_| "XLSX-QUALITY")?;
+    }
+    Ok(())
+}
+
 fn check_item(k: u64, item: &Item) -> Result<()> {
     if k >= records::BASE { return records::check_leaf(k, item); }
     if k < 6 {
@@ -252,7 +268,7 @@ fn check_item(k: u64, item: &Item) -> Result<()> {
             let mut prior: Option<&Row> = None;
             for r in rows.values() {
                 if prior.is_none_or(|p| p.org != r.org) { safe_text(&r.org)?; }
-                if prior.is_none_or(|p| p.work != r.work) { work_text(&r.work, safe_text)?; }
+                if prior.is_none_or(|p| p.work != r.work) { check_import_work(&r.work)?; }
                 prior = Some(r);
                 let row = r.view();
                 check(row.count.is_none_or(f64::is_finite) && row.amount.is_none_or(f64::is_finite)
@@ -515,6 +531,9 @@ fn split_values(prefix: u64, pages: &mut BTreeMap<u64, Item>) -> Result<()> {
             continue;
         }
         if encode(b'P', &(key, item))?.len() > LIMIT {
+            // Splitting replaces typed rows with opaque blocks. Apply the same
+            // checks here that join_values runs on a receiving client.
+            check_item(key, item)?;
             large.push(key);
         }
     }

@@ -1038,6 +1038,21 @@ fn sparse_history_and_dense_day_preserve_the_other_contributions() {
 }
 
 #[test]
+fn manual_large_day_checks_work_before_splitting_value_pages() {
+    let root = tempfile::tempdir().unwrap();
+    let (_old, mut input, w, r) = prepare(root.path());
+    let text = "Я".repeat(1200);
+    let mut rows = vec![value(&text, Some(1.), Some(2.)); 63];
+    rows[31] = value("Монтаж\n/ демонтаж", Some(1.), Some(2.));
+    apply(&mut input.db, DAY, 1, &["СМУ16"], &rows, None, 71).unwrap();
+    assert!(input.plan(&w, APPROVED).is_err(), "oversized page skipped work validation");
+    for client in [&w, &r] {
+        assert_eq!(amount(&client.db, DAY), 160.);
+        assert_eq!(amount(&client.db, NEXT), 60.);
+    }
+}
+
+#[test]
 fn review9_large_value_blocks_round_trip_and_shrink() {
     let root = tempfile::tempdir().unwrap();
     let (_old, mut input, mut w, mut r) = prepare(root.path());
