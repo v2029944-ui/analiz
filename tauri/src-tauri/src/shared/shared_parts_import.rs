@@ -54,6 +54,8 @@ pub struct PartsImportConfirmation {
     pub replace_part: bool,
     pub accept_other_source: bool,
     pub accept_quality: bool,
+    #[serde(default)]
+    pub accept_updated_clients: bool,
 }
 
 #[derive(Deserialize)]
@@ -122,6 +124,7 @@ pub struct PartsImportReview {
     // Native session guard only. Never send these fingerprints to the UI or wire.
     #[serde(skip)]
     pub watch_layout: std::collections::BTreeSet<[u8; 32]>,
+    pub requires_updated_clients: bool,
     pub review_token: String,
     pub revision: i64,
     pub source: PartsSource,
@@ -433,13 +436,14 @@ impl WorkbookTarget<'_> {
     }
 }
 
-fn work_refusal(work: &str) -> &'static str {
-    if work.split(['\r','\n','\t']).any(|line| line.trim_start().starts_with('/')) {
-        "Строка названия работы начинается с «/». Проверьте перенос строки и знак «/» в копии книги."
-    } else if work.contains('\\') {
-        "В названии работы есть обратная косая черта. Проверьте название в копии книги и уберите этот знак."
-    } else {
-        "Название работы не подходит для общей базы. Проверьте длину, служебные символы, пути и ссылки в копии книги."
+fn work_refusal(code: &str) -> &'static str {
+    match code {
+        "work-path" => "Название работы похоже на путь или имя файла. Проверьте указанную ячейку.",
+        "work-link" => "В названии работы обнаружены признаки ссылки. Проверьте указанную ячейку.",
+        "work-secret" => "Возможны закрытые данные в названии работы. Проверьте ячейку, не пересылая её содержимое.",
+        "work-control" => "Недопустимый управляющий символ в названии работы. Проверьте указанную ячейку.",
+        "work-length" => "Название работы превышает лимит 64 КиБ с учётом кодирования. Проверьте указанную ячейку.",
+        _ => "Проверьте название работы в указанной ячейке.",
     }
 }
 
@@ -454,7 +458,8 @@ impl WorkbookReview<'_> {
         reason: &mut &'static str,
     ) -> Result<PartsImportReview, String> {
         *reason = "review";
-        let preflight = expected.is_none() && matches!(target, WorkbookTarget::Incremental(..));
+        let incremental = matches!(target, WorkbookTarget::Incremental(..));
+        let preflight = expected.is_none() && incremental;
         let conn = target.connection();
         let revision = super::super::read_model::revision(conn)?;
         let source = conn
@@ -521,6 +526,7 @@ impl WorkbookReview<'_> {
         }
         let mut review = PartsImportReview {
             watch_layout: Default::default(),
+            requires_updated_clients: false,
             review_token: String::new(),
             revision,
             source,
@@ -668,6 +674,7 @@ impl WorkbookReview<'_> {
             // Validate during the first traversal, without an extra workbook pass.
             // Apply still validates the sealed book and the actual fragment intent.
             let check_rows = std::cell::Cell::new(preflight);
+            let needs_update = std::cell::Cell::new(false);
             let change = target
                 .apply_day(current_revision, &part, &issues, replace_id, |visit| {
                     let check_work = check_rows.replace(false);
@@ -680,7 +687,11 @@ impl WorkbookReview<'_> {
                         }
                         for row in rows {
                             after = row.row_index;
-                            if check_work && live::check_import_work(&row.work).is_err() {
+                            if incremental && row.work.contains('\\') {
+                                needs_update.set(true);
+                            }
+                            let invalid = check_work.then(|| live::check_import_work(&row.work).err()).flatten();
+                            if let Some(reason) = invalid {
                                 let sheet = prepared.sheet_position(&report)
                                     .map(|n| format!("лист {n}, ")).unwrap_or_default();
                                 // Only a validated address, never a raw label, path or sheet name.
@@ -694,7 +705,7 @@ impl WorkbookReview<'_> {
                                 } else {
                                     format!("строка {}", row.source_row)
                                 };
-                                return Err(format!("[XLSX-WORK] {sheet}{location}. {}", work_refusal(&row.work)));
+                                return Err(format!("[XLSX-WORK] {sheet}{location}. {}", work_refusal(&reason)));
                             }
                             visit(PartRow {
                                 organization: &row.organization,
@@ -706,6 +717,9 @@ impl WorkbookReview<'_> {
                     }
                 })
                 .map_err(|error| format!("{day}: {error}"))?;
+            if change == PartChange::Published && needs_update.get() {
+                review.requires_updated_clients = true;
+            }
             let conn = target.connection();
             let payload: Vec<u8> = conn
                 .query_row(
@@ -813,6 +827,9 @@ impl WorkbookReview<'_> {
                 return Err("Содержимое предпросмотра изменилось. Повторите предпросмотр.".into());
             }
             *reason = "consent";
+            if review.requires_updated_clients && !confirmation.accept_updated_clients {
+                return Err("До записи обновите все компьютеры общей базы до Preview 13 или новее.".into());
+            }
             if review.replacement_count != 0 && !confirmation.replace_part {
                 return Err("Подтвердите замену части выбранного источника.".into());
             }

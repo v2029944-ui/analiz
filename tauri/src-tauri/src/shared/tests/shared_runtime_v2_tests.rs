@@ -193,7 +193,7 @@ fn runtime_workbook_preview_recheck_and_apply() {
         period_dates:Some(vec![DAY.into()]),
         mappings:Some(vec![TripleMapping{header_row:1,work_col:1,count_col:2,amount_col:3}]),
     }};
-    let flags=PartsImportConfirmation{replace_part:true,accept_other_source:true,accept_quality:true};
+    let flags=PartsImportConfirmation{ accept_updated_clients: false,replace_part:true,accept_other_source:true,accept_quality:true};
     let (ts,p)=begin(&w);
     let review=w.preview_parts_import(&token,file,&options,&id).unwrap();
     assert_eq!(review.sample_days[0].combined_amount,Some(190.));
@@ -705,7 +705,8 @@ fn single_day_options() -> PartsWorkbook {
 }
 
 fn workbook_flags() -> PartsImportConfirmation {
-    PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: true }
+    PartsImportConfirmation {
+        accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true }
 }
 
 // Compare durable state as well as connection work. total_changes includes

@@ -272,6 +272,7 @@ pub(super) fn source_in(root: &Path, folder: PathBuf, amount: i64) -> Vec<Edit> 
         },
     };
     let flags = PartsImportConfirmation {
+        accept_updated_clients: false,
         replace_part: true, accept_other_source: true, accept_quality: true,
     };
     for (slot, org, qty, sum, next) in [(0, "СМУ16", 10, amount, 40), (1, "АВТО", 5, 60, 20)] {

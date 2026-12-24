@@ -8,6 +8,7 @@ const WORKSPACE: &str = "Личная";
 fn review() -> PartsImportReview {
     PartsImportReview {
         watch_layout: Default::default(),
+        requires_updated_clients: false,
         review_token: "a".repeat(128),
         revision: 1,
         source: PartsSource {
@@ -375,7 +376,7 @@ fn local_shared_folder_lock_repair_and_lost_publication_receipt() {
     let start = generation();
     let manual = preview();
     eprintln!("manual first: changed={}", manual.changed_count);
-    let confirm = PartsImportConfirmation {replace_part: false, accept_other_source: false, accept_quality: false};
+    let confirm = PartsImportConfirmation {replace_part: false, accept_other_source: false, accept_quality: false, accept_updated_clients: false};
     runtime.apply_parts_import(ws, path, &options, &id, &manual.review_token, &confirm).unwrap();
     assert_eq!(generation(), start + 1);
     let manual = preview();
@@ -490,6 +491,7 @@ fn automatic_review_rejects_all_warning_categories_replacements_and_unrelated_so
     assert!(eligible(&review(), "b"));
     for change in [
         (|r: &mut PartsImportReview| r.quality.issues = 1) as fn(&mut PartsImportReview),
+        |r| r.requires_updated_clients = true,
         |r| r.quality.invalid = 1,
         |r| r.quality.skipped = 1,
         |r| r.quality.omitted_rows = 1,

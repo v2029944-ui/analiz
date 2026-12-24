@@ -703,7 +703,7 @@ fn review9_multiline_work_in_prior_week_and_group_preserves_exact_text() {
     let (old, mut w) = origin(tmp.path());
     let db = old.storage.connect().unwrap();
     seed(&db, "mixed");
-    let work = "Сборка\nузла\t2";
+    let work = "Сборка\nузла\t2\\труба/Ø80";
     let encoded = serde_json::to_string(work).unwrap();
     db.execute("UPDATE kv SET json=replace(CAST(json AS TEXT),'\"Сборка • Ω\"',?1) WHERE name='settings'", [&encoded]).unwrap();
     db.execute("UPDATE reports SET json=CAST(replace(CAST(json AS TEXT),'\"Сборка • Ω\"',?1) AS BLOB) WHERE id='week'", [&encoded]).unwrap();
@@ -712,6 +712,10 @@ fn review9_multiline_work_in_prior_week_and_group_preserves_exact_text() {
     let n: i64 = w.db.query_row("SELECT count(*) FROM report_rows WHERE report_id='week' AND work=?1",
                                [work], |r| r.get(0)).unwrap();
     assert_eq!(n, 2);
+    let values: (String,String) = w.db.query_row(
+        "SELECT json_extract(json,'$.groups[0].works[0]'), json_extract(json,'$.catalog[0].work')
+         FROM kv WHERE name='settings'", [], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
+    assert_eq!(values, (work.to_owned(),work.to_owned()));
     assert!(records::source(work).is_err());
     compare(&input.db, &w.db);
 }

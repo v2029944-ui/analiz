@@ -51,6 +51,9 @@ impl ImportPreview {
                 .map_or(self.plan_hash.as_str(), |plan| plan.digest.as_str()),
         )
     }
+    pub fn shared_period_requires_update(&self, prepared: &PreparedImport<'_>, catalog_backslash: bool) -> bool {
+        self.shared_period && (prepared.period_work_has_backslash() || catalog_backslash)
+    }
     pub fn period_replacement_blocked(&self) -> bool {
         self.personal_period
             .as_ref()
@@ -70,6 +73,7 @@ pub struct ImportConfirmation {
     pub accept_cross_type: bool,
     pub replace_source: bool,
     pub accept_quality: bool,
+    pub accept_updated_clients: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ImportReceipt {
@@ -527,6 +531,9 @@ impl Storage {
         job: &ImportJob,
         progress: impl FnMut(ImportProgress),
     ) -> Result<ImportReceipt, String> {
+        if preview.shared_period_requires_update(prepared, false) && !confirmation.accept_updated_clients {
+            return Err("До записи обновите все компьютеры общей базы до Preview 13 или новее.".into());
+        }
         if preview.shared_period != self.parts_checkout {
             return Err("Import mode changed; preview again.".into());
         }

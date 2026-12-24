@@ -20,8 +20,8 @@ from windows_smoke import NativeConfirmations
 
 LEGACY = "2.0.0-preview.8"
 LEGACY_PIN = "b2af80495ddd561e7e935d121d549d55befb61deee2016c354e1feb903638463"
-PREVIOUS = "2.0.0-preview.11"
-PIN = "5bf22e1fb25882a712bab3aa9dda88f8ef40e143aac656604c947c8187325193"
+PREVIOUS = "2.0.0-preview.12"
+PIN = "f7a00f4f75a08369145517bf2a0f168829f0d05c571c194f33578b2836854b3a"
 REPO = "v2029944-ui/analiz"
 FILE = "Analiz-rabot-Preview-Windows-x64-setup.exe"
 
@@ -278,6 +278,82 @@ def main():
         share(exchange, False)
 
 
+def check_work_labels(root, selection, exe, version):
+    """On the disposable runner, open a stale cache against a newer writer.
+
+    Keep the main upgrade fixture intact, including its already active share.
+    The two launches use the very same ordinary installed application.
+    """
+    fixture_root = root / "analiz-work-label-fixture"
+    if version == PREVIOUS:
+        stage = subprocess.run(
+            ["cargo", "test", "--locked", "--manifest-path", "tauri/storage-core/Cargo.toml",
+             "--lib", "manual_work_labels_exact_in_wide_book_and_peer_cache"],
+            env=dict(os.environ, ANALIZ_UPGRADE_FIXTURE="work-labels", TMP=str(root), TEMP=str(root),
+                     CARGO_PROFILE_TEST_DEBUG="0", CARGO_INCREMENTAL="0"),
+            stdout=subprocess.PIPE, encoding="utf8", check=True, timeout=900,
+        )
+        assert "1 passed; 0 failed" in stage.stdout
+    workspace = selection.parent
+    assert workspace.name == "shared-runtime" and selection.is_file()
+    saved = workspace.with_name("saved-upgrade-workspace")
+    cache = fixture_root / "older/cache"
+    before = json.loads((cache / selection.name).read_text("utf8"))
+    newer = json.loads((fixture_root / "writer/cache" / selection.name).read_text("utf8"))
+    share_root = fixture_root / "empty"
+    assert Path(before["folder"]).samefile(share_root)
+    assert newer["highest_generation"] == before["highest_generation"] + 1
+    head = share_root / "analiz-generation-live.snapshot/store/analiz-generation-root.snapshot"
+    original = digest(head)
+    assert not saved.exists()
+    workspace.rename(saved)
+    try:
+        previous_cache = workspace.with_name("checked-labels-" + PREVIOUS)
+        if version == PREVIOUS:
+            # The marker binds the cache to the original profile. Let the
+            # installed desktop create its own against the earlier generation.
+            workspace.mkdir()
+            # Seed only the folder choice. A pinned digest requires the
+            # original local database, which this new profile doesn't have.
+            selection.write_text(json.dumps(dict(before, highest_generation=0,
+                                                 highest_digest=None)), "utf8")
+            later = fixture_root / "later"
+            share_root.rename(later)
+            try:
+                (fixture_root / "prior").rename(share_root)
+                close(launch(exe, version))
+                assert json.loads(selection.read_text("utf8")) == before
+                assert list(workspace.glob("shared-cache/*/local-parts-v9/reports.sqlite3"))
+            finally:
+                if share_root.exists():
+                    share_root.rename(fixture_root / "used-prior")
+                later.rename(share_root)
+        else:
+            previous_cache.rename(workspace)
+        close(launch(exe, version))
+        state = json.loads(selection.read_text("utf8"))
+        assert state["parts_checkout"] and Path(state["folder"]).samefile(share_root)
+        assert digest(head) == original
+        old = version == "2.0.0-preview.12"
+        reference = before if old else newer
+        assert state["highest_generation"] == reference["highest_generation"]
+        assert state["highest_digest"] == reference["highest_digest"]
+        (local,) = workspace.glob("shared-cache/*/local-parts-v9/reports.sqlite3")
+        with closing(sqlite3.connect(local.as_uri() + "?mode=ro", uri=True)) as db:
+            assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            assert db.execute("SELECT count(*) FROM state WHERE pending IS NULL").fetchone() == (1,)
+            rows = db.execute("SELECT work,amount FROM daily_report_part_rows ORDER BY day").fetchall()
+            expected = [(name, amount) for name in (r"Монтаж\демонтаж", "Монтаж/демонтаж")
+                        for amount in (21, 130)]
+            assert rows == ([] if old else expected), rows
+        print(f"Installed {version}: separate label fixture, rows={len(rows)}, "
+              f"generation={state['highest_generation']}, unchanged shared head", flush=True)
+    finally:
+        if workspace.exists():
+            workspace.rename(workspace.with_name("checked-labels-" + version))
+        saved.rename(workspace)
+
+
 def upgrade(root, db, revision, exe, dest, version, channel, previous):
     # Verify the original with Preview 8, then use the last published
     # installer to activate the share before upgrading to the candidate.
@@ -291,6 +367,8 @@ def upgrade(root, db, revision, exe, dest, version, channel, previous):
     assert original_hash != legacy_hash
     close(launch(exe, PREVIOUS))
     activated = verify_shared(shared, True)
+    check_work_labels(root, shared[0], exe, PREVIOUS)
+    assert activated == verify_shared(shared, True)
     verify(root, db, revision)
     if channel:
         channel_upgrade(launch(exe, PREVIOUS), db, version)
@@ -309,6 +387,8 @@ def upgrade(root, db, revision, exe, dest, version, channel, previous):
     assert first == activated, "The upgrade replaced the already active shared database"
     close(launch(exe, version))
     assert first == verify_shared(shared, True), "Repeated shared database migration"
+    check_work_labels(root, shared[0], exe, version)
+    assert first == verify_shared(shared, True)
     print("Ordinary desktop migrated A/B once, original + backup + 160/60 verified", flush=True)
     if not channel:
         repeat_installed(exe, version, shared, first)
