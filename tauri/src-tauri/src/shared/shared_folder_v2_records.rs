@@ -256,7 +256,7 @@ fn label(s:&str) -> Result<()> {
 }
 
 fn work_label(s: &str) -> Result<()> {
-    check_import_work(s)
+    stored_work(s, business_label)
 }
 
 fn business_label(s:&str) -> Result<()> {

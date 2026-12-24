@@ -141,6 +141,18 @@ fn safe_text(s: &str) -> Result<()> {
             .iter().any(|p| folded.contains(p)) && !s.starts_with('/'), "unsafe label")
 }
 
+// Old fragments don't carry a writer version. Keep both Preview 12
+// validation contracts for their original domain, including wrapped labels.
+// Only a literal backslash proves that this is outside that domain.
+fn stored_work(s: &str, previous: fn(&str) -> Result<()>) -> Result<()> {
+    if s.contains('\\') { return check_import_work(s); }
+    const BREAKS: [char; 3] = ['\r', '\n', '\t'];
+    if !s.contains(BREAKS) { return previous(s); }
+    labels::label(s)?;
+    check(!s.split(BREAKS).any(|line| line.trim_start().starts_with('/')), "unsafe label")?;
+    previous(&s.replace(BREAKS, " "))
+}
+
 // Work descriptions are typed data. The views below are only for inspection:
 // the original bytes (including whitespace and separator direction) are stored.
 fn work_path(line: &str) -> bool {
@@ -154,7 +166,7 @@ fn work_path(line: &str) -> bool {
     // Roots after a delimiter, embedded parent traversals and drive-relative
     // paths. A spaced separator in "монтаж / демонтаж" is punctuation.
     for token in line.split(|c: char| c.is_whitespace() || "\"'()[]{}<>,;=".contains(c)) {
-        if token.len() > 1 && token.starts_with('/')
+        if token.starts_with('/') && token[1..].contains('/')
             || token.starts_with("./") || token.starts_with("../") || token.starts_with("~/")
             || token.starts_with('%') && token.contains("%/")
             || token.starts_with('$') && token.contains('/')
@@ -234,7 +246,8 @@ pub(in crate::storage) fn check_import_work(work: &str) -> Result<()> {
     let view = lower.replace('\\', "/");
     check(!["://", "www.", "mailto:", "file:", "data:", "javascript:"]
         .iter().any(|p| view.contains(p)), "work-link")?;
-    check(!view.split(BREAKS).any(work_path)
+    check(!lower.split(BREAKS).any(|line| line.split_whitespace().any(|s| s.starts_with('\\') && s.len() > 1))
+        && !view.split(BREAKS).any(work_path)
         && ![".xls", ".csv", ".pdf", ".json", ".zip", ".txt", ".db", ".sqlite"]
             .iter().any(|p| view.contains(p)), "work-path")?;
     let credential = ["secret", "api-key", "apikey", "пароль", "токен"].iter().any(|key|
@@ -301,7 +314,7 @@ fn check_item(k: u64, item: &Item) -> Result<()> {
             let mut prior: Option<&Row> = None;
             for r in rows.values() {
                 if prior.is_none_or(|p| p.org != r.org) { safe_text(&r.org)?; }
-                if prior.is_none_or(|p| p.work != r.work) { check_import_work(&r.work)?; }
+                if prior.is_none_or(|p| p.work != r.work) { stored_work(&r.work, safe_text)?; }
                 prior = Some(r);
                 let row = r.view();
                 check(row.count.is_none_or(f64::is_finite) && row.amount.is_none_or(f64::is_finite)

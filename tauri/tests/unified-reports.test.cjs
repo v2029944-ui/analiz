@@ -1820,7 +1820,7 @@ async function directExcel({apply,preview,confirm,personal=false,period=false,se
  const ui=mount({chooseWideXlsx:async()=>'/fixture/day.xlsx',nativePartsImportSources:async()=>[a,b],
   nativePartsImportPreview:async()=>preview?preview(review):review,nativePartsImportApply:send,
   nativeLegacyImportPreview:async()=>({reviewToken:'a'.repeat(64),revision:1,reportCount:1,rowCount:2,
-   conflicts:{new_reports:1,replacements:0},quality:{},sampleReports:[],...periodPlan}),nativeLegacyImportApply:send,sharedSync:()=>{calls.sync++;}});
+   conflicts:{new_reports:1,replacements:0},quality:{},sampleReports:[],...periodPlan}),nativeLegacyImportApply:(_source,_options,_reviewToken,confirmation)=>send({confirmation}),sharedSync:()=>{calls.sync++;}});
  ui.window.sharedWorkspace={state,sync:()=>{calls.sync++;}};
  ui.window.confirm=message=>{calls.confirm++;return confirm?confirm(ui,message):true;};
  ui.UI.refresh=async()=>{calls.refresh++;ui.snapshot();};
@@ -2153,9 +2153,10 @@ test('K-039 import reads its committed generation before refreshing the view',as
 });
 
 test('work with backslash requires separate confirmation of updated shared clients before writing',async()=>{
- for(const answer of [false,true]){
+ for(const period of [false,true])for(const answer of [false,true]){
   const prompts=[];let sent;
   const x=await directExcel({
+   period,periodPlan:{requiresUpdatedClients:true},
    preview:r=>Object.assign(r,{requiresUpdatedClients:true}),
    confirm:(_,message)=>{prompts.push(message);return answer;},
    apply:(r,args)=>{sent=args;return {...r};}

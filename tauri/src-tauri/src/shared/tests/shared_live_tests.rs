@@ -464,18 +464,22 @@ fn review9_only_confirmed_replacement_of_period_reaches_peer() {
     let area = StageArea::open(root.path().join("stage")).unwrap();
     let source = root.path().join("period.xlsx");
     for kind in ["week", "month"] {
-        let apply = |n, allow| {
-            import_apply_tests::fixture(&source, n);
+        let apply = |n, allow, updated| {
+            if n == 3 {
+                import_apply_tests::named_fixture(&source, n, r"Монтаж\демонтаж");
+            } else {
+                import_apply_tests::named_fixture(&source, n, "Монтаж /демонтаж");
+            }
             let start = if kind == "week" { "2024-01-01" } else { "2024-02-01" };
             let input = import_apply_tests::prepared(&area, &source, kind, start);
             let token = writer.status().unwrap().workspace_token;
-            let attempt = kind.len() as u64 * 100 + n as u64 * 2 + u64::from(allow);
+            let attempt = kind.len() as u64 * 100 + n as u64 * 4 + 2 * u64::from(updated) + u64::from(allow);
             let attempt = format!("{attempt:032x}");
             let review = "f".repeat(64);
             let result = writer.execute_excel(Some(&token), Access::ManualPeriodWrite, &review, Some(&attempt), |store| {
                 let preview = store.preview_import(&input)?;
                 let result = store.apply_import(&input, &preview, ImportConfirmation {
-                    replace_exact: allow, ..Default::default()
+                    replace_exact: allow, accept_updated_clients: updated, ..Default::default()
                 }, &ImportJob::new(), |_| {})?;
                 Ok(result)
             });
@@ -486,11 +490,13 @@ fn review9_only_confirmed_replacement_of_period_reaches_peer() {
             }
             result
         };
-        assert_eq!(apply(2, false).unwrap().reports, 1);
+        assert_eq!(apply(2, false, false).unwrap().reports, 1);
         let before = reader.sync().unwrap().generation;
-        assert!(apply(3, false).unwrap_err().contains("explicit confirmation"));
+        assert!(apply(3, true, false).unwrap_err().contains("Preview 13"));
         assert_eq!(reader.sync().unwrap().generation, before);
-        assert_eq!(apply(3, true).unwrap().replaced, 1);
+        assert!(apply(3, false, true).unwrap_err().contains("explicit confirmation"));
+        assert_eq!(reader.sync().unwrap().generation, before);
+        assert_eq!(apply(3, true, true).unwrap().replaced, 1);
         let status = reader.sync().unwrap();
         assert_eq!(status.generation, Some(before.unwrap()+1));
         reader.execute(Some(&status.workspace_token), Access::Read, |store| {
@@ -500,6 +506,10 @@ fn review9_only_confirmed_replacement_of_period_reaches_peer() {
                  JOIN report_rows r ON d.id=r.report_id WHERE report_type=?1", [kind],
                 |row| Ok((row.get(0)?,row.get(1)?))).map_err(err)?;
             assert_eq!(totals, (1,3));
+            let work: String = db.query_row(
+                "SELECT r.work FROM reports d JOIN report_rows r ON d.id=r.report_id
+                 WHERE report_type=?1 ORDER BY row_index LIMIT 1", [kind], |row| row.get(0)).map_err(err)?;
+            assert_eq!(work, r"Монтаж\демонтаж 3");
             Ok(())
         }).unwrap();
     }

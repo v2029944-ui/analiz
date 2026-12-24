@@ -1368,6 +1368,7 @@ export interface NativeReportSample {
 }
 
 export interface NativeWideReview {
+  requiresUpdatedClients: boolean;
   reviewToken: string;
   sourceName: string;
   sourceHash: string;
@@ -1428,6 +1429,7 @@ export interface LegacyOptions {
 }
 
 export interface NativeWideConfirmation {
+  acceptUpdatedClients?: boolean;
   replaceExact: boolean;
   acceptCrossType: boolean;
   acceptQuality: boolean;

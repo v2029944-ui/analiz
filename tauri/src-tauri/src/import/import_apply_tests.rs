@@ -86,12 +86,15 @@ fn legacy_period_dates_preview_apply_preserve_dates_and_reject_changed_or_stale_
 }
 
 pub(super) fn fixture(path: &Path, rows: usize) {
+    named_fixture(path, rows, "Работа");
+}
+pub(super) fn named_fixture(path: &Path, rows: usize, name: &str) {
     let mut zip = ZipWriter::new(fs::File::create(path).unwrap());
     zip.start_file("xl/worksheets/sheet1.xml", SimpleFileOptions::default())
         .unwrap();
     write!(zip, "<worksheet><sheetData><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t>СМУ16</t></is></c><c r=\"B2\"><v>{rows}</v></c><c r=\"C2\"><v>{}</v></c></row>", rows * 2).unwrap();
     for n in 3..rows + 3 {
-        write!(zip, "<row r=\"{n}\"><c r=\"A{n}\" t=\"inlineStr\"><is><t>Работа {n}</t></is></c><c r=\"B{n}\"><v>1</v></c><c r=\"C{n}\"><v>2</v></c></row>").unwrap();
+        write!(zip, "<row r=\"{n}\"><c r=\"A{n}\" t=\"inlineStr\"><is><t>{name} {n}</t></is></c><c r=\"B{n}\"><v>1</v></c><c r=\"C{n}\"><v>2</v></c></row>").unwrap();
     }
     write!(zip, "</sheetData></worksheet>").unwrap();
     zip.finish().unwrap();

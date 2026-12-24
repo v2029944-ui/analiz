@@ -1116,7 +1116,7 @@ fn numeric_stage_matches_complete_rebuild_without_reindexing_other_source() {
 fn review9_multiline_work_round_trips_without_opening_private_fields() {
     let tmp = tempfile::tempdir().unwrap();
     let (_old, mut input, mut w, mut r) = prepare(tmp.path());
-    let text = "Монтаж\nоборудования\r\nсекция\t2";
+    let text = "Монтаж /демонтаж\nоборудования\r\nсекция\t2";
     apply(&mut input.db, DAY, 1, &["СМУ16"], &[value(text, Some(1.), Some(130.))], None, 72).unwrap();
     transfer(&mut input, &mut w, &mut r);
     for db in [&w.db, &r.db] {
@@ -1254,7 +1254,7 @@ fn returning_to_a_prior_sum_reuses_verified_pages_without_rewriting_them() {
 
 #[test]
 fn typed_work_punctuation_and_private_values_use_the_same_rules() {
-    for value in [r"private-work\2", "Монтаж/демонтаж", r"Узел\\секция//", r"М...02\Т.01",
+    for value in [r"private-work\2", "Монтаж/демонтаж", "Монтаж /демонтаж", r"Узел\\секция//", r"М...02\Т.01",
                   "  Узел 1\nØ80 × 1,5\tм² / смена  ", r"ГОСТ 12.0.1\А-01 (№ 3)"] {
         parts::check_import_work(value).unwrap();
     }
