@@ -17,16 +17,13 @@
       choice.hidden=true;
       list.replaceChildren();
     }
-    const choose = folder=>{
-      clear();
-      return ui.pick(folder,reply=>{
-        if (!reply) return;
-        ticket=reply.selection;
-        reply.files.forEach((name,i)=>list.append(el('option',{value:i},name)));
-        choice.hidden=false;
-        if (!reply.files.length) ui.warn('В выбранной папке нет книг XLSX.');
-      });
-    };
+    const choose = folder=>ui.pick(folder,clear,reply=>{
+      if (!reply) return;
+      ticket=reply.selection;
+      reply.files.forEach((name,i)=>list.append(el('option',{value:i},name)));
+      choice.hidden=false;
+      if (!reply.files.length) ui.warn('В выбранной папке нет книг XLSX.');
+    });
     list.onchange=reset;
     return {
       panel:box('md-card',box('md-actions',

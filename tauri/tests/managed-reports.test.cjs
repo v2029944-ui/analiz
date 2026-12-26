@@ -59,6 +59,28 @@ function registry() {
 }
 const copy=value=>JSON.parse(JSON.stringify(value));
 
+test('managed reports keep workbook columns when a new file request is blocked',()=>{
+  const nodes={};
+  const document={
+    getElementById:id=>nodes[id],
+    createElement:()=>({
+      set id(id){nodes[id]=this;},append(){},focus(){},
+      replaceChildren(){this.cleared=true;}
+    })
+  };
+  const window={managedProjection:{}};
+  for(const file of ['managed-elements','managed-excel']){
+    vm.runInNewContext(script(file),{window,document});
+  }
+  const pending=[];
+  const ui={show(){},pick:folder=>pending.push(folder)};
+  window.managedExcel.profile(ui,{name:'Вид',versions:[{fields:[]}]});
+  nodes.mdChoose.onclick();
+  nodes.mdFolder.onclick();
+  assert.deepEqual(pending,[false,true]);
+  for(const id of ['mdSheet','mdFile'])assert.ok(!nodes[id].cleared,id);
+});
+
 function refreshEditor() {
   const workspace={workspace_token:'one',mode:'personal',available:true,parts_only:true};
   const snapshot={preset_scope:'profile-a'};

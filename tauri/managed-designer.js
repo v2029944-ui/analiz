@@ -23,7 +23,10 @@
     body.inert = busy || !byId('mdUnsaved').hidden;
     actions.inert = body.inert || !!offline;
     byId('mdAcceptDraft').disabled = !!offline;
-    if (primary) byId('mdPrimary').disabled = !!offline;
+    for (const id of ['mdPrimary','mdChoose','mdFolder','mdInspect']) {
+      const control = byId(id);
+      if (control) control.disabled = !!offline;
+    }
   }
 
   function connection(value) {
@@ -118,8 +121,10 @@
     byId('mdTitle').focus({preventScroll:true});
   }
 
-  function pick(folder,accept) {
+  function pick(folder,clear,accept) {
     return run(async owner=>{
+      // A blocked picker must not discard the sheet or a manual mapping.
+      clear();
       const result = await owner.send({kind:'choose',stamp:owner.state.stamp,folder});
       if (owner !== context) return;
       grant = null;
