@@ -280,7 +280,12 @@ test('rule save feedback survives both pending and later watcher scans of the sa
   let confirm=0;
   const {panel,e,listing,edit}=await ruleForm({confirm:()=>++confirm===2,refreshFails:pending});
   const refresh=panel.window.nativeWorkspaceRefresh;
-  if(pending)panel.window.nativeWorkspaceRefresh=()=>{panel.onChanged();return refresh();};
+  const minimums=[];
+  panel.window.nativeWorkspaceRefresh=minimum=>{
+   minimums.push(minimum);
+   if(pending)panel.onChanged();
+   return refresh(minimum);
+  };
   await e.sourceRuleSave.events.click();
   assert.equal(e.sourceRuleYear.value,'2024');assert.equal(e.sourceRuleSave.disabled,false);
   assert.deepEqual(listing.rules,{});assert.equal(listing.revision,12);
@@ -291,6 +296,7 @@ test('rule save feedback survives both pending and later watcher scans of the sa
   const {type,format,year}=listing.rules['year.xlsx'];
   assert.deepEqual({type,format,year},{type:'day',format:'daily-wide',year:2024});
   assert.equal(listing.revision,13);
+  assert.deepEqual(minimums,[13]);
   panel.setListing({...listing,rules:{'year.xlsx':{year,start:'',type,format,sheet:''}}});
   panel.onChanged();
   await new Promise(resolve=>setImmediate(resolve));
@@ -341,6 +347,42 @@ test('rule save feedback requires the verified snapshot before and after the fir
   assert.equal(panel.calls.filter(x=>x.kind==='rule').length,1);
  }
  assert.deepEqual(failures,[]);
+});
+
+test('rule save rejects a changed workspace without waiting for a new file scan',async()=>{
+ const failed=[];
+ for(const phase of ['open','confirm','saved','unavailable','pending']){
+  const workspace={state:{workspace_token:'A',available:true,pending:false}};
+  const consent=deferredConsent();
+  const {panel,e,edit}=await ruleForm({workspace,confirm:()=>phase==='confirm'?consent.promise:true});
+  let wait;
+  if(phase==='confirm')wait=e.sourceRuleSave.events.click();
+  else if(phase!=='open'){
+   await e.sourceRuleSave.events.click();
+   assert.match(e.sourceRuleStatus.textContent,/Правило сохранено/);
+  }
+  if(phase==='unavailable')workspace.state.available=false;
+  else if(phase==='pending')workspace.state.pending=true;
+  else workspace.state.workspace_token='B';
+  panel.window.onFolderImportStatus();
+  if(!e.sourceRuleSave.disabled||/Правило сохранено/.test(e.sourceRuleStatus.textContent))failed.push(phase);
+  if(wait){consent.resolve(true);await wait;}
+  if(phase==='open')edit();
+  if(!e.sourceRuleSave.disabled)failed.push('reopened');
+  const writes=panel.calls.filter(x=>x.kind==='rule').length;
+  if(writes!==Number(phase!=='open'&&phase!=='confirm'))failed.push('writes '+phase);
+ }
+ assert.deepEqual(failed,[]);
+
+ const workspace={state:{workspace_token:'first'}};
+ const read=deferredConsent();
+ const panel=mount({workspace,waitForList:()=>read.promise,listing:{folder:'C:/Excel',revision:12,
+  files:[{name:'old.xlsx',nativeSignature:'old',tooLarge:false,size:50}],rules:{}}});
+ workspace.state.workspace_token='second';read.resolve();
+ await panel.window.nativeFolderReady;
+ assert.equal(panel.nodes.sourceFolderRows.children.length,0);
+ assert.equal(panel.nodes.sourceRuleSave.disabled,true);
+ assert.match(panel.nodes.sourceFolderStatus.textContent,/Активная база изменилась/);
 });
 
 test('rule save waits for asynchronous consent, writes once after acceptance, and reports dialog errors',async()=>{

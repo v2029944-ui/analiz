@@ -876,6 +876,7 @@
     ["reviewing a date range from the team applies only reviewed IDs to personal SQLite"],
     ["rule save feedback requires the verified snapshot before and after the first readback"],
     ["rule save feedback survives both pending and later watcher scans of the same binding"],
+    ["rule save rejects a changed workspace without waiting for a new file scan"],
     ["rule save waits for asynchronous consent, writes once after acceptance, and reports dialog errors"],
     ["same file name in a different folder cannot replace another source without permission"],
     ["same numeric revision in another workspace discards pending reads and never reuses the old source"],
