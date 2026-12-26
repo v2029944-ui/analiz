@@ -263,6 +263,86 @@ test('folder choice waits for asynchronous consent and denial never opens its pi
  const pending=x.nodes.sourceFolderChoose.events.click();assert.equal(x.calls.includes('choose'),false);assert.equal(x.nodes.sourceFolderChoose.disabled,true);
  await x.nodes.sourceFolderChoose.events.click();answer.resolve(false);await pending;assert.equal(x.calls.includes('choose'),false);assert.equal(x.nodes.sourceFolderChoose.disabled,false);
 });
+async function ruleForm(options={}){
+ const file={name:'year.xlsx',size:217,nativeSignature:'v1',tooLarge:false};
+ const listing={folder:'C:/Excel',revision:12,files:[file],rules:{}};
+ const panel=mount({listing,...options});
+ await panel.window.nativeFolderReady;
+ const e=panel.nodes,edit=()=>e.sourceFolderRows.children[0].children[3].children[1].events.click();
+ edit();
+ e.sourceRuleType.value='day';e.sourceRuleFormat.value='period-pairs';e.sourceRuleFormat.events.change();
+ e.sourceRuleYear.value='2024';
+ return {panel,e,listing,edit};
+}
+
+test('rule save feedback survives both pending and later watcher scans of the same binding',async()=>{
+ for(const pending of [false,true]){
+  let confirm=0;
+  const {panel,e,listing,edit}=await ruleForm({confirm:()=>++confirm===2,refreshFails:pending});
+  const refresh=panel.window.nativeWorkspaceRefresh;
+  if(pending)panel.window.nativeWorkspaceRefresh=()=>{panel.onChanged();return refresh();};
+  await e.sourceRuleSave.events.click();
+  assert.equal(e.sourceRuleYear.value,'2024');assert.equal(e.sourceRuleSave.disabled,false);
+  assert.deepEqual(listing.rules,{});assert.equal(listing.revision,12);
+  await e.sourceRuleSave.events.click();
+  await new Promise(resolve=>setImmediate(resolve));
+  const message=pending?/Правило сохранено.*Нажмите «Обновить данные»/:/Правило сохранено.*Данные SQLite обновлены/;
+  assert.match(e.sourceRuleStatus.textContent,message);
+  const {type,format,year}=listing.rules['year.xlsx'];
+  assert.deepEqual({type,format,year},{type:'day',format:'daily-wide',year:2024});
+  assert.equal(listing.revision,13);
+  panel.setListing({...listing,rules:{'year.xlsx':{year,start:'',type,format,sheet:''}}});
+  panel.onChanged();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(e.sourceRuleStatus.textContent,message);
+  assert.equal(e.sourceRuleStatus.className,pending?'status error':'status muted');
+  assert.equal(e.sourceRuleSave.disabled,true);
+  assert.equal(panel.calls.filter(x=>x==='list').length,pending?4:3);
+  assert.equal(panel.calls.filter(x=>x.kind==='rule').length,1);
+  edit();assert.doesNotMatch(e.sourceRuleStatus.textContent,/Правило сохранено/);
+  await panel.window.unifiedReports.refreshFolder();
+  assert.doesNotMatch(e.sourceRuleStatus.textContent,/Правило сохранено/);
+ }
+});
+
+test('rule save feedback requires the verified snapshot before and after the first readback',async()=>{
+ const changes={
+  workspace:(s,w)=>{w.state.workspace_token='other';},
+  folder:s=>{s.folder='C:/Other';},
+  revision:s=>{s.revision++;},
+  missing:s=>{s.files=[];},
+  signature:s=>{s.files[0].nativeSignature='v2';},
+  inaccessible:s=>{s.files[0].tooLarge=true;},
+  unbound:s=>{s.rules={};},
+  changed:s=>{s.rules['year.xlsx'].year=2025;},
+  advanced:s=>{s.rules['year.xlsx'].sheets=['Other'];},
+  invalid:s=>{s.files=null;}
+ };
+ const failures=[];
+ for(const [label,change] of Object.entries(changes))for(const early of [true,false]){
+  const workspace={state:{workspace_token:'original'}};
+  const {panel,e,listing}=await ruleForm({workspace});
+  let original;
+  panel.window.nativeWorkspaceRefresh=async()=>{
+   original=structuredClone(listing);
+   if(early)change(listing,workspace);
+   return true;
+  };
+  await e.sourceRuleSave.events.click();
+  if(!early){
+   assert.match(e.sourceRuleStatus.textContent,/Правило сохранено/);
+   change(listing,workspace);await panel.window.unifiedReports.refreshFolder();
+  }
+  if(/Правило сохранено/.test(e.sourceRuleStatus.textContent))failures.push([label,early?'first':'later']);
+  workspace.state.workspace_token='original';panel.setListing(original);
+  await panel.window.unifiedReports.refreshFolder();
+  assert.doesNotMatch(e.sourceRuleStatus.textContent,/Правило сохранено/);
+  assert.equal(e.sourceRuleSave.disabled,true);
+  assert.equal(panel.calls.filter(x=>x.kind==='rule').length,1);
+ }
+ assert.deepEqual(failures,[]);
+});
+
 test('rule save waits for asynchronous consent, writes once after acceptance, and reports dialog errors',async()=>{
  const listing={folder:'C:/Excel',revision:12,files:[{name:'report.xlsx',nativeSignature:'sig',size:1,tooLarge:false}],rules:{}};
  const answer=deferredConsent(),x=mount({listing,confirm:()=>answer.promise});await x.window.nativeFolderReady;

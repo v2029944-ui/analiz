@@ -29,7 +29,8 @@ const make=(tag,value)=>{
   if(value!==undefined)node.textContent=String(value);
   return node;
 };
-let folder=null,revision=null,selected=null;
+let folder=null,revision=null,selected=null,lastSave=null;
+const workspace=()=>window.sharedWorkspace?.state?.workspace_token;
 let busy=false,pending=false,changing=false,closed=false;
 const report=(message,error=false)=>{
   status.textContent=message;
@@ -50,7 +51,19 @@ function lock(){
   fields.year.disabled=!enabled||!['daily-wide','period-pairs'].includes(fields.format.value);
   fields.save.disabled=!enabled;
 }
-function invalidate(message='Выберите файл из списка, чтобы настроить правило.'){
+// A poll may observe our own write after the explicit refresh. Keep only
+// its feedback, never an editable selection or authority to write again.
+function matchesSave(){
+  if(!lastSave||lastSave.workspace!==workspace()||lastSave.folder!==folder||
+     lastSave.revision!==revision||!Object.hasOwn(listedRules,lastSave.name))return false;
+  const rule=listedRules[lastSave.name],expected=lastSave.rule;
+  return rule&&Object.keys(rule).length===Object.keys(expected).length&&
+    Object.keys(expected).every(key=>rule[key]===expected[key])&&
+    listedFiles.some(file=>file.name===lastSave.name&&file.nativeSignature===lastSave.signature&&
+      !(file.nativeTooLarge??file.tooLarge));
+}
+function invalidate(message='Выберите файл из списка, чтобы настроить правило.',keepSave=false){
+  if(!keepSave)lastSave=null;
   selected=null;
   fields.file.textContent='Файл не выбран.';
   fields.format.value='legacy';
@@ -58,11 +71,14 @@ function invalidate(message='Выберите файл из списка, что
   fields.start.value='';
   fields.sheet.value='';
   fields.year.value='';
-  ruleMessage(message);
+  if(lastSave)ruleMessage(lastSave.reloaded?'Правило сохранено. Данные SQLite обновлены.':
+    'Правило сохранено. Нажмите «Обновить данные», чтобы обновить ревизию SQLite.',!lastSave.reloaded);
+  else ruleMessage(message);
   lock();
 }
 function openEditor(file,rule){
   if(busy||changing)return;
+  lastSave=null;
   const editor=$('sourceRuleEditor');
   if(editor){editor.open=true;editor.querySelector('summary')?.focus();}
   if(!file.nativeSignature||(file.nativeTooLarge??file.tooLarge)){
@@ -188,11 +204,11 @@ async function load(){
       throw Error('Некорректный снимок источников SQLite.');
     const sameFolder=folder===result.folder;
     folder=result.folder;revision=result.revision;
-    invalidate('Список обновлён. Выберите файл для настройки правила.');
     const files=result.files;
     location.textContent=folder?'Выбрана папка: '+displayFolder(folder):'Папка Excel ещё не выбрана.';
     listedFiles=files;listedRules=result.rules&&typeof result.rules==='object'?result.rules:{};
     pageIndex=sameFolder?Math.min(pageIndex,Math.max(0,Math.ceil(files.length/maxVisible)-1)):0;renderFiles();
+    invalidate('Список обновлён. Выберите файл для настройки правила.',matchesSave());
     void window.nativeFolderAutoImport?.updateSnapshot(result);
     report(folder?'Папка проверена. Найдено XLSX: '+files.length.toLocaleString('ru-RU'):
       'Выберите папку Excel. Импорт отчётов выполняется отдельно с проверкой.');
@@ -218,26 +234,23 @@ fields.save.addEventListener('click',async()=>{
   if(busy||changing||!selected)return;
   let rule;
   try{rule=makeRule();}catch(error){ruleMessage(String(error.message),true);return;}
-  const choice={...selected};
+  const choice={...selected,workspace:workspace(),rule:{...rule}};
   changing=true;lock();
-  let saved=false,reloaded=true,error=null,attempted=false;
+  let reloaded=false,error=null,attempted=false;
   try{
     if(!await window.confirm('Сохранить правило для «'+choice.name+'»? '+ruleEffect())||closed)return;
     attempted=true;
     if(typeof api.nativeSetRuleChecked!=='function')throw Error('Проверяемое сохранение правил недоступно.');
-    await api.nativeSetRuleChecked(choice.name,rule,choice.revision,choice.folder,choice.signature);
-    saved=true;
-    reloaded=false;
+    const committed=await api.nativeSetRuleChecked(choice.name,rule,choice.revision,choice.folder,choice.signature);
     try{
       if(typeof window.nativeWorkspaceRefresh==='function')
         reloaded=await window.nativeWorkspaceRefresh()===true;
     }catch{/* The rule was committed; the UI snapshot needs a manual refresh. */}
+    lastSave={...choice,revision:committed,reloaded};
   }catch(exception){error=exception;}
   finally{
     changing=false;lock();if(attempted||error||pending)await load();
-    if(saved)ruleMessage(reloaded?'Правило сохранено. Данные SQLite обновлены.':
-      'Правило сохранено. Нажмите «Обновить данные», чтобы обновить ревизию SQLite.',!reloaded);
-    else if(error)ruleMessage('Правило не сохранено: '+String(error?.message||error)+'. Обновите список файлов.',true);
+    if(error)ruleMessage('Правило не сохранено: '+String(error?.message||error)+'. Обновите список файлов.',true);
   }
 });
 choose.addEventListener('click',async()=>{
