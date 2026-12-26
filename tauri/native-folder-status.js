@@ -29,7 +29,13 @@ const make=(tag,value)=>{
   if(value!==undefined)node.textContent=String(value);
   return node;
 };
-let folder=null,revision=null,selected=null;
+let folder=null,revision=null,listedWorkspace,selected=null,lastSave=null;
+const workspace=()=>window.sharedWorkspace?.state?.workspace_token;
+const currentWorkspace=token=>{
+  const state=window.sharedWorkspace?.state;
+  return token===state?.workspace_token&&state?.available!==false&&!state?.pending;
+};
+const changedWorkspace='Активная база изменилась или недоступна. Обновите список файлов.';
 let busy=false,pending=false,changing=false,closed=false;
 const report=(message,error=false)=>{
   status.textContent=message;
@@ -50,7 +56,19 @@ function lock(){
   fields.year.disabled=!enabled||!['daily-wide','period-pairs'].includes(fields.format.value);
   fields.save.disabled=!enabled;
 }
-function invalidate(message='Выберите файл из списка, чтобы настроить правило.'){
+// A poll may observe our own write after the explicit refresh. Keep only
+// its feedback, never an editable selection or authority to write again.
+function matchesSave(){
+  if(!lastSave||!currentWorkspace(lastSave.workspace)||lastSave.folder!==folder||
+     lastSave.revision!==revision||!Object.hasOwn(listedRules,lastSave.name))return false;
+  const rule=listedRules[lastSave.name],expected=lastSave.rule;
+  return rule&&Object.keys(rule).length===Object.keys(expected).length&&
+    Object.keys(expected).every(key=>rule[key]===expected[key])&&
+    listedFiles.some(file=>file.name===lastSave.name&&file.nativeSignature===lastSave.signature&&
+      !(file.nativeTooLarge??file.tooLarge));
+}
+function invalidate(message='Выберите файл из списка, чтобы настроить правило.',keepSave=false){
+  if(!keepSave)lastSave=null;
   selected=null;
   fields.file.textContent='Файл не выбран.';
   fields.format.value='legacy';
@@ -58,11 +76,15 @@ function invalidate(message='Выберите файл из списка, что
   fields.start.value='';
   fields.sheet.value='';
   fields.year.value='';
-  ruleMessage(message);
+  if(lastSave)ruleMessage(lastSave.reloaded?'Правило сохранено. Данные SQLite обновлены.':
+    'Правило сохранено. Нажмите «Обновить данные», чтобы обновить ревизию SQLite.',!lastSave.reloaded);
+  else ruleMessage(message);
   lock();
 }
 function openEditor(file,rule){
   if(busy||changing)return;
+  if(!currentWorkspace(listedWorkspace)){invalidate(changedWorkspace);return;}
+  lastSave=null;
   const editor=$('sourceRuleEditor');
   if(editor){editor.open=true;editor.querySelector('summary')?.focus();}
   if(!file.nativeSignature||(file.nativeTooLarge??file.tooLarge)){
@@ -77,7 +99,7 @@ function openEditor(file,rule){
     ruleMessage('Этот файл использует расширенную настройку листов и столбцов. Откройте файл для проверки в разделе «Загрузка отчётов», измените настройки и нажмите «Запомнить настройки файла для автоимпорта».',true);
     return;
   }
-  selected={name:file.name,signature:file.nativeSignature,folder,revision};
+  selected={name:file.name,signature:file.nativeSignature,folder,revision,workspace:listedWorkspace};
   fields.file.textContent='Файл: '+file.name;
   fields.format.value=rule?.format==='daily-wide'?'period-pairs':['auto','legacy','period-pairs'].includes(rule?.format)?rule.format:'legacy';
   fields.type.value=['day','week','month'].includes(rule?.type)?rule.type:'week';
@@ -181,18 +203,20 @@ async function load(){
   if(busy||changing){pending=true;return;}
   busy=true;lock();
   try{
+    const token=workspace();
     const result=await api.list();
+    if(!currentWorkspace(token??workspace()))throw Error(changedWorkspace);
     if(!result||!Array.isArray(result.files)||
        (result.folder!==null&&typeof result.folder!=='string')||
        !Number.isSafeInteger(result.revision)||result.revision<0)
       throw Error('Некорректный снимок источников SQLite.');
     const sameFolder=folder===result.folder;
-    folder=result.folder;revision=result.revision;
-    invalidate('Список обновлён. Выберите файл для настройки правила.');
+    folder=result.folder;revision=result.revision;listedWorkspace=workspace();
     const files=result.files;
     location.textContent=folder?'Выбрана папка: '+displayFolder(folder):'Папка Excel ещё не выбрана.';
     listedFiles=files;listedRules=result.rules&&typeof result.rules==='object'?result.rules:{};
     pageIndex=sameFolder?Math.min(pageIndex,Math.max(0,Math.ceil(files.length/maxVisible)-1)):0;renderFiles();
+    invalidate('Список обновлён. Выберите файл для настройки правила.',matchesSave());
     void window.nativeFolderAutoImport?.updateSnapshot(result);
     report(folder?'Папка проверена. Найдено XLSX: '+files.length.toLocaleString('ru-RU'):
       'Выберите папку Excel. Импорт отчётов выполняется отдельно с проверкой.');
@@ -218,26 +242,24 @@ fields.save.addEventListener('click',async()=>{
   if(busy||changing||!selected)return;
   let rule;
   try{rule=makeRule();}catch(error){ruleMessage(String(error.message),true);return;}
-  const choice={...selected};
+  const choice={...selected,rule:{...rule}};
   changing=true;lock();
-  let saved=false,reloaded=true,error=null,attempted=false;
+  let reloaded=false,error=null,attempted=false;
   try{
     if(!await window.confirm('Сохранить правило для «'+choice.name+'»? '+ruleEffect())||closed)return;
+    if(!selected||!currentWorkspace(choice.workspace)){invalidate(changedWorkspace);return;}
     attempted=true;
     if(typeof api.nativeSetRuleChecked!=='function')throw Error('Проверяемое сохранение правил недоступно.');
-    await api.nativeSetRuleChecked(choice.name,rule,choice.revision,choice.folder,choice.signature);
-    saved=true;
-    reloaded=false;
+    const committed=await api.nativeSetRuleChecked(choice.name,rule,choice.revision,choice.folder,choice.signature);
     try{
       if(typeof window.nativeWorkspaceRefresh==='function')
-        reloaded=await window.nativeWorkspaceRefresh()===true;
+        reloaded=await window.nativeWorkspaceRefresh(committed)===true;
     }catch{/* The rule was committed; the UI snapshot needs a manual refresh. */}
+    lastSave={...choice,revision:committed,reloaded};
   }catch(exception){error=exception;}
   finally{
     changing=false;lock();if(attempted||error||pending)await load();
-    if(saved)ruleMessage(reloaded?'Правило сохранено. Данные SQLite обновлены.':
-      'Правило сохранено. Нажмите «Обновить данные», чтобы обновить ревизию SQLite.',!reloaded);
-    else if(error)ruleMessage('Правило не сохранено: '+String(error?.message||error)+'. Обновите список файлов.',true);
+    if(error)ruleMessage('Правило не сохранено: '+String(error?.message||error)+'. Обновите список файлов.',true);
   }
 });
 choose.addEventListener('click',async()=>{
@@ -285,7 +307,10 @@ function syncWatching(){
   },{reconcileInitial:partsOnly()});
   stopWatching=typeof stop==='function'?stop:()=>{};
 }
-window.addEventListener?.('native-folder-import-status',()=>{refreshImportStatus();syncWatching();});
+window.addEventListener?.('native-folder-import-status',()=>{
+  if((selected||lastSave)&&!currentWorkspace(listedWorkspace))invalidate(changedWorkspace);
+  refreshImportStatus();syncWatching();
+});
 window.addEventListener?.('pagehide',()=>{closed=true;syncWatching();},{once:true});
 syncWatching();
 invalidate();
