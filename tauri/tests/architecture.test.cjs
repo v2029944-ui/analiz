@@ -11,21 +11,25 @@ const map = read('docs/ARCHITECTURE.md');
 test('Preview map follows the loaded scripts, IPC and native handlers', () => {
   const bridge = read('tauri/bridge.js');
   const main = read('tauri/src-tauri/src/main.rs');
-  for (const name of ['bridge', 'unified-reports', 'analysis-summary', 'period-dynamics', 'unified-analytics']) {
+  for (const name of ['bridge', 'unified-reports', 'analysis-summary', 'period-dynamics', 'unified-analytics',
+    'report-picker', 'report-presets', 'managed-reports']) {
     assert.ok(desktopScripts.includes(name), name);
     assert.ok(map.includes(name + '.js'), name);
   }
   const commands = [...new Set(map.match(/\bnative_[a-z_]+\b(?!\.rs)/g))];
   for (const required of ['native_import_sheets', 'native_parts_import_apply', 'native_parts_import_outcome',
-    'native_daily_analysis_summary',
+    'native_settings_bootstrap', 'native_managed_report', 'native_daily_analysis_summary',
     'native_daily_analysis_trends', 'native_analysis_work_timelines']) {
     assert.ok(commands.includes(required), required);
   }
   for (const command of commands) {
     assert.ok(bridge.includes("'" + command + "'"), command);
     assert.match(main, new RegExp('\\b' + command + '\\s*,'));
-    const file = command === 'native_import_sheets' || command.startsWith('native_parts_') ? 'import/mod' : 'native_analysis_queries';
-    assert.ok(read('tauri/src-tauri/src/commands/' + file + '.rs').includes('fn ' + command + '('), command);
+    let file = 'commands/native_analysis_queries';
+    if (command === 'native_settings_bootstrap') file = 'main';
+    else if (command === 'native_managed_report') file = 'commands/personal/managed_reports';
+    else if (command === 'native_import_sheets' || command.startsWith('native_parts_')) file = 'commands/import/mod';
+    assert.ok(read('tauri/src-tauri/src/' + file + '.rs').includes('fn ' + command + '('), command);
   }
 });
 
