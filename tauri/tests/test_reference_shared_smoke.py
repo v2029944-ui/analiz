@@ -77,11 +77,17 @@ class WebViewShutdownTests(unittest.TestCase):
         )
         root = client.env["ANALIZ_SMOKE_DATA_ROOT"]
         profile = client.env["WEBVIEW2_USER_DATA_FOLDER"]
+
+        def mark_started(reports, *, shared):
+            # start records this boundary before the user chooses a report.
+            client.started_at = 10.125
+
         with (
-            patch.object(client, "start") as start,
+            patch.object(smb.time, "monotonic", return_value=10.0),
+            patch.object(client, "start", side_effect=mark_started) as start,
             patch.object(client, "stop") as stop,
         ):
-            client.restart(366, 9234)
+            self.assertEqual(client.restart(366, 9234), 125.0)
         stop.assert_called_once()
         start.assert_called_once_with(366, shared=True)
         self.assertEqual(client.env["ANALIZ_SMOKE_DATA_ROOT"], root)

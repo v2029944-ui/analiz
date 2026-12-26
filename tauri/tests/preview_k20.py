@@ -204,10 +204,11 @@ def check_installed(page, root, org, source_id):
     assert state["reports"] == 3, state
     revision = state["revision"]
     _check_ranking(page, revision, org, source_id)
-    select_standard_report(page)
+    # The manual update check dismissed the picker without selecting a report.
     page.locator("#sharedHeader .main-nav").get_by_role(
         "button", name="Сводка", exact=True
     ).click()
+    select_standard_report(page)
     wait_for_app_state(page, f"window.referenceFilters?.scope?.revision === {revision}", "K20")
     page.evaluate("""async ([org, day]) => {
         await referenceFilters.setOrganizations([org]);

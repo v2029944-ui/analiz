@@ -1363,6 +1363,11 @@ def _import_daily_parts(client, first, second, native_select):
         names.locator("button").nth(index).click()
         wait_for_renamed_sources(page, before_rename, renamed)
 
+    # The last rename replaced the checkout. Re-select the report before B.
+    assert page.evaluate("window.reportPicker.active === null")
+    open_summary(page, day_on_select=FIRST_DAY)
+    expect_amount(page, "100,00")
+
     import_book(
         client,
         path_b,
