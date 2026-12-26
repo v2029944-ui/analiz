@@ -181,6 +181,53 @@ test('managed reports show percentage points separately and never average ratios
   assert.throws(()=>difference(1e308,-1e308,2),/диапазон/);
 });
 
+test('managed reports round signed comparison differences only after comparing unrounded ratios',()=>{
+  const window={};
+  for(const file of ['managed-elements','managed-projection'])vm.runInNewContext(script(file),{window});
+  const {build,difference}=window.managedProjection;
+  const divisions=['Север','Восток','Юг','Запад'].map((name,id)=>({id,name}));
+  const fields=['Выпущено','Время'].map((name,i)=>({name,digits:0,unit:i?'ч':'шт'}));
+  const spec={fields,result:'Темп',unit:'шт/ч',digits:2,formula:{op:'ratio',numerator:0,denominator:1,factor:'1'}};
+  const view={versions:[spec],name:'Темп',classic:false};
+  const item={sources:{kind:'all'},blocks:['comparison'],definition:1,sort:'default',metric:'result'};
+  function snapshot(date,values,total){
+    const metrics=([a,b],rows=b?1:0)=>({sums:[a,b],result:b?a/b:null,rows,known:[rows,rows]});
+    return {period:{first:date,last:date},documents:1,days:1,stamp:{revision:31},partial:[],excluded_versions:[],
+      divisions:values.map((pair,id)=>({id,metrics:metrics(pair)})),total:metrics(total,3)};
+  }
+  const current=snapshot('2026-01-02',[[201,200],[3,2000],[0,1],[null,null]],[204,2201]);
+  const prior=snapshot('2026-01-01',[[200,200],[2,2000],[0,1],[null,null]],[202,2201]);
+  const compare=(summary,baseline)=>copy(build({divisions,sources:[]},view,item,{summary,baseline}).blocks[0]);
+  const forward=compare(current,prior);
+  assert.deepEqual(forward.rows,[
+    ['Север','1,01','1,00','0,01','0,50'],
+    ['Восток','0,00','0,00','0,00','50,00'],
+    ['Юг','0,00','0,00','0,00','—'],
+    ['Запад','—','—','—','—']
+  ]);
+  assert.deepEqual(forward.footer,['Итого','0,09','0,09','0,00','0,99']);
+  assert.deepEqual(compare(prior,current).rows[0].slice(3),['-0,01','-0,50']);
+  // 211/2200 - 1/11 = 11/2200. Subtracting even the decimal strings of the two results loses the tie.
+  const single=(date,n,d)=>snapshot(date,[[n,d],[0,1],[0,1],[null,null]],[n,d+2]);
+  const next=single('2026-01-02',211,2200), old=single('2026-01-01',1,11);
+  assert.deepEqual(compare(next,old).rows[0].slice(3),['0,01','5,50']);
+  // Extra non-paired quantities cannot change the classic comparison.
+  view.classic=true;
+  for (const data of [next,old]) {
+    for (const m of [...data.divisions.map(row=>row.metrics),data.total]) {
+      [m.paired_sum,m.paired_quantity]=m.sums;
+      if (m.rows) m.sums[1]+=100;
+    }
+  }
+  assert.deepEqual(compare(next,old).rows[0].slice(3),['0,01','5,50']);
+  assert.deepEqual(copy(difference(50.005,50,2,[10001,20000,100],[1,2,100])),['0,01','0,01']);
+  assert.equal(difference(0.99995,1,2)[1],'-0,01');
+  assert.equal(difference(1.0049999999999997,1,2)[0],'0,00');
+  assert.equal(difference(1.0050000000000001,1,2)[0],'0,01');
+  assert.deepEqual(copy(difference(9.996,9.994,2)),['0,00','0,02']);
+  assert.deepEqual(copy(difference(1.5e-7,1e-7,8)),['0,00000005','50,00']);
+});
+
 function outputTools(){
   const controls = {};
   const el = (_,attrs={}) => {

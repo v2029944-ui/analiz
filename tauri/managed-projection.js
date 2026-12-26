@@ -6,14 +6,42 @@
   const missing = '—';
   const indices = (headers, start = 1) => headers.map((_,i)=>i).slice(start);
 
-  function difference(current, base, digits) {
+  // Use the decimal operands from the same IPC snapshot. A binary64 subtraction
+  // can lose an exact half at the requested precision (201/200 - 1).
+  function fraction(value) {
+    const [mantissa,exponent='0'] = String(value).split('e');
+    const [whole,tail=''] = mantissa.split('.');
+    const units = BigInt(whole+tail);
+    const scale = tail.length - Number(exponent);
+    return scale < 0 ? [units * 10n ** BigInt(-scale),1n] : [units,10n ** BigInt(scale)];
+  }
+
+  function operand(value, ratio) {
+    if (!ratio) return fraction(value);
+    // Preserve the ratio of the native sums even for repeating decimals.
+    const [[n,p],[d,q],[factor,r]] = ratio.map(fraction);
+    if (d <= 0n || factor <= 0n) throw Error('Недопустимые значения для сравнения.');
+    return [n*q*factor,p*d*r];
+  }
+
+  function rounded(n,d,digits) {
+    const scale = 10n ** BigInt(digits);
+    // Round the magnitude once, with ties away from zero.
+    const magnitude = ((n < 0n ? -n : n)*scale + d/2n)/d;
+    const suffix = digits ? ','+String(magnitude%scale).padStart(digits,'0') : '';
+    return (n < 0n ? '-' : '')+number(magnitude/scale,0)+suffix;
+  }
+
+  function difference(current, base, digits, currentRatio, baseRatio) {
     if (current == null || base == null) return [missing,missing];
     const change = current - base;
     const relative = base > 0 ? change / base * 100 : null;
     if (!Number.isFinite(change) || relative != null && !Number.isFinite(relative)) {
       throw Error('Изменение показателя вне допустимого диапазона.');
     }
-    return [number(change,digits),number(relative,2)];
+    const [a,p] = operand(current,currentRatio), [b,q] = operand(base,baseRatio);
+    const delta = a*q-b*p;
+    return [rounded(delta,p*q,digits),b > 0n ? rounded(100n*delta,p*b,2) : missing];
   }
 
   function notices(data, spec, classic) {
@@ -92,9 +120,16 @@
       if (kind === 'comparison') {
         const previous = new Map(baseline?.divisions.map(r=>[r.id,r.metrics])||[]);
         const baseLabel = baseline ? period(baseline.period) : 'период не определён';
+        const ratio = m=>{
+          if (!m || item.metric !== 'result') return null;
+          if (view.classic) return [m.paired_sum,m.paired_quantity,1];
+          const f = spec.formula;
+          return f.op === 'ratio' ? [m.sums[f.numerator],m.sums[f.denominator],Number(f.factor)] : null;
+        };
         const pair = (name,m,prior)=>{
           const value = metric(m), old = prior ? metric(prior) : null;
-          return [name,number(value,field.digits),number(old,field.digits),...difference(value,old,field.digits)];
+          return [name,number(value,field.digits),number(old,field.digits),
+            ...difference(value,old,field.digits,ratio(m),ratio(prior))];
         };
         const note = baseline ? notices(baseline,spec,view.classic)
           .map(text=>text.startsWith('Нет целых документов')?'За базовый период нет полных документов.':'За базовый период — '+text)

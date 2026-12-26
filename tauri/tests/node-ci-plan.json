@@ -647,6 +647,7 @@
     ["managed reports order variants within one view without moving another view or cloning facts"],
     ["managed reports preserve old settings and pin optional analytics to one selection"],
     ["managed reports reject stale writes, forged grants and unknown definitions without data loss"],
+    ["managed reports round signed comparison differences only after comparing unrounded ratios"],
     ["managed reports route typed requests through the selected workspace and track writes"],
     ["managed reports show percentage points separately and never average ratios"],
     ["management bridge tracks revision-checked settings reads and writes"],
