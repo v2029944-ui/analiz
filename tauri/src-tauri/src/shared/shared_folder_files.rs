@@ -1,7 +1,7 @@
 //! Atomic publication of the policy, history and checkpoint in the shared folder.
 use super::*;
 
-pub(super) fn sync_directory(folder: &Path) -> Result<(), String> {
+pub(in crate::storage) fn sync_directory(folder: &Path) -> Result<(), String> {
     #[cfg(unix)]
     File::open(folder)
         .and_then(|file| file.sync_all())
@@ -11,7 +11,7 @@ pub(super) fn sync_directory(folder: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn publish_file(temporary: NamedTempFile, target: &Path) -> Result<(), String> {
+pub(in crate::storage) fn publish_file(temporary: NamedTempFile, target: &Path) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         temporary.persist(target).map_err(err)?;

@@ -1370,6 +1370,12 @@ fn check_wide_titles(first: &str, second: &str) {
     let preview = || writer.preview_parts_import(&token, file, &options, source);
     let review = preview().unwrap();
     assert!(review.requires_updated_clients, "old readers may reject this spelling");
+    // Reading the picker metadata never authorizes the pending publication.
+    let menu = writer.execute(Some(&token), Access::Read, Storage::prepare_management_bootstrap).unwrap();
+    #[cfg(windows)]
+    assert!(menu.preset_scope.is_some());
+    assert_eq!(writer.status().unwrap().generation, Some(initial));
+    assert_eq!(menu.revision, writer.execute(Some(&token), Access::Read, Storage::revision).unwrap());
     let mut flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true };
     assert!(writer.apply_parts_import(&token, file, &options, source, &review.review_token, &flags).is_err());
     assert_eq!(writer.status().unwrap().generation, Some(initial));
@@ -1557,6 +1563,7 @@ fn work_titles_all_punctuation_in_one_daily_workbook_matches_both_clients() {
     let book = home.path().join("punctuation.xlsx");
     let mut names = parts_tests::punctuation_samples();
     names.extend([
+        "Работа / осмотр // узла\nсоединение/замена",
         "Текст /Пример/?!", "Слово toKen=demo", r"C:\demo\проверка.xlsx", "https://example.invalid",
         "  Позиция <10 & >3  ", "=1+1", "+сборка", "-проверка", "@знак", "Узел\t2\r\n/ДВС/…",
     ].map(str::to_owned));
@@ -1625,4 +1632,72 @@ fn work_titles_all_punctuation_in_one_daily_workbook_matches_both_clients() {
         if open == 0 { connect(&peer, &shared, false); }
         verify(&peer);
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn report_preset_scope_tracks_verified_profile_and_database_not_generation() {
+    fn key(runtime: &Runtime) -> String {
+        let token = runtime.status().unwrap().workspace_token;
+        let result = runtime.execute(Some(&token), Access::Read, Storage::prepare_management_bootstrap).unwrap();
+        let value = serde_json::to_value(result).unwrap();
+        let id = value["preset_scope"].as_str().expect("missing V2 preset scope");
+        assert_eq!(id.len(), 64);
+        assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+        id.to_owned()
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path();
+    let folder = base.join("shared");
+    fs::create_dir(&folder).unwrap();
+    let owner = base.join("owner");
+    let expected = {
+        let (_lease, writer) = launch(&owner);
+        let local = key(&writer);
+        let token = connect(&writer, &folder, true);
+        let original = key(&writer);
+        assert_ne!(local, original);
+        let (_lease, peer) = launch(&base.join("peer"));
+        connect(&peer, &folder, false);
+        let other = key(&peer);
+        assert_ne!(other, original);
+        let label = &writer.parts_import_sources(&token).unwrap()[0].id;
+        let generation = writer.status().unwrap().generation.unwrap();
+        writer.rename_parts_source(&token, generation, label, "Другое имя").unwrap();
+        peer.sync().unwrap();
+        assert_eq!(key(&peer), other);
+        assert_eq!(key(&writer), original);
+        original
+    };
+    let (lease, reopened) = launch(&owner);
+    assert_eq!(key(&reopened), expected);
+    let token = reopened.status().unwrap().workspace_token;
+    // Copy the immutable publication tree at the same address. Keep both
+    // the client's persistent cache and every logical ID unchanged.
+    fn duplicate(source: &Path, target: &Path) {
+        fs::create_dir(target).unwrap();
+        for entry in fs::read_dir(source).unwrap() {
+            let entry = entry.unwrap();
+            let to = target.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                duplicate(&entry.path(), &to);
+            } else {
+                assert!(entry.file_type().unwrap().is_file());
+                fs::copy(entry.path(), to).unwrap();
+            }
+        }
+    }
+    let original = base.join("original");
+    fs::rename(&folder, &original).unwrap();
+    duplicate(&original, &folder);
+    let status = reopened.sync().unwrap();
+    assert!(status.available && !status.pending);
+    let copy = key(&reopened);
+    assert_ne!(copy, expected, "same-generation copy kept the live preset scope");
+    assert_ne!(status.workspace_token, token);
+    drop(reopened);
+    drop(lease);
+    let (_lease, replaced) = launch(&owner);
+    assert_eq!(key(&replaced), copy);
+    assert_ne!(key(&replaced), expected, "copied share inherited local presets");
 }

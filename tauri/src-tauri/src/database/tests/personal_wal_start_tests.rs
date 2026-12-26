@@ -1619,3 +1619,61 @@ fn check_second_return(select_first: bool) {
         }
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn report_preset_scope_survives_changes_but_not_clones_or_restore() {
+    fn scope(store: &Storage) -> String {
+        let value = serde_json::to_value(store.prepare_management_bootstrap().unwrap()).unwrap();
+        let id = value["preset_scope"].as_str().expect("missing personal preset scope");
+        assert_eq!(id.len(), 64);
+        assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+        id.to_owned()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("private");
+    let clone = dir.path().join("clone");
+    fs::create_dir(&clone).unwrap();
+    let key = {
+        let lease = AppRestoreLock::acquire_parts_only(&root).unwrap();
+        let store = Storage::new_personal(root.clone()).unwrap();
+        lease.bind_personal_excel(&store).unwrap();
+        let before = scope(&store);
+        let mut writer = lease.open_personal_parts_writer(&store).unwrap();
+        let source = part_sources::PartsSource::list(&writer).unwrap().remove(0);
+        let rev = store.revision().unwrap();
+        report_parts::rename_source(&mut writer, rev, &source.id, "Новое имя").unwrap();
+        drop(writer);
+        assert_eq!(before, scope(&store));
+        store.backup_sqlite_verified(&clone.join("reports.sqlite3")).unwrap();
+        before
+    };
+    {
+        let lease = AppRestoreLock::acquire_parts_only(&clone).unwrap();
+        let copy = Storage::new_personal(clone).unwrap();
+        lease.bind_personal_excel(&copy).unwrap();
+        assert_ne!(key, scope(&copy));
+    }
+    {
+        let lease = AppRestoreLock::acquire_parts_only(&root).unwrap();
+        let store = Storage::new_personal(root.clone()).unwrap();
+        lease.bind_personal_excel(&store).unwrap();
+        assert_eq!(key, scope(&store));
+        let backup = dir.path().join("snapshot.sqlite3");
+        let rev = store.backup_sqlite_verified(&backup).unwrap();
+        let digest = store.parts_backup_preview(&backup).unwrap().verification;
+        let mut writer = lease.open_personal_parts_writer(&store).unwrap();
+        let source = part_sources::PartsSource::list(&writer).unwrap().remove(0);
+        report_parts::rename_source(&mut writer, rev, &source.id, "После копии").unwrap();
+        drop(writer);
+        assert_eq!(key, scope(&store));
+        lease
+            .schedule_parts_restore(&store, &backup, &digest, store.revision().unwrap())
+            .unwrap();
+    }
+    let (lease, result) = AppRestoreLock::acquire_for_parts_startup(&root).unwrap();
+    assert!(result.unwrap().restored);
+    let restored = Storage::new_personal(root).unwrap();
+    lease.bind_personal_excel(&restored).unwrap();
+    assert_ne!(key, scope(&restored));
+}

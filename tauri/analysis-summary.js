@@ -51,7 +51,7 @@
   function read(api, scope, includeWorkLeaders=false) {
     const {revision,type,source,displayType,from,to,baseFrom,baseTo,organizations} = scope;
     // Both summaries query all works, so group changes can reuse an in-flight read.
-    const key = JSON.stringify([scope.workspaceToken??window.sharedWorkspace?.state?.workspace_token, revision, scope.data, source, type, displayType,
+    const key = JSON.stringify([scope.workspaceToken??window.sharedWorkspace?.state?.workspace_token, revision, scope.presetTicket, scope.data, source, type, displayType,
       from, to, baseFrom, baseTo, organizations]);
     const snapshot=window.unifiedUI?.snapshot, generation=window.unifiedUI?.generation;
     const same=current?.key===key&&current.api===api&&current.snapshot===snapshot&&current.generation===generation;

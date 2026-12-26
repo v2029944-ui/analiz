@@ -73,7 +73,7 @@ from reference_smoke import (
     compact_line_values,
 )
 from reference_window_size import set_client_width
-from shared_period_controls import common_filters, common_period
+from shared_period_controls import common_filters, common_period, select_standard_report
 
 logger = logging.getLogger(__name__)
 
@@ -616,7 +616,7 @@ def wait_for_text(page, selector, text, timeout_ms=30_000):
     )
 
 
-def ready(page, count, *, shared=False):
+def ready(page, count, *, shared=False, select_report=True):
     wait_for_app_state(
         page, "Boolean(window.appReady)", "Unified SQLite startup", 90_000
     )
@@ -642,8 +642,11 @@ def ready(page, count, *, shared=False):
         && window.unifiedOriginal.state.reports.length===0
         && !document.querySelector('#legacyWorkspaceLink,#openNativeWorkspace,#sqlStartupPreference,#refData,#refWorkspaceDialog');
     }""")
-    expect(page.locator("#s1")).to_be_visible()
+    expect(page.locator("#reportWelcome")).to_be_visible()
+    expect(page.locator("#s1")).to_be_hidden()
     assert page.locator("#dashboard").evaluate("el=>el.classList.contains('active')")
+    if select_report:
+        select_standard_report(page)
     assert api(page, "nativeSettingsBootstrap")["reports"] == count
     mode = "Общая" if shared else "Локальная"
     wait_for_text(
@@ -4179,6 +4182,7 @@ def _check_installed_analytics(session):
             "Print probe on the isolated populated SQLite database",
             90_000,
         )
+        select_standard_report(page)
         expect(page.locator("#s1")).to_be_visible()
         page.wait_for_function(
             """() => document.querySelector('#s1').getAttribute('aria-busy')!=='true'

@@ -65,8 +65,13 @@ def _expected(org, revision):
         ("Область работ", "Все работы"),
         ("Выбранные подразделения", org),
         ("Подразделения с полными отчётами", "1", "1", org),
-        ("Выборка сравнения", "Сводные итоги учитывают доступные отчёты выбранных "
-         "подразделений. Пропуск не означает ноль."),
+        (
+            "Выборка сравнения",
+            (
+                "Сводные итоги учитывают доступные отчёты выбранных "
+                "подразделений. Пропуск не означает ноль."
+            ),
+        ),
         ("Состав сравнения", org, "полные отчёты за оба интервала"),
         ("Качество данных", "Сравниваются известные суммы. На разницу могут влиять пропуски в Excel."),
         ("Анализ", "Количество для среднего по сопоставимым строкам", "2", "Всего известно", "4"),
@@ -193,12 +198,13 @@ def check_view(page, org, *, pdf=None):
 
 
 def check_installed(page, root, org, source_id):
-    from windows_smoke import api, wait_for_app_state
+    from windows_smoke import api, select_standard_report, wait_for_app_state
 
     state = api(page, "nativeSettingsBootstrap")
     assert state["reports"] == 3, state
     revision = state["revision"]
     _check_ranking(page, revision, org, source_id)
+    select_standard_report(page)
     page.locator("#sharedHeader .main-nav").get_by_role(
         "button", name="Сводка", exact=True
     ).click()

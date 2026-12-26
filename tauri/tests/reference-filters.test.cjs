@@ -295,6 +295,33 @@ test('work picker caps excluded keys independently of the size of the catalog', 
   assert.deepEqual([...controls.scope.excludedGroupKeys],groups.slice(0,50).map(row=>row.key));
 });
 
+test('report presets distinguish a full explicit list from all future organizations', async () => {
+  const {controls,ui,one,findInDialog,checkboxInDialog}=await fixture();
+  const refresh=async org_names=>{
+    ui.snapshot={revision:1,org_names};
+    await ui.configure(ui.snapshot);
+  };
+  await refresh(['A','B']);
+  one('[data-pick=orgs]').onclick();
+  findInDialog('Снять выбор').onclick();
+  for(const name of ['A','B']){
+    const field=checkboxInDialog(name);
+    field.checked=true;field.onchange();
+  }
+  findInDialog('Применить').onclick();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(Array.from(controls.capturePreset().organizations),['A','B']);
+  await refresh(['A','B','C']);
+  assert.deepEqual(Array.from(controls.scope.organizations),['A','B']);
+  one('[data-pick=orgs]').onclick();
+  findInDialog('Выбрать все').onclick();
+  findInDialog('Применить').onclick();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(controls.capturePreset().organizations,null);
+  await refresh(['A','B','C','D']);
+  assert.deepEqual(Array.from(controls.scope.organizations),['A','B','C','D']);
+});
+
 test('an open work or organization picker cannot apply its draft to a replacement snapshot', async () => {
   const {controls,ui,one,findInDialog}=await fixture();
   for (const type of ['works','orgs']) {

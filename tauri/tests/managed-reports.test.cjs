@@ -1,0 +1,249 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const script = name => fs.readFileSync(path.join(__dirname,'..',name+'.js'),'utf8');
+
+test('managed reports route typed requests through the selected workspace and track writes', async () => {
+  const events = [];
+  const window = {__TAURI__:{core:{invoke:()=>assert.fail('bypassed workspace')},dialog:{open:()=>null}}};
+  vm.runInNewContext(script('bridge'),{window});
+  await assert.rejects(async () => window.desktopAPI.managedReport({kind:'catalog'}), /баз/);
+  window.sharedWorkspace = {
+    state:{workspace_token:'local'},
+    invoke:async (command, {workspaceToken,request}) => {
+      const {reads,saves} = window.tauriOperations;
+      events.push([command,workspaceToken,request,reads,saves]);
+      return {kind:'cancelled'};
+    }
+  };
+  const stamp = {database:'d',epoch:'e',revision:7,head:'h'};
+  const list = {kind:'choose',stamp,folder:true};
+  const apply = {kind:'apply',stamp,review:'ticket',approvals:{replace:true,together:false}};
+  await window.desktopAPI.managedReport(list);
+  await window.desktopAPI.managedReport(apply);
+  const save={kind:'save_csv',stamp,ticket:'ticket'};
+  await window.desktopAPI.managedReport(save);
+  assert.deepEqual(events, [
+    ['native_managed_report','local',list,1,0],
+    ['native_managed_report','local',apply,0,1],
+    ['native_managed_report','local',save,0,1],
+  ]);
+  window.tauriOperations.updating=true;
+  await assert.rejects(window.desktopAPI.managedReport(apply),/обновления/);
+  assert.equal(events.length,3);
+});
+
+function profile(store = new Map()) {
+  const localStorage = {
+    getItem:key=>store.get(key)??null,
+    setItem:(key,value)=>store.set(key,value)
+  };
+  const navigator={locks:{request:(_,f)=>Promise.resolve(f())}};
+  const window={localStorage,navigator};
+  const crypto=require('node:crypto').webcrypto;
+  const context={window,document:{},console,crypto,structuredClone,navigator};
+  for(const file of ['reference-calendar','report-presets','managed-presets']) {
+    vm.runInNewContext(script(file),context);
+  }
+  return {store,localStorage,api:window.managedPresets};
+}
+
+const scope='e'.repeat(64), a='a'.repeat(32), b='b'.repeat(32);
+const sourceIds=['1'.repeat(32),'2'.repeat(32)];
+function registry() {
+  return {views:[a,b].map(id=>({id,name:id,versions:[{fields:[{},{}]}]})),sources:sourceIds.map(id=>({id}))};
+}
+const copy=value=>JSON.parse(JSON.stringify(value));
+
+test('managed reports isolate personal variants across views, epochs and sessions', async () => {
+  const reg=registry(), first=profile(), host=first.api.open(scope,()=>true);
+  const brief=first.api.blank(reg.views[0],'2026-01-17');
+  brief.name='Коротко';
+  brief.blocks=['chart'];
+  await host.save([brief]);
+  const check=first.api.duplicate(brief);
+  check.name='Сверка';
+  check.period={kind:'fixed',first:'2026-01-10',last:'2026-01-17'};
+  check.sources={kind:'only',ids:sourceIds.slice()};
+  check.blocks=['table'];
+  const another={...first.api.duplicate(check),view:b};
+  await host.save([brief,check,another]);
+  const reopen=profile(first.store).api;
+  const saved=reopen.open(scope,()=>true);
+  assert.deepEqual(copy(saved.items),copy([brief,check,another]));
+  assert.notEqual(check.id,brief.id);
+  assert.deepEqual(copy(reopen.query(brief,reg,'2026-02-01').window),{kind:'fixed',period:{first:'2026-02-01',last:'2026-02-28'}});
+  assert.deepEqual(copy(reopen.query(check,reg,'2026-02-01').window),{kind:'fixed',period:{first:'2026-01-10',last:'2026-01-17'}});
+  reg.sources.push({id:'3'.repeat(32)});
+  reg.sources[0].archived=true;
+  assert.equal(reopen.query(brief,reg,'2026-02-01').sources.kind,'all');
+  assert.deepEqual(copy(reopen.query(check,reg,'2026-02-01').sources.ids),sourceIds);
+  reg.sources.shift();
+  assert.throws(()=>reopen.query(check,reg,'2026-02-01'),/источник/i);
+  assert.equal(reopen.open('f'.repeat(64),()=>true).items.length,0);
+  assert.equal(profile().api.open(scope,()=>true).items.length,0);
+  const archived={...check,archived:true};
+  await saved.save([brief,archived,another]);
+  assert.equal(reopen.open(scope,()=>true).items[1].archived,true);
+  await saved.save([brief,check,another]);
+  assert.equal(reopen.open(scope,()=>true).items[1].archived,false);
+});
+
+test('managed reports reject stale writes, forged grants and unknown definitions without data loss',async()=>{
+  const {api,store,localStorage}=profile(),reg=registry();
+  const p=api.blank(reg.views[0],'2026-01-01');
+  const host=api.open(scope,()=>true),race=api.open(scope,()=>true);
+  await host.save([p]);
+  const saved=[...store.entries()];
+  await assert.rejects(race.save([p]),/измен[её]н/i);
+  for (const bad of [{path:'private'},{review:'ticket'},{blocks:[]},{blocks:['table','table']},
+                     {sources:{kind:'only',ids:[]}},{sources:{kind:'only',ids:[a,a]}},
+                     {period:{kind:'fixed',first:'2026-02-29',last:'2026-03-01'}}]) {
+    await assert.rejects(host.save([{...p,...bad}]));
+  }
+  const other=api.duplicate(p);
+  other.name=p.name.toUpperCase();
+  await assert.rejects(host.save([p,other]));
+  assert.throws(()=>api.query({...p,definition:2},reg,'2026-01-10'),/верс/i);
+  localStorage.setItem=()=>{throw Error('disk');};
+  await assert.rejects(host.save([{...p,name:'Исправление'}]),/сохран/i);
+  assert.deepEqual([...store.entries()],saved);
+  store.set(saved[0][0],'{invalid');
+  const broken=api.open(scope,()=>true);
+  assert.ok(broken.warning);
+  await assert.rejects(broken.save([p]));
+  assert.equal(store.get(saved[0][0]),'{invalid');
+});
+
+
+test('managed reports order variants within one view without moving another view or cloning facts',async()=>{
+  const reg=registry(), actor=profile(), store=actor.api.open(scope,()=>true);
+  const values=[0,1,0,0,1].map((n,i)=>({...actor.api.blank(reg.views[n]),name:'Вариант '+(i+1)}));
+  values[2].archived=true;
+  const reordered=actor.api.ordered(values,values[3],0);
+  assert.deepEqual(copy(reordered.map(v=>v.name)),[4,2,1,3,5].map(i=>'Вариант '+i));
+  assert.equal(reordered[1],values[1]);
+  assert.equal(reordered[4],values[4]);
+  assert.equal(reordered[3].archived,true);
+  assert.throws(()=>actor.api.ordered(values,values[0],3));
+  assert.throws(()=>actor.api.ordered(values,{...values[1],view:a},0));
+  const cloned=actor.api.duplicate(values[0]);
+  const created=actor.api.ordered(reordered,cloned,1);
+  assert.equal(created.length,6);
+  await store.save(created);
+  assert.deepEqual(copy(actor.api.open(scope,()=>true).items.filter(i=>i.view===a).map(i=>i.id)),
+    [values[3].id,cloned.id,values[0].id,values[2].id]);
+  assert.equal(values[0].name,'Вариант 1');
+});
+
+test('managed reports preserve old settings and pin optional analytics to one selection',async()=>{
+  const reg=registry(), scopeA=profile(), api=scopeA.api;
+  const old=api.blank(reg.views[0]);
+  assert.equal(api.layout(old).layout,'stacked','table before chart in new presets');
+  delete old.presentation;
+  assert.equal(api.layout(old).layout,'auto','preserve the previous saved layout');
+  const classic=copy(old);
+  const item={...api.duplicate(old),blocks:['chart','table','trend','comparison','detail'],
+    presentation:{layout:'stacked',chart:'dot',comparison:{kind:'fixed',first:'2024-02-01',last:'2024-02-29'}}};
+  const host=api.open(scope,()=>true);
+  await host.save([old,item]);
+  const [saved,other]=profile(scopeA.store).api.open(scope,()=>true).items;
+  assert.deepEqual(copy(saved),classic);
+  assert.deepEqual(copy(other),copy(item));
+  assert.equal(api.options(saved),null);
+  assert.deepEqual(copy(api.options(other,50)),{trend:true,detail:{offset:50,limit:50},
+    comparison:{kind:'fixed',period:{first:'2024-02-01',last:'2024-02-29'}}});
+  for(const mod of [{layout:'hidden'},{chart:'script'},{comparison:{kind:'off'}},
+    {comparison:{kind:'fixed',first:'2024-02-30',last:'2024-03-01'}},
+    {comparison:{kind:'previous',unexpected:'x'}}]) {
+    assert.throws(()=>api.validate([{...item,presentation:{...item.presentation,...mod}}]));
+  }
+  assert.throws(()=>api.validate([{...old,blocks:['comparison']}]));
+  assert.deepEqual(copy(api.options({...old,blocks:['detail']})),
+    {detail:{offset:0,limit:50},trend:false,comparison:{kind:'off'}});
+});
+
+test('managed reports show percentage points separately and never average ratios',()=>{
+  const window={};
+  for(const f of ['managed-elements','managed-projection'])vm.runInNewContext(script(f),{window});
+  const {difference}=window.managedProjection;
+  assert.deepEqual(copy(difference(100/3,50,2)),['-16,67','-33,33']);
+  assert.deepEqual(copy(difference(400/15,50,2)),['-23,33','-46,67']);
+  assert.deepEqual(copy(difference(0,0,0)),['0','—']);
+  assert.deepEqual(copy(difference(0,null,2)),['—','—']);
+  assert.deepEqual(copy(difference(null,1,2)),['—','—']);
+  assert.deepEqual(copy(difference(6,0,2)),['6,00','—']);
+  assert.deepEqual(copy(difference(-3,-2,1)),['-1,0','—']);
+  assert.throws(()=>difference(1e308,-1e308,2),/диапазон/);
+});
+
+function outputTools(){
+  const controls = {};
+  const el = (_,attrs={}) => {
+    const item={...attrs,setAttribute(k,v){this[k]=v;}};
+    if (item.id) controls[item.id]=item;
+    return item;
+  };
+  const button=(text,onclick,id)=>el('button',{id,onclick,text});
+  const select=(id,_,value)=>el('select',{id,value});
+  const window={managedElements:{el,button,select,box:()=>({}),message:error=>error.message}};
+  vm.runInNewContext(script('managed-output'),{window,document:{}});
+  return {api:window.managedOutput,controls};
+}
+
+test('managed reports export every detail once and stop on cancellation or a short read', async()=>{
+  const {api:{complete}}=outputTools();
+  const all=Array.from({length:1051},(_,i)=>[String(i)]);
+  const table={kind:'table',rows:[['Итог']]};
+  const detail={kind:'detail',headers:['Работа'],page:{offset:50,count:all.length},
+    rows:all.slice(50,100),lines:items=>items};
+  const projection={meta:[],blocks:[table,detail]};
+  const calls=[];
+  const more=async(offset,limit)=>{calls.push(offset);return all.slice(offset,offset+limit);};
+  const ok=()=>{};
+  const read=(kind,actions={more},ensure=ok)=>complete(projection,kind,actions,ensure,ok);
+  assert.deepEqual(copy((await read('table')).blocks),[table]);
+  assert.deepEqual(calls,[]);
+  const full=await read('all');
+  assert.deepEqual(copy(full.blocks[1].rows),all);
+  assert.equal(calls[0],0);
+  assert.ok(calls.length>=2);
+  detail.page.offset=0;
+  detail.rows=all.slice(0,50);
+  calls.length=0;
+  assert.deepEqual(copy((await read('detail')).blocks[0].rows),all);
+  assert.equal(calls[0],50);
+  await assert.rejects(read('all',{more:async()=>[]}),/изменились/);
+  calls.length=0;
+  await assert.rejects(read('detail',{more},()=>{if(calls.length)throw Error('отмена');}),/отмена/);
+  assert.deepEqual(calls,[50]);
+  detail.page.count=500001;
+  await assert.rejects(read('all'),/большой/);
+  assert.deepEqual(calls,[50]);
+});
+
+test('managed reports abandon an uncommitted save when leaving and returning to the same view',async()=>{
+  const {api,controls}=outputTools();
+  const requests=[];
+  let visit=0;
+  const stamp={revision:2};
+  const projection={meta:[],blocks:[{kind:'table',rows:[['А']]}]};
+  const send=async req=>{
+    requests.push(req.kind);
+    if(req.kind==='choose_csv'){
+      ++visit;
+      return {kind:'destination',ticket:'one'};
+    }
+    assert.equal(req.kind,'dismiss');
+    assert.equal(req.selection,'one');
+  };
+  api.toolbar(projection,{valid:()=>true,stamp,send,get visit(){return visit;}});
+  await controls.mdCsv.onclick();
+  assert.deepEqual(requests,['choose_csv','dismiss']);
+  assert.match(controls.mdOutputStatus.textContent,/отменена/);
+  assert.equal(controls.mdCsv.disabled,false);
+});

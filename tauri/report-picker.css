@@ -1,0 +1,272 @@
+/* One disclosure in the existing rail, also used in the horizontal header. */
+#refRoot[data-awaiting-report] :is(#s1,#s2,#reportShell),
+#refRoot[data-awaiting-report] #toolsPage[data-kind="analytics"],
+#refRoot:not([data-awaiting-report]) #reportWelcome,
+#refRoot[data-management-open] #reportWelcome { display: none !important; }
+#refRoot #reportWelcome {
+  margin: min(16vh, 160px) auto;
+  padding: 0 20px;
+  color: var(--muted);
+  text-align: center;
+}
+#refRoot #reportWelcome p { color: var(--text); font-size: 18px; font-weight: 600; }
+#refRoot[data-awaiting-report]:not([data-management-open]) #navigationPlace :is(span,strong) { display: none; }
+#refRoot #reportPicker {
+  flex: none;
+  min-width: 0;
+  text-align: start;
+  color: var(--text);
+  font-size: var(--figma-label-size,14px);
+}
+#refRoot #reportPicker button {
+  display: block;
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control,8px);
+  padding: 7px 9px;
+  font: inherit;
+  line-height: 1.35;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#refRoot #reportPicker button:disabled { opacity: .65; }
+#refRoot #reportPicker button:enabled:hover { background: var(--workspace-tint,var(--surface)); }
+#refRoot #reportPicker button:focus-visible,
+#refRoot #s1 h1:focus-visible { outline: 2px solid var(--focus,var(--accent)); outline-offset: -2px; }
+#refRoot #reportPicker #reportToggle {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: center;
+  gap: 2px 7px;
+  min-height: 38px;
+  font-weight: 600;
+  color: var(--accent);
+  border-color: var(--workspace-rule,var(--border));
+}
+#reportToggle::after, #reportType::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  display: inline-block;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: rotate(-45deg);
+}
+#reportToggle::after { grid-area: 1 / 3; margin-right: 3px; }
+#reportType::before { margin: 0 9px 2px 2px; }
+#reportToggle[aria-expanded="true"]::after,
+#reportType[aria-expanded="true"]::before { transform: rotate(45deg); }
+#reportToggle :is(#reportSelectedType, #reportSelectedName) {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+#reportToggle #reportSelectedType { font-weight: 400; color: var(--muted); }
+#reportToggle :is(span,strong):empty { display: none; }
+/* Changing the button height on keyboard focus moves the target of the
+   next mouse click between pointerdown and pointerup. Keep the full name
+   accessible without reflowing the header or the rail. */
+#refRoot #reportPicker #reportToggle { position: relative; }
+#reportToggle:has(#reportSelectedName:not(:empty))[aria-expanded="false"]:not([data-dismissed]):focus-visible::before {
+  content: attr(aria-label);
+  position: absolute;
+  inset-inline-start: 0;
+  top: calc(100% + 4px);
+  z-index: 2;
+  width: min(295px, calc(100vw - 42px));
+  box-sizing: border-box;
+  padding: 8px 12px;
+  border: 1px solid var(--workspace-rule,var(--border));
+  border-radius: var(--radius-control,8px);
+  background: linear-gradient(var(--surface),var(--surface)), var(--bg);
+  color: var(--text);
+  pointer-events: none;
+  white-space: normal;
+}
+#refRoot #reportChoices { margin: 4px 0 0; color: var(--text); }
+#refRoot #reportChoices[popover] {
+  position: fixed;
+  margin: 0;
+  inset: auto;
+  padding: 8px;
+  border-radius: var(--radius-control,8px);
+  border: 1px solid var(--workspace-rule,var(--border));
+  background: linear-gradient(var(--surface),var(--surface)), var(--bg);
+  transition: none;
+  width: min(300px, calc(100vw / var(--desktop-ui-scale,1) - 16px));
+  max-height: calc(100dvh / var(--desktop-ui-scale,1) - 16px);
+  overflow: auto;
+  box-shadow: 0 12px 30px #0003;
+}
+#reportPresets { max-height: min(31vh,280px); overflow: auto; scrollbar-width: thin; }
+#refRoot #reportPresets button { padding-left: 25px; position: relative; }
+#refRoot #reportPresets button[aria-current] { font-weight: 650; color: var(--accent); }
+#refRoot #reportPresets button[aria-current]::before { content: '✓'; position: absolute; left: 6px; }
+@media screen and (min-width: 1100px) {
+  #refRoot:is([data-filter-placement="side"],[data-basic-navigation]) #sharedHeader .app-header {
+    display: grid;
+    grid-template-columns: auto minmax(178px, 300px) auto minmax(0,1fr);
+    align-items: center;
+  }
+  #refRoot:is([data-filter-placement="side"],[data-basic-navigation]) #sharedHeader .head-tools {
+    min-width: 0;
+    justify-content: flex-end;
+  }
+  #refRoot:is([data-filter-placement="side"],[data-basic-navigation]) #sharedHeader #reportToggle {
+    padding-block: 4px;
+    gap: 0 7px;
+  }
+  #refRoot[data-basic-navigation] #s1 .data-card :is(th,td) {
+    height: auto;
+    padding-block: 10px;
+  }
+  #refRoot:not([data-basic-navigation],[data-filter-placement="side"]) #sharedHeader #desktopNavigation { gap: 12px; }
+  #refRoot:not([data-filter-placement="side"]):has(#navigationPlace [aria-expanded="false"]) #reportPicker #reportToggle {
+    display: flex;
+    justify-content: center;
+  }
+  #refRoot:not([data-filter-placement="side"]):has(#navigationPlace [aria-expanded="false"]) #reportToggle :is(span,strong),
+  #refRoot:not([data-filter-placement="side"]):has(#navigationPlace [aria-expanded="false"]) #reportToggle::after { display: none; }
+  #refRoot:not([data-filter-placement="side"]):has(#navigationPlace [aria-expanded="false"])
+    #reportToggle[aria-expanded="false"]:not([data-dismissed]):is(:focus-visible,:hover)::before {
+    content: attr(aria-label);
+    position: fixed;
+    left: calc(var(--rail) + 6px);
+    top: calc(var(--figma-header-height) + 12px);
+    z-index: 1;
+    max-width: 300px;
+    padding: 8px 12px;
+    border-radius: var(--radius-control,8px);
+    border: 1px solid var(--workspace-rule,var(--border));
+    background: linear-gradient(var(--surface),var(--surface)), var(--bg);
+    color: var(--text);
+    pointer-events: none;
+  }
+}
+@media screen and (max-width: 1099px) {
+  #refRoot #sharedHeader .app-header { display: grid !important; grid-template-columns: auto minmax(0,1fr) auto; gap: 4px 12px !important; }
+  #refRoot #sharedHeader .app-header .brand { grid-column: 1; grid-row: 1; }
+  #refRoot #sharedHeader .app-header .head-tools { grid-column: 2 / -1; grid-row: 1; justify-content: flex-end; }
+  #refRoot #sharedHeader .app-header #reportPicker { grid-row: 2; grid-column: 1 / 3; max-width: 320px; }
+  #refRoot #sharedHeader .app-header .main-nav { grid-row: 2; grid-column: 3; }
+}
+@media screen and (max-width: 600px) {
+  #refRoot #sharedHeader .app-header #reportPicker { grid-column: 1 / -1; max-width: none; }
+  #refRoot #sharedHeader .app-header .main-nav { grid-row: 3; grid-column: 1 / -1; }
+}
+@media print { #refRoot :is(#reportPicker,#reportWelcome) { display: none !important; } }
+
+#refRoot #reportStorage, #refRoot #editStorage {
+  color: var(--muted);
+  margin: 6px 8px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+#refRoot #reportStorage { font-size: var(--figma-small-size,13px); }
+#refRoot[data-report-editor] :is(#reportWelcome,#reportShell,#s1,#s2,#toolsPage),
+#refRoot #s1 [data-omitted],
+#refRoot #s1 #reportDetails[hidden], #refRoot #s1 #summaryOrder[hidden],
+#refRoot #reportEditor [hidden], #refRoot #reportEditor[hidden] { display: none !important; }
+#refRoot #s1 #summaryResults > [data-report-width="full"] { grid-column: 1 / -1; }
+#refRoot #s1 #summaryResults > [data-report-width="half"] { grid-column: auto; }
+#refRoot #s1 #summaryResults > [data-report-width="half"]:not([data-omitted]):not(:has(~ :not([data-omitted]))):first-child,
+#refRoot #s1 #summaryResults:not(:has(> :not([data-omitted]) ~ :not([data-omitted]))) > * { grid-column: 1 / -1; }
+/* Compact layouts may omit all metric cards. Keep the total in the table. */
+@media screen {
+  #refRoot #s1 #summaryResults .data-card[data-report-width] tfoot { display: table-footer-group; }
+}
+#refRoot #s1 #summaryResults .data-card[data-report-width="half"] { min-width: 0; }
+#refRoot #s1 #summaryResults .data-card[data-report-width="half"] .table-viewport { overflow-x: auto; }
+#refRoot #s1[data-custom-blocks] #divisionChart:not(:empty):not([data-omitted]),
+#refRoot #s1[data-custom-blocks] .insight-card:not([data-omitted]) { display: block; }
+#refRoot #s1[data-custom-blocks] #summaryResults:not(:has(> :not([data-omitted]))) { display: none; }
+#refRoot #reportEditor, #refRoot #reportDiscard {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--workspace-rule,var(--border));
+  border-radius: var(--workspace-radius,12px);
+  padding: clamp(14px,2vw,24px);
+  box-shadow: var(--workspace-shadow);
+}
+#refRoot #reportEditor { margin: 18px auto; width: min(1060px,calc(100% - 32px)); }
+#refRoot #reportDiscard { margin: auto; max-width: min(92%,520px); }
+#reportDiscard::backdrop { background: #07101e80; }
+#refRoot :is(#reportEditor,#reportDiscard) :is(h2,h3,p) { margin: 0 0 12px; }
+#refRoot #reportEditor h3 { margin-top: 10px; }
+#refRoot #reportEditor #editError { color: var(--danger,var(--text)); font-weight: 600; margin-block: 12px; }
+#refRoot #reportEditor .report-edit-head { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+#refRoot #reportEditor .report-edit-head span { color: var(--accent); }
+#reportEditor .report-edit-grid {
+  display: grid;
+  grid-template-columns: minmax(240px, .75fr) minmax(375px, 1.25fr);
+  gap: clamp(14px,2vw,30px);
+  margin-bottom: 20px;
+}
+#refRoot #reportEditor label { display: flex; align-items: center; gap: 6px; }
+#refRoot #reportEditor :is(.report-edit-fields,.report-edit-fields label) { display: grid; gap: 8px; }
+#refRoot #reportEditor :is(input:not([type="checkbox"]),select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 5px 9px;
+  border-radius: var(--radius-control,8px);
+  font: inherit;
+}
+#refRoot #reportEditor :is(input,button,select):focus-visible { outline: 2px solid var(--focus,var(--accent)); outline-offset: 2px; }
+#refRoot :is(#reportEditor,#reportDiscard) :is(.report-edit-actions,.report-metrics-row,[data-block],#editDates,#editBase) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+#refRoot #reportEditor :is(#editDates,#editBase) label { min-width: 0; flex: 1 1 140px; }
+#refRoot #reportEditor :is(.report-metrics-row,[data-block]) { padding-block: 10px; border-bottom: 1px solid var(--border); }
+#refRoot #reportEditor :is(.report-metrics-row,[data-block]) label:first-child { min-width: 145px; flex: 1; }
+#refRoot #reportEditor .report-edit-actions { margin-top: 10px; }
+#refRoot #editPreview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+#refRoot #editPreview span {
+  padding: 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control,8px);
+  text-align: center;
+  background: var(--workspace-tint,var(--surface));
+}
+#editPreview :is([data-width="full"],:only-child) { grid-column: 1 / -1; }
+@media screen and (max-width: 920px) {
+  #reportEditor .report-edit-grid, #refRoot #s1 #summaryResults { grid-template-columns: minmax(0,1fr) !important; }
+}
+@media (forced-colors: active) {
+  #refRoot #reportPicker button[aria-current] { border-color: Highlight; }
+  #refRoot #reportPicker button:focus-visible { outline-color: Highlight; }
+}
+@media print { #reportEditor, #reportDiscard { display: none !important; } }
+
+#refRoot #s1 .insight-row > span:first-child, #referencePrintDocument .print-work-title {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#refRoot #divisionNumbersFallback { min-width: 0; overflow-x: auto; padding: 16px; }
+#refRoot #divisionNumbersFallback[hidden] { display: none !important; }
+#refRoot #s1 .plot-numbers { padding: 8px; }
+#refRoot #s1 .plot-numbers summary { color: var(--accent); cursor: pointer; }
+#refRoot #s1 .plot-numbers dd { margin: 2px 0 8px; }
+#refRoot #s1 .plot-numbers dt { font-weight: 600; }
+#refRoot #reportEditor #editSort { min-width: 172px; }
+#refRoot #reportEditor .report-edit-actions label { flex-wrap: wrap; }
+#refRoot #reportEditor .report-edit-actions select { width: auto; }
+#refRoot #reportEditor #editSave, #refRoot #reportDiscard #discardStay {
+  color: var(--on-accent); background: var(--accent-fill);
+}

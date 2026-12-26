@@ -3,7 +3,7 @@
 from statistics import median
 from time import perf_counter
 
-from shared_period_controls import common_filters, common_period
+from shared_period_controls import common_filters, common_period, select_standard_report
 
 # Check the actual cards as well as the committed scope. A settled promise or a
 # previous frame alone is not a valid finish line.
@@ -39,10 +39,14 @@ def shift_period(filters):
     filters.locator("[data-apply-filters]").click(timeout=15000)
 
 
-def trial(page):
+def trial(page, *, historical=False):
+    def open_summary():
+        page.goto("https://desktop.local.test/")
+        select_standard_report(page, historical=historical)
+
     opening = measure(
         page,
-        lambda: page.goto("https://desktop.local.test/"),
+        open_summary,
         ["2024-03-04", "2024-03-10", 4, 2800, 224],
     )
     common_period(page, "День", "2024-02-01", "2024-02-04", base="2024-01-01")
@@ -78,7 +82,7 @@ def summarize(rows):
     return result
 
 
-def benchmark(page, fixture_paths, serve, delay_ms):
+def benchmark(page, fixture_paths, serve, delay_ms, *, historical=False):
     page.route("https://desktop.local.test/**", serve)
     # Install in one script so the optional delay wraps the fixture before boot.
     script = "\n;\n".join(path.read_text(encoding="utf-8") for path in fixture_paths)
@@ -94,4 +98,4 @@ def benchmark(page, fixture_paths, serve, delay_ms):
         })();
         """.replace("DELAY_MS", str(delay_ms))
     page.add_init_script(script=script)
-    return summarize([trial(page) for _ in range(9)])
+    return summarize([trial(page, historical=historical) for _ in range(9)])

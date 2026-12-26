@@ -37,6 +37,9 @@ test('IPC checks accept Windows line endings and reject Rust or bridge contract 
   'src-tauri/src/commands/import/form.rs',
   'src-tauri/src/analytics/daily/daily_scope.rs',
   'src-tauri/src/reports/part_sources.rs',
+  'src-tauri/src/commands/personal/managed_reports.rs',
+  ...['mod','workbook','database','registry','document','summary','exchange/report_csv','import','session']
+    .map(file=>'src-tauri/src/reports/managed/'+file+'.rs'),
   'src-tauri/src/analytics/daily/daily_source.rs',
   'src-tauri/src/analytics/daily/daily_filter_context.rs',
   'src-tauri/src/commands/native_shared_runtime.rs',
@@ -91,10 +94,32 @@ test('IPC checks accept Windows line endings and reject Rust or bridge contract 
  assert.match(unsupported.stderr,/Unsupported serde declaration for Rule/);
  fs.writeFileSync(rules,originalRules);
 
+ const formula=path.join(cwd,'src-tauri/src/reports/managed/registry.rs');
+ const originalFormula=fs.readFileSync(formula,'utf8');
+ for(const [before,after] of [
+  ['with = "coefficient"','with = "other"'],
+  ['out.serialize_str(&text)','out.serialize_f64(*value)'],
+  ['String::deserialize(input)','f64::deserialize(input)']
+ ]){
+  const changed=originalFormula.replace(before,after);
+  assert.notEqual(changed,originalFormula);
+  fs.writeFileSync(formula,changed);
+  const refused=run();
+  assert.equal(refused.status,1);
+  assert.match(refused.stderr,/Unsupported Formula/);
+ }
+ fs.writeFileSync(formula,originalFormula);
+
  for(const [file,before,after] of [
   [declaration,'revision: number;','revision: string;'],
+  [declaration,'factor: string','factor: number'],
   ['src-tauri/src/shared/shared_parts_import.rs', /#\[serde\(skip\)\]\s+pub watch_layout: [^\r\n]+,/, 'pub watch_layout: String,'],
   ['src-tauri/src/shared/shared_parts_import.rs', 'pub review_token: String,', '#[serde(skip)]\r\n    pub review_token: String,'],
+  ['src-tauri/src/reports/managed/import.rs','pub together: bool,','pub together: String,'],
+  ['src-tauri/src/reports/managed/session.rs','selection: String,','selected: String,'],
+  ['src-tauri/src/reports/managed/summary.rs','pub trend: bool,','pub trend: String,'],
+  ['src-tauri/src/reports/managed/exchange/report_csv.rs','pub rows: Vec<Vec<String>>,','pub rows: Vec<String>,'],
+  ['src-tauri/src/reports/managed/registry.rs','numerator: usize','numerator: String'],
   [storage,wrapped,''],
   [worksheets,/rename\s*=\s*"dailyWide"/,'rename = "wideDaily"'],
   [indexPage,'structure_limit: usize => "structureLimit"','structure_limit: String => "structureLimit"'],

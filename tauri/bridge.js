@@ -465,6 +465,13 @@
     /** @param {string} source @param {WideOptions} options @param {string} reviewToken @param {NativeWideConfirmation} confirmation @param {(progress: ImportProgress)=>void} [onProgress] @param {AbortSignal} [signal] @param {string} [attemptId] */
     nativeWideImportApply:(source,options,reviewToken,confirmation,onProgress,signal,attemptId)=>applyImport(
       'native_wide_import_apply',{source,options,reviewToken,confirmation,...(attemptId?{attemptId}:{})},onProgress,signal),
+    /** @param {IpcCommands['native_managed_report']['args']['request']} request */
+    managedReport:async request=>{
+      const workspaceToken=window.sharedWorkspace?.state?.workspace_token;
+      if(!workspaceToken)throw Error('Выберите рабочую базу.');
+      const writing=['create','edit','apply','save_csv'].includes(request.kind);
+      return checkedCall('native_managed_report',{workspaceToken,request},writing?'saves':'reads');
+    },
     /** @param {string} workspaceToken */
     nativePartsImportSources:workspaceToken=>checkedCall('native_parts_import_sources',{workspaceToken}),
     /** @param {IpcCommands['native_import_form']['args']['form']} form */

@@ -1,5 +1,12 @@
 // Generated from Rust by npm run generate:ipc.
 
+export type Action = 'add' | 'replace' | 'unchanged';
+
+export interface NativeManagedReportArgs {
+  workspaceToken: string;
+  request: ManagedRequest;
+}
+
 export interface SharedWorkspaceStatusArgs {
 
 }
@@ -478,6 +485,228 @@ export interface ReferenceSummaryCsvArgs {
   destination: string;
   pairedAverages?: boolean | null;
   workspaceToken?: string | null;
+}
+
+export interface Column {
+  index: number;
+  title: string;
+}
+
+export interface Layout {
+  sheet: string;
+  header: number;
+  start: number;
+  columns: Array<Column>;
+}
+
+export interface RawRow {
+  line: number;
+  division: string;
+  work: string;
+  values: Array<number | null>;
+}
+
+export interface SheetRef {
+  name: string;
+  key: string;
+}
+
+export interface HeaderSample {
+  sheets: Array<SheetRef>;
+  sheet: string;
+  columns: Array<Column>;
+}
+
+export interface Stamp {
+  database: string;
+  epoch: string;
+  revision: number;
+  head: string;
+}
+
+export interface Snapshot {
+  stamp: Stamp;
+  registry: Registry;
+}
+
+export interface Division {
+  id: string;
+  name: string;
+}
+
+export interface Source {
+  id: string;
+  name: string;
+  archived: boolean;
+}
+
+export interface View {
+  id: string;
+  name: string;
+  description: string;
+  classic: boolean;
+  archived: boolean;
+  versions: Array<Definition>;
+}
+
+export interface Profile {
+  id: string;
+  name: string;
+  view: string;
+  archived: boolean;
+  versions: Array<Mapping>;
+}
+
+export interface Registry {
+  divisions: [Division, Division, Division, Division];
+  sources: Array<Source>;
+  views: Array<View>;
+  profiles: Array<Profile>;
+}
+
+export interface Field {
+  name: string;
+  unit: string;
+  required: boolean;
+  nonnegative: boolean;
+  digits: number;
+}
+
+export interface Definition {
+  fields: Array<Field>;
+  result: string;
+  unit: string;
+  digits: number;
+  formula: Formula;
+}
+
+export interface Mapping {
+  definition: number;
+  layout: Layout;
+}
+
+export interface Period {
+  first: string;
+  last: string;
+}
+
+export interface Binding {
+  view: string;
+  definition: number;
+  profile: string;
+  version: number;
+  source: string;
+  period: Period;
+}
+
+export interface Query {
+  view: string;
+  definition: number;
+  sources: Selection;
+  window: Window;
+}
+
+export interface Metrics {
+  rows: number;
+  known: Array<number>;
+  sums: Array<number | null>;
+  result: number | null;
+  paired_sum: number | null;
+  paired_quantity: number | null;
+  known_per_quantity: number | null;
+}
+
+export interface DivisionResult {
+  id: string;
+  metrics: Metrics;
+}
+
+export interface Summary {
+  stamp: Stamp;
+  period: Period | null;
+  documents: number;
+  days: number;
+  divisions: Array<DivisionResult>;
+  total: Metrics;
+  excluded_versions: Array<number>;
+  partial: Array<Period>;
+}
+
+export interface DetailPage {
+  offset: number;
+  limit: number;
+}
+
+export interface AnalysisOptions {
+  trend: boolean;
+  comparison: ComparisonRule;
+  detail?: DetailPage | null;
+}
+
+export interface ReportInterval {
+  period: Period;
+  documents: number;
+  metrics: Metrics;
+}
+
+export interface ReportLine {
+  source: string;
+  period: Period;
+  division: string;
+  work: string;
+  metrics: Metrics;
+  out_of_range: boolean;
+}
+
+export interface ReportAnalysis {
+  summary: Summary;
+  baseline: Summary | null;
+  trend: Array<ReportInterval>;
+  detail: Array<ReportLine>;
+}
+
+export interface ReportBlock {
+  kind: string;
+  title: string;
+  caption: string;
+  headers: Array<string>;
+  rows: Array<Array<string>>;
+  footer?: Array<string> | null;
+}
+
+export interface ReportSheet {
+  meta: Array<[string, string]>;
+  blocks: Array<ReportBlock>;
+}
+
+export interface Peer {
+  binding: Binding;
+  archived: boolean;
+  same_file: boolean;
+  same_facts: boolean;
+  common_rows: number;
+  metrics: Metrics;
+}
+
+export interface Preview {
+  stamp: Stamp;
+  binding: Binding;
+  action: Action;
+  needs_together: boolean;
+  previous: Metrics | null;
+  previous_version: number | null;
+  previous_divisions: Array<DivisionResult>;
+  incoming_divisions: Array<DivisionResult>;
+  before: Metrics;
+  incoming: Metrics;
+  after: Metrics;
+  sample: Array<RawRow>;
+  peers: Array<Peer>;
+}
+
+export interface Approvals {
+  replace: boolean;
+  together: boolean;
 }
 
 export interface FilterPeriodRequest {
@@ -1503,6 +1732,62 @@ export interface ReferenceChangeCounts {
   gone: number;
 }
 
+export type Edit =
+  | { kind: 'add_source'; name: string }
+  | { kind: 'update_source'; id: string; name: string; index: number; archived: boolean }
+  | { kind: 'rename_division'; id: string; name: string }
+  | { kind: 'add_view'; name: string; description: string; definition: Definition }
+  | { kind: 'update_view'; id: string; name: string; description: string; archived: boolean }
+  | { kind: 'define'; view: string; definition: Definition }
+  | { kind: 'add_profile'; view: string; name: string; mapping: Mapping }
+  | { kind: 'remap'; profile: string; mapping: Mapping }
+  | { kind: 'update_profile'; id: string; name: string; archived: boolean };
+
+export type Formula =
+  | { op: 'sum'; field: number }
+  | { op: 'ratio'; numerator: number; denominator: number; factor: string };
+
+export type Selection =
+  | { kind: 'all' }
+  | { kind: 'only'; ids: Array<string> };
+
+export type Window =
+  | { kind: 'fixed'; period: Period }
+  | { kind: 'last_day' };
+
+export type ComparisonRule =
+  | { kind: 'off' }
+  | { kind: 'previous' }
+  | { kind: 'previous_month' }
+  | { kind: 'fixed'; period: Period };
+
+export type ManagedRequest =
+  | { kind: 'catalog' }
+  | { kind: 'create'; divisions: [string, string, string, string] }
+  | { kind: 'edit'; stamp: Stamp; edit: Edit }
+  | { kind: 'summary'; stamp: Stamp; query: Query }
+  | { kind: 'analyze'; stamp: Stamp; query: Query; options: AnalysisOptions }
+  | { kind: 'verify_output'; stamp: Stamp }
+  | { kind: 'choose_csv'; stamp: Stamp; sheet: ReportSheet }
+  | { kind: 'save_csv'; stamp: Stamp; ticket: string }
+  | { kind: 'choose'; stamp: Stamp; folder: boolean }
+  | { kind: 'inspect'; stamp: Stamp; selection: string; index: number; sheet?: string | null; header: number }
+  | { kind: 'preview'; stamp: Stamp; selection: string; index: number; binding: Binding }
+  | { kind: 'apply'; stamp: Stamp; review: string; approvals: Approvals }
+  | { kind: 'dismiss'; selection: string };
+
+export type ManagedReply =
+  | { kind: 'catalog'; state?: Snapshot | null; scope?: string | null; notice?: string | null }
+  | { kind: 'summary'; summary: Summary }
+  | { kind: 'analysis'; data: ReportAnalysis }
+  | { kind: 'current'; stamp: Stamp }
+  | { kind: 'destination'; ticket: string }
+  | { kind: 'saved' }
+  | { kind: 'files'; selection: string; files: Array<string> }
+  | { kind: 'sample'; sample: HeaderSample }
+  | { kind: 'review'; review: string; preview: Preview }
+  | { kind: 'cancelled' };
+
 export type PrintEvent =
   | { kind: 'ready'; control: string }
   | { kind: 'rows'; offset: number; rows: Array<ReferenceChangeRow> }
@@ -1547,6 +1832,7 @@ export type GroupTreeAction =
   | { kind: 'delete'; group: string; delete_descendants: boolean; confirmed: boolean; backup?: string | null };
 
 export interface IpcCommands {
+  native_managed_report: { args: NativeManagedReportArgs; result: ManagedReply };
   shared_workspace_status: { args: SharedWorkspaceStatusArgs; result: WorkspaceStatus };
   native_personal_switch_settings: { args: NativePersonalSwitchSettingsArgs; result: PersonalSwitchStatus };
   smoke_generation: { args: SmokeGenerationArgs; result: unknown };

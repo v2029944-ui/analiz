@@ -23,12 +23,14 @@ from reference_shell_layout import (
     check_sidebar_shift_labels,
     check_widescreen_margins,
 )
-from shared_period_controls import common_filters, common_period
+from shared_period_controls import common_filters, common_period, select_standard_report
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 class PreparedDesktop(unittest.TestCase):
+    historical = False
+
     @classmethod
     def setUpClass(cls, **launch_options):
         temp = tempfile.TemporaryDirectory()
@@ -80,7 +82,7 @@ class PreparedDesktop(unittest.TestCase):
             path=str(ROOT / "tests/fixtures/period-dynamics-desktop.js")
         )
         self.page.goto("https://desktop.local.test/")
-        self.assertTrue(self.page.evaluate("window.appReady"))
+        select_standard_report(self.page, historical=self.historical)
         common_period(self.page, "День", "2024-02-01", "2024-02-04", base="2024-01-01")
         self.page.evaluate("""async () => {
             const scope=fixture.scope();

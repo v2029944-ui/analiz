@@ -10,9 +10,9 @@ from mimetypes import guess_type
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from playwright.sync_api import expect, sync_playwright
 import preview_k20
-from shared_period_controls import choose_data, common_period
+from playwright.sync_api import expect, sync_playwright
+from shared_period_controls import choose_data, common_period, select_standard_report
 
 ROOT = Path(__file__).resolve().parents[2]
 DESKTOP = "\n".join(
@@ -49,7 +49,7 @@ const status = {
  report_parts:mode==='parts', daily_source_filters:mode==='parts'||mode==='personal-parts',
  personal_excel:mode==='personal-parts'
 };
-const sources=()=>[{id:'a',name:f.a},{id:'b',name:f.b}];
+const sources=()=>[{id:'a',name:f.a},{id:'b',name:f.b}].filter(s=>s.id!==f.removed);
 const report=(amount,org)=>window.calendarFixture.metrics({
  org, complete:false, periods:7, missing:amount===null?7:6,
  available_reports:amount===null?0:1,
@@ -96,7 +96,7 @@ window.__TAURI__.core.invoke=async (name,args={})=>{
   await new Promise(done=>setTimeout(done,350));
  }
  if(name==='native_read_revision')return f.revision;
- if(name==='native_settings_bootstrap')return {revision:f.revision,org_names:['Север'],reports:mode==='empty'?1:3,groups:0};
+ if(name==='native_settings_bootstrap')return {revision:f.revision,org_names:['Север'],reports:mode==='empty'?1:3,groups:0,preset_scope:'f'.repeat(64)};
  if(name==='native_parts_import_sources')return sources();
  if(name==='native_daily_bounds'){
   const {revision,data}=args.request;
@@ -288,7 +288,7 @@ def _open_page(browser, web, mode):
     page.route("https://desktop.local.test/**", serve)
     page.add_init_script(DESKTOP + "\n" + f"{{const mode={mode!r};" + IPC + "}\n")
     page.goto("https://desktop.local.test/")
-    page.wait_for_function("window.appReady && referenceFilters.scope")
+    select_standard_report(page)
     return page
 
 
@@ -305,6 +305,44 @@ def _pick(page, name):
     expect(control).to_have_text(name)
     assert control.evaluate("button=>button.scrollWidth<=button.clientWidth+1")
     page.locator("[data-apply-filters]").click()
+
+
+def _check_source_preset(page):
+    _pick(page, "B")
+    value = page.locator("#s1 .metric-value").first
+    expect(value).to_have_text("60,00")
+    page.locator("#reportToggle").click()
+    page.locator("#reportCreate").click()
+    page.locator("#editName").fill("Последний день")
+    page.locator("#editPeriod").select_option("lastDay")
+    page.locator("#editSave").click()
+    expect(page.locator("#reportSelectedName")).to_have_text("Последний день")
+    preset = page.evaluate("reportPicker.active.id")
+    page.reload()
+    assert page.evaluate("window.appReady") is True
+    page.evaluate("dailyFixture.b='Новое имя';unifiedUI.refreshWorkspace()")
+    assert page.evaluate("referenceFilters.scope") is None
+    page.locator(f'[data-preset-id="{preset}"]').click()
+    expect(value).to_have_text("60,00")
+    assert page.evaluate("""() => {
+        const {from,to,data,dataLabel}=referenceFilters.scope;
+        return from===to && from.endsWith('-01-12') &&
+            data.source_id==='b' && dataLabel==='Новое имя';
+    }""")
+    page.evaluate("""async () => {
+        dailyFixture.removed='b';
+        dailyFixture.revision++;
+        dailyFixture.calls.length=0;
+        await unifiedUI.refreshWorkspace();
+    }""")
+    expect(page.locator("#s1 .quality-notice")).to_contain_text("источник")
+    expect(page.locator("#s1 .data-card .card-heading button")).to_be_disabled()
+    assert page.evaluate("referenceFilters.scope") is None
+    assert page.evaluate("""!dailyFixture.calls.some(c=>
+        c.name==='native_daily_analysis_compare' || /import_(preview|apply)|watch/.test(c.name))""")
+    page.evaluate("dailyFixture.removed=null;dailyFixture.revision++;unifiedUI.refreshWorkspace()")
+    expect(value).to_have_text("60,00")
+    assert page.evaluate("referenceFilters.scope.data.source_id") == "b"
 
 
 def _check_saved_reports(page):
@@ -1079,6 +1117,9 @@ def run():
             executable_path=os.environ.get("ANALIZ_QA_BROWSER")
             or shutil.which("chromium")
         )
+        with closing(_open_page(browser, web, "parts")) as page:
+            _check_source_preset(page)
+
         with closing(_open_page(browser, web, "parts")) as page:
             _check_pending_source(page)
 
