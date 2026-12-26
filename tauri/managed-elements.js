@@ -44,7 +44,6 @@
   const number = (value,digits = 2) => value == null ? '—' :
     value.toLocaleString('ru-RU',{minimumFractionDigits:digits,maximumFractionDigits:digits});
   const withUnit = (label,unit) => unit ? label+' ('+unit+')' : label;
-  const result = (spec,value) => number(value,spec.digits)+(value == null || !spec.unit ? '' : ' '+spec.unit);
   const title = v => v.classic ? 'Работы · конструктор' : v.name;
   const message = err => String(err?.message || err || 'Не удалось выполнить действие.');
   function explain(spec,classic) {
@@ -55,6 +54,6 @@
     return name(f.numerator)+' / '+name(f.denominator)+(Number(f.factor) === 1 ? '' : ' × '+(f.factor || '…').replace('.',','));
   }
   window.managedElements = Object.freeze({
-    byId,el,box,note,button,field,input,check,select,today,period,number,withUnit,result,title,message,explain
+    byId,el,box,note,button,field,input,check,select,today,period,number,withUnit,title,message,explain
   });
 })();

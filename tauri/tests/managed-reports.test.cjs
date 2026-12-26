@@ -181,6 +181,55 @@ test('managed reports show percentage points separately and never average ratios
   assert.throws(()=>difference(1e308,-1e308,2),/диапазон/);
 });
 
+test('managed reports round one ratio consistently across all blocks and the total',()=>{
+  const window={managedPresets:{layout:()=>({chart:'bars'})}};
+  for(const file of ['managed-elements','managed-projection'])vm.runInNewContext(script(file),{window});
+  const {build}=window.managedProjection;
+  const divisions=['А','Б','В','Г'].map((name,id)=>({id,name}));
+  const registry={divisions,sources:[{id:1,name:'Пункт'}]};
+  const spec={fields:['Сумма','Объём'].map(name=>({name,digits:3,unit:''})),result:'Доля',
+    unit:'%',digits:0,formula:{op:'ratio',numerator:0,denominator:1,factor:'100'}};
+  const view={versions:[spec],classic:false,name:'Сводка'};
+  const item={sources:{kind:'all'},blocks:['table','comparison','chart','trend','detail'],
+    definition:1,sort:'default',metric:'result'};
+  const period={first:'2026-01-02',last:'2026-01-02'};
+  const metric=(n,d)=>({sums:[n,d],known:[1,1],rows:1,result:d?n/d*100:null});
+  function summary(total){
+    return {period,documents:1,days:1,stamp:{revision:9},partial:[],excluded_versions:[],total,
+      divisions:divisions.map(({id})=>({id,metrics:id===0?total:metric(null,null)}))};
+  }
+  const project=(metrics,prior)=>build(registry,view,item,{
+    summary:summary(metrics),baseline:summary(prior),trend:[{period,documents:1,metrics}],
+    detail:[{period,source:1,division:0,work:'А / Б\nВ',metrics}]
+  },{offset:0,limit:50});
+  for(const sign of [1,-1]){
+    const m=metric(sign*201,200);
+    const shown=String(sign*101);
+    const {meta,blocks}=project(m,metric(0,1));
+    assert.equal(meta.find(([label])=>label==='Результат')[1],shown+' %');
+    for(const [i,index] of [3,1,1,1,6].entries()){
+      assert.equal(blocks[i].rows[0][index],shown);
+      assert.equal(blocks[i].footer[index],shown);
+    }
+    assert.deepEqual(copy(blocks[1].rows[0].slice(1)),[shown,'0',shown,'—']);
+    assert.equal(project(metric(0,1),m).blocks[1].rows[0][2],shown);
+    assert.equal(blocks[2].bars[0],m.result);
+    assert.equal(blocks[4].rows[0][3],'А / Б\nВ');
+  }
+  const unknown={...metric(201,200),result:null};
+  assert.equal(project(unknown,unknown).blocks[0].footer[3],'—');
+  view.classic=true;spec.digits=2;spec.unit='руб.';spec.formula.factor='1';
+  const classic={...metric(0.009,0.2),paired_sum:0.0081,paired_quantity:0.18,
+    result:0.0081/0.18,known_per_quantity:0.009/0.2};
+  const base={...classic,paired_sum:null,paired_quantity:null,result:null};
+  const [table,comparison]=project(classic,base).blocks;
+  assert.deepEqual(copy(table.footer.slice(-2)),['0,05','0,05']);
+  assert.deepEqual(copy(comparison.rows[0].slice(1)),['0,05','—','—','—']);
+  assert.deepEqual(copy(project(base,base).blocks[0].footer.slice(-2)),['—','0,05']);
+  item.metric=0;
+  assert.equal(project(classic,base).blocks[2].footer[1],'0,009');
+});
+
 test('managed reports round signed comparison differences only after comparing unrounded ratios',()=>{
   const window={};
   for(const file of ['managed-elements','managed-projection'])vm.runInNewContext(script(file),{window});

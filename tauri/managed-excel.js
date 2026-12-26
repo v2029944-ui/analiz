@@ -1,7 +1,8 @@
 /* A native grant lives only for this dialog. Choosing a report never calls choose. */
 (function () {
   'use strict';
-  const {el,byId,box,note,button,field,input,check,select,today,title,period,withUnit,result,number} = window.managedElements;
+  const {el,byId,box,note,button,field,input,check,select,today,title,period,withUnit,number} = window.managedElements;
+  const {result} = window.managedProjection;
   const normalize = value=>value.trim().replace(/\s+/gu,' ').toLocaleLowerCase('ru');
   const current = (v,p)=>p.view===v.id && !p.archived && p.versions.at(-1).definition===v.versions.length;
 
@@ -147,9 +148,9 @@
     const find=(set,id)=>set.find(item=>item.id===id);
     const source=find(reg.sources,data.binding.source);
     const name=find(reg.profiles,data.binding.profile).name;
-    const describe=(m,def)=>{
+    const describe=(m,def,classic=v.classic)=>{
       const items=m.sums.map((x,i)=>def.fields[i].name+' '+number(x,def.fields[i].digits));
-      return 'Строк '+m.rows+' · '+items.join(' · ')+' · '+def.result+' '+result(def,m.result);
+      return 'Строк '+m.rows+' · '+items.join(' · ')+' · '+def.result+' '+result(def,m,classic);
     };
     const affected=(data.peers || []).map(peer=>{
       const b=peer.binding;
@@ -162,7 +163,7 @@
       const heading=title(other)+' · '+find(reg.sources,b.source).name+
         (peer.archived?' (архив)':'')+' · '+period(b.period);
       return el('li',{},el('strong',{},heading),note(flags.join(', ')+' · версия '+b.definition+
-        ' · '+describe(peer.metrics,other.versions[b.definition-1])));
+        ' · '+describe(peer.metrics,other.versions[b.definition-1],other.classic)));
     });
     const status={add:'Добавление',replace:'Замена вклада',unchanged:'Эти данные уже загружены'};
     const nodes=[

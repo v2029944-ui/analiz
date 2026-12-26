@@ -2,7 +2,7 @@
    here, after native aggregation, never on intermediate per-source ratios. */
 (function () {
   'use strict';
-  const {number,period,title,explain,withUnit,result} = window.managedElements;
+  const {number,period,title,explain,withUnit} = window.managedElements;
   const missing = '—';
   const indices = (headers, start = 1) => headers.map((_,i)=>i).slice(start);
 
@@ -30,6 +30,26 @@
     const magnitude = ((n < 0n ? -n : n)*scale + d/2n)/d;
     const suffix = digits ? ','+String(magnitude%scale).padStart(digits,'0') : '';
     return (n < 0n ? '-' : '')+number(magnitude/scale,0)+suffix;
+  }
+
+  function resultRatio(spec,metrics,classic) {
+    // Native nulls include incomplete pairs and excluded rows. Never infer a
+    // result from sums when the calculation did not produce one.
+    if (metrics?.result == null) return null;
+    if (classic) return [metrics.paired_sum,metrics.paired_quantity,1];
+    const f = spec.formula;
+    return f.op === 'ratio' ? [metrics.sums[f.numerator],metrics.sums[f.denominator],Number(f.factor)] : null;
+  }
+
+  function display(value,digits,ratio) {
+    if (value == null || !ratio) return number(value,digits);
+    return rounded(...operand(value,ratio),digits);
+  }
+
+  function result(spec,metrics,classic) {
+    const value = metrics.result;
+    const unit = value == null || !spec.unit ? '' : ' '+spec.unit;
+    return display(value,spec.digits,resultRatio(spec,metrics,classic))+unit;
   }
 
   function difference(current, base, digits, currentRatio, baseRatio) {
@@ -91,13 +111,14 @@
     const field = item.metric === 'result' ? spec : spec.fields[item.metric];
     const metricName = withUnit(item.metric === 'result' ? spec.result : field.name,field.unit);
     const metric = m => item.metric === 'result' ? m.result : m.sums[item.metric];
-    const format = m => number(metric(m),field.digits);
+    const ratio = m => item.metric === 'result' ? resultRatio(spec,m,view.classic) : null;
+    const format = m => m ? display(metric(m),field.digits,ratio(m)) : missing;
     const columns = [...spec.fields.map(f=>withUnit(f.name,f.unit)),withUnit(spec.result,spec.unit)];
     if (view.classic) columns.push('Известная сумма / всё количество');
     const values = (m,outOfRange=false) => [
       ...m.sums.map((v,i)=>number(v,spec.fields[i].digits)),
-      outOfRange?'Вне диапазона':number(m.result,spec.digits),
-      ...(view.classic?[outOfRange?'Вне диапазона':number(m.known_per_quantity)]:[])
+      outOfRange?'Вне диапазона':display(m.result,spec.digits,resultRatio(spec,m,view.classic)),
+      ...(view.classic?[outOfRange?'Вне диапазона':display(m.known_per_quantity,2,[m.sums[0],m.sums[1],1])]:[])
     ];
     const blocks = item.blocks.map(kind=>{
       if (kind === 'table') {
@@ -120,15 +141,9 @@
       if (kind === 'comparison') {
         const previous = new Map(baseline?.divisions.map(r=>[r.id,r.metrics])||[]);
         const baseLabel = baseline ? period(baseline.period) : 'период не определён';
-        const ratio = m=>{
-          if (!m || item.metric !== 'result') return null;
-          if (view.classic) return [m.paired_sum,m.paired_quantity,1];
-          const f = spec.formula;
-          return f.op === 'ratio' ? [m.sums[f.numerator],m.sums[f.denominator],Number(f.factor)] : null;
-        };
         const pair = (name,m,prior)=>{
           const value = metric(m), old = prior ? metric(prior) : null;
-          return [name,number(value,field.digits),number(old,field.digits),
+          return [name,format(m),format(prior),
             ...difference(value,old,field.digits,ratio(m),ratio(prior))];
         };
         const note = baseline ? notices(baseline,spec,view.classic)
@@ -156,11 +171,11 @@
     const meta = [
       ['Вид',title(view)+' · версия '+item.definition],['Вариант',item.name],['Отбор',scope],
       ...(item.description?[['Описание',item.description]]:[]),
-      ['Показатель',spec.result],['Формула',explain(spec,view.classic)],['Результат',result(spec,data.total.result)],
+      ['Показатель',spec.result],['Формула',explain(spec,view.classic)],['Результат',result(spec,data.total,view.classic)],
       ...warnings.map(text=>['Внимание',text])
     ];
     return {meta,blocks};
   }
 
-  window.managedProjection=Object.freeze({build,difference});
+  window.managedProjection=Object.freeze({build,difference,result});
 })();
