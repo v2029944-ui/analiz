@@ -1,0 +1,364 @@
+{
+  "source": {
+    "commit": "86037ea7feb86cc201a7492e69d861efcf68d320",
+    "tree": "6dd09318e8d5a213b7a87d6e9bab49040371c7b6",
+    "files": 809,
+    "bytes": 33285316,
+    "manifest_sha256": "cd3fe605c29bffc26dee9c44a7662eb92c024b214da17ac8ef0da91449476db7"
+  },
+  "base": "efd2138504947bc717f9ce8b1bf9cfa95d4f0696",
+  "integration": [
+    {
+      "pr": 20,
+      "head": "5842c953f8e753ac2625ee53c03028d6d0afe6d9",
+      "trial": "3e2428d3a63a444c1956d29c8edf31fe09508bf5",
+      "tree": "c8b5483d618ee5b2c492e77a086d2530a4494090",
+      "files": 5,
+      "ci": 51937819425,
+      "safety": 51937819449,
+      "squash": "fdcb92dc087862571d4a71dfe33f39a48af7f559",
+      "push": 51942265273,
+      "push_number": 68
+    },
+    {
+      "pr": 21,
+      "head": "2bef33c16c9e0cbf7d86a33b82f0c1259d6b78e5",
+      "trial": "f9ea0b84f6ee3d1afbabb75a4af4544701d442fa",
+      "tree": "5993294798a4a13a89dbdebfddc1da7150d56b84",
+      "files": 3,
+      "ci": 51946091860,
+      "safety": 51946091708,
+      "squash": "eb40e96055ad6ad0c1ce9db6673cf0180e4c43ea",
+      "push": 51951002809,
+      "push_number": 70
+    },
+    {
+      "pr": 22,
+      "head": "4e70e6b991af7d246f5c32e2fc7418efd9e844e4",
+      "trial": "175da543dea1ec19602f6c999c6383c5f3a99d73",
+      "tree": "6dd09318e8d5a213b7a87d6e9bab49040371c7b6",
+      "files": 85,
+      "ci": 51966796612,
+      "safety": 51966796629,
+      "squash": "86037ea7feb86cc201a7492e69d861efcf68d320",
+      "push": 51972308701,
+      "push_number": 74
+    }
+  ],
+  "windows_results": [
+    {
+      "run_number": 67,
+      "run_id": 51937819425,
+      "conclusion": "success"
+    },
+    {
+      "run_number": 68,
+      "run_id": 51942265273,
+      "conclusion": "failure",
+      "lane": "desktop"
+    },
+    {
+      "run_number": 69,
+      "run_id": 51946091860,
+      "conclusion": "success"
+    },
+    {
+      "run_number": 70,
+      "run_id": 51951002809,
+      "conclusion": "success"
+    },
+    {
+      "run_number": 73,
+      "run_id": 51966796612,
+      "conclusion": "success"
+    },
+    {
+      "run_number": 74,
+      "run_id": 51972308701,
+      "conclusion": "success"
+    }
+  ],
+  "final_checks": [
+    {
+      "run_number": 73,
+      "run_id": 51966796612,
+      "checkout": "175da543dea1ec19602f6c999c6383c5f3a99d73",
+      "attempt": 1,
+      "conclusion": "success",
+      "verify_and_build": 160689381084,
+      "steps": 57,
+      "lanes": {
+        "app": {
+          "job": 160672432970,
+          "steps": [
+            "prepare",
+            "app_tests",
+            "import_tests"
+          ]
+        },
+        "coverage_app": {
+          "job": 160672433556,
+          "steps": [
+            "inputs",
+            "measure",
+            "reports"
+          ]
+        },
+        "coverage_storage": {
+          "job": 160672433443,
+          "steps": [
+            "inputs",
+            "measure",
+            "reports"
+          ]
+        },
+        "desktop": {
+          "job": 160672433462,
+          "steps": [
+            "unsigned_build",
+            "unsigned_save",
+            "diagnostics",
+            "fresh",
+            "binaries",
+            "gui_smoke_build",
+            "python",
+            "restore",
+            "gui_smoke_dependencies",
+            "helpers",
+            "frontend",
+            "personal",
+            "gallery"
+          ]
+        },
+        "installed": {
+          "job": 160672433354,
+          "steps": [
+            "ordinary",
+            "restart",
+            "check_preview",
+            "installer",
+            "diagnostic",
+            "webview",
+            "generation",
+            "samples"
+          ]
+        },
+        "renderer": {
+          "job": 160672433289,
+          "steps": [
+            "versions",
+            "browser",
+            "fast",
+            "baseline_tests",
+            "baseline",
+            "compare",
+            "reports",
+            "reference",
+            "prepare_reference"
+          ]
+        },
+        "shared": {
+          "job": 160672433499,
+          "steps": [
+            "unsigned_build",
+            "unsigned_save",
+            "diagnostics",
+            "fresh",
+            "binaries",
+            "gui_smoke_build",
+            "python",
+            "restore",
+            "gui_smoke_dependencies",
+            "helpers",
+            "frontend",
+            "fixture",
+            "windows_icons",
+            "shared_gui_smoke",
+            "experimental"
+          ]
+        },
+        "storage": {
+          "job": 160672433332,
+          "steps": [
+            "prepare",
+            "storage_tests",
+            "share_tests"
+          ]
+        }
+      },
+      "skipped_jobs": [
+        "visual-review",
+        "windows-signed"
+      ]
+    },
+    {
+      "run_number": 74,
+      "run_id": 51972308701,
+      "checkout": "86037ea7feb86cc201a7492e69d861efcf68d320",
+      "attempt": 1,
+      "conclusion": "success",
+      "verify_and_build": 160705021425,
+      "steps": 56,
+      "lanes": {
+        "app": {
+          "job": 160689764536,
+          "steps": [
+            "prepare",
+            "app_tests",
+            "import_tests"
+          ]
+        },
+        "coverage_app": {
+          "job": 160689764865,
+          "steps": [
+            "inputs",
+            "measure",
+            "reports"
+          ]
+        },
+        "coverage_storage": {
+          "job": 160689764587,
+          "steps": [
+            "inputs",
+            "measure",
+            "reports"
+          ]
+        },
+        "desktop": {
+          "job": 160689764531,
+          "steps": [
+            "unsigned_build",
+            "unsigned_save",
+            "diagnostics",
+            "fresh",
+            "binaries",
+            "gui_smoke_build",
+            "python",
+            "restore",
+            "gui_smoke_dependencies",
+            "helpers",
+            "frontend",
+            "personal"
+          ]
+        },
+        "installed": {
+          "job": 160689764529,
+          "steps": [
+            "ordinary",
+            "restart",
+            "check_preview",
+            "installer",
+            "diagnostic",
+            "webview",
+            "generation",
+            "samples"
+          ]
+        },
+        "renderer": {
+          "job": 160689764424,
+          "steps": [
+            "versions",
+            "browser",
+            "fast",
+            "baseline_tests",
+            "baseline",
+            "compare",
+            "reports",
+            "reference",
+            "prepare_reference"
+          ]
+        },
+        "shared": {
+          "job": 160689764607,
+          "steps": [
+            "unsigned_build",
+            "unsigned_save",
+            "diagnostics",
+            "fresh",
+            "binaries",
+            "gui_smoke_build",
+            "python",
+            "restore",
+            "gui_smoke_dependencies",
+            "helpers",
+            "frontend",
+            "fixture",
+            "windows_icons",
+            "shared_gui_smoke",
+            "experimental"
+          ]
+        },
+        "storage": {
+          "job": 160689764234,
+          "steps": [
+            "prepare",
+            "storage_tests",
+            "share_tests"
+          ]
+        }
+      },
+      "skipped_jobs": [
+        "visual-review",
+        "windows-signed"
+      ]
+    }
+  ],
+  "temporary_ci_artifacts": [
+    {
+      "id": 17921594477,
+      "name": "Preview-SMB-restarts",
+      "bytes": 1133,
+      "sha256": "50fd88f97c7307d989765e265df8dd50182164c357dccb6c2289af1384ed771f",
+      "expires_at": "2027-01-02T16:27:21Z"
+    },
+    {
+      "id": 17921802265,
+      "name": "Analiz-Preview-unsigned",
+      "bytes": 9766480,
+      "sha256": "0cba3bbfe540332cb67dea69b0bd2ca4a7d6b288a6ff58e9c91cafa05f3469fa",
+      "expires_at": "2026-12-28T16:18:19Z"
+    },
+    {
+      "id": 17922281700,
+      "name": "Preview-renderer",
+      "bytes": 1493882,
+      "sha256": "58e7b5d2522e6fffacd98134ca6855c5fc1d3bf45e820a42beb71c74b275de95",
+      "expires_at": "2027-01-02T16:16:08Z"
+    },
+    {
+      "id": 17922571062,
+      "name": "Tauri-Windows-experimental",
+      "bytes": 9774535,
+      "sha256": "cec2baecd670e901edbe59cf9a25ac9671db5959f70e3edcf509fa4fd08dfdc6",
+      "expires_at": "2026-12-28T16:23:51Z"
+    },
+    {
+      "id": 17922600946,
+      "name": "Tauri-Windows-SMB-icons",
+      "bytes": 2137489,
+      "sha256": "d1e4e9d706d8033d6f74786b3ccb5ab169bf1d9013813270f1d0a2f369222aba",
+      "expires_at": "2027-01-02T16:23:54Z"
+    },
+    {
+      "id": 17922930410,
+      "name": "Tauri-Windows-WebView2-smoke",
+      "bytes": 20859560,
+      "sha256": "189a7075eb871dce7187854d3fc5c42c25d836b7080d75f2b7c45ef8b178eb5b",
+      "expires_at": "2027-01-02T16:26:09Z"
+    },
+    {
+      "id": 17923188387,
+      "name": "Preview-Rust-coverage",
+      "bytes": 14416,
+      "sha256": "a3c8dae41931c7c87245b7b54915c7bb16a8235340dd4af08eff0b1e2761e5f1",
+      "expires_at": "2027-01-02T16:42:53Z"
+    },
+    {
+      "id": 17923700011,
+      "name": "Preview-Rust-coverage-storage",
+      "bytes": 10908,
+      "sha256": "92a0203bc4dc06c7d17a27a92c5558e4854dfdd576a961f125d48fbe9e402223",
+      "expires_at": "2027-01-02T16:39:27Z"
+    }
+  ]
+}
