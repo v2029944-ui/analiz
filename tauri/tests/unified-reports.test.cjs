@@ -2162,7 +2162,7 @@ test('work with backslash requires separate confirmation of updated shared clien
    apply:(r,args)=>{sent=args;return {...r};}
   });
   await x.save();
-  assert.match(prompts[0],/Preview 12.*не смогут открыть.*Preview 13/);
+  assert.match(prompts[0],/Preview 13.*могут не открыть.*обновлены до версии с поддержкой расширенных названий/);
   assert.equal(x.calls.apply,answer?1:0);
   assert.equal(prompts.length,answer?2:1);
   if(answer)assert.equal(sent.confirmation.acceptUpdatedClients,true);

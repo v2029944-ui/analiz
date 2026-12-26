@@ -438,9 +438,7 @@ impl WorkbookTarget<'_> {
 
 fn work_refusal(code: &str) -> &'static str {
     match code {
-        "work-path" => "Название работы похоже на путь или имя файла. Проверьте указанную ячейку.",
-        "work-link" => "В названии работы обнаружены признаки ссылки. Проверьте указанную ячейку.",
-        "work-secret" => "Возможны закрытые данные в названии работы. Проверьте ячейку, не пересылая её содержимое.",
+        "work-empty" => "Название работы пустое. Проверьте указанную ячейку.",
         "work-control" => "Недопустимый управляющий символ в названии работы. Проверьте указанную ячейку.",
         "work-length" => "Название работы превышает лимит 64 КиБ с учётом кодирования. Проверьте указанную ячейку.",
         _ => "Проверьте название работы в указанной ячейке.",
@@ -687,7 +685,7 @@ impl WorkbookReview<'_> {
                         }
                         for row in rows {
                             after = row.row_index;
-                            if incremental && row.work.contains('\\') {
+                            if incremental && !needs_update.get() && analiz_import_core::shared_work_needs_updated_clients(&row.work) {
                                 needs_update.set(true);
                             }
                             let invalid = check_work.then(|| live::check_import_work(&row.work).err()).flatten();
@@ -828,7 +826,7 @@ impl WorkbookReview<'_> {
             }
             *reason = "consent";
             if review.requires_updated_clients && !confirmation.accept_updated_clients {
-                return Err("До записи обновите все компьютеры общей базы до Preview 13 или новее.".into());
+                return Err("Preview 13 и более ранние версии могут не открыть такие названия. До записи обновите все компьютеры общей базы до версии с поддержкой расширенных названий.".into());
             }
             if review.replacement_count != 0 && !confirmation.replace_part {
                 return Err("Подтвердите замену части выбранного источника.".into());

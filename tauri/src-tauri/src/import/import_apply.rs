@@ -51,8 +51,8 @@ impl ImportPreview {
                 .map_or(self.plan_hash.as_str(), |plan| plan.digest.as_str()),
         )
     }
-    pub fn shared_period_requires_update(&self, prepared: &PreparedImport<'_>, catalog_backslash: bool) -> bool {
-        self.shared_period && (prepared.period_work_has_backslash() || catalog_backslash)
+    pub fn shared_period_requires_update(&self, prepared: &PreparedImport<'_>, catalog_requires_update: bool) -> bool {
+        self.shared_period && (prepared.period_work_requires_updated_clients() || catalog_requires_update)
     }
     pub fn period_replacement_blocked(&self) -> bool {
         self.personal_period
@@ -532,7 +532,7 @@ impl Storage {
         progress: impl FnMut(ImportProgress),
     ) -> Result<ImportReceipt, String> {
         if preview.shared_period_requires_update(prepared, false) && !confirmation.accept_updated_clients {
-            return Err("До записи обновите все компьютеры общей базы до Preview 13 или новее.".into());
+            return Err("Preview 13 и более ранние версии могут не открыть такие названия. До записи обновите все компьютеры общей базы до версии с поддержкой расширенных названий.".into());
         }
         if preview.shared_period != self.parts_checkout {
             return Err("Import mode changed; preview again.".into());

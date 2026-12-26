@@ -337,7 +337,8 @@ fn records_invalid_inputs_never_publish() {
     for bad in [
         "UPDATE reports SET json=json_set(json,'$.unknown',1) WHERE id='day'",
         "UPDATE reports SET json=json_set(json,'$.rows[1].path','bad') WHERE id='day'",
-        "UPDATE reports SET json=json_set(json,'$.rows[1].work','C:\\private777') WHERE id='day'",
+        "UPDATE reports SET json=json_set(json,'$.rows[1].organization','C:\\private777') WHERE id='day'",
+        "UPDATE reports SET json=json_set(json,'$.rows[1].work','C:\\private777'||char(127)) WHERE id='day'",
         "UPDATE reports SET json=json_set(json,'$.id','other') WHERE id='day'",
         "UPDATE reports SET json=json_set(json,'$.rows[1].amount',null) WHERE id='day'",
         "UPDATE reports SET json=json_set(json,'$.end','2024-01-13'),period_end='2024-01-13' WHERE id='week'",
@@ -363,7 +364,7 @@ fn records_invalid_inputs_never_publish() {
         assert_eq!(w.local().unwrap(),base);
         n+=1;
     }
-    assert_eq!(n,17);
+    assert_eq!(n,18);
 }
 
 pub(super) fn object_sizes(dir:&Path) -> BTreeMap<String,u64> {
@@ -733,4 +734,28 @@ fn startup_display_labels_preserve_punctuation_but_reject_paths_and_private_fiel
     let mut input = Input::start(db, &writer).unwrap();
     input.send(&mut writer, YES).unwrap();
     compare(&input.db, &writer.db);
+}
+
+#[test]
+fn work_titles_in_records_are_text_but_source_paths_stay_private() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_old, mut input, mut writer, _storage, mut peer) = ready(temp.path());
+    let title = r"C:\private777";
+    assert!(records::source(title).is_err());
+    input.db.execute("UPDATE reports SET json=json_set(json,'$.rows[1].work',?1) WHERE id='day'", [title]).unwrap();
+    input.db.execute("UPDATE kv SET json=json_set(CAST(json AS TEXT),'$.groups[0].works[0]',?1,'$.catalog[0].work',?1)
+        WHERE name='settings'", [title]).unwrap();
+    let published = input.send(&mut writer, YES).unwrap();
+    assert_eq!(peer.sync().unwrap(), published);
+    for db in [&writer.db, &peer.db] {
+        let mut stmt = db.prepare("SELECT work FROM report_rows WHERE report_id='day' ORDER BY row_index").unwrap();
+        let names = stmt.query_map([], |row| row.get::<_, String>(0)).unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert_eq!(names, ["Сборка • Ω", title, "Нуль"]);
+        let (group, catalog): (String, String) = db.query_row(
+            "SELECT json_extract(json,'$.groups[0].works[0]'),json_extract(json,'$.catalog[0].work')
+             FROM kv WHERE name='settings'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(group, title);
+        assert_eq!(catalog, title);
+    }
 }

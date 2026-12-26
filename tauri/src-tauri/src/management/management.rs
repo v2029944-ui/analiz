@@ -1058,6 +1058,20 @@ impl Write for DocumentWriter {
         self.inner.flush()
     }
 }
+// A composed daily row and a settings fragment had different legacy readers.
+// These common conditions either rejected the label in both or delegated it
+// to the very same work checker in both. Otherwise a daily row alone is not
+// evidence that reusing its spelling in a settings fragment is compatible.
+fn legacy_daily_and_settings_agree_on_flagged_name(work: &str) -> bool {
+    const BREAKS: [char;3]=['\n','\r','\t'];
+    if work.contains('\\') || work.starts_with('/')
+        || (work.contains(BREAKS) && work.split(BREAKS).any(|line| line.trim_start().starts_with('/'))) {
+        return true;
+    }
+    let folded=work.to_lowercase();
+    [":/",".xls",".csv",".pdf","token=","password=","bearer "].iter().any(|s| folded.contains(s))
+}
+
 impl SettingsEditor {
     fn begin(
         root: &Path,
@@ -1088,6 +1102,7 @@ impl SettingsEditor {
         self,
         database: &Path,
         page_limit: Option<i64>,
+        guard_shared_titles: bool,
         connect: impl FnOnce() -> Result<Connection, String>,
     ) -> Result<ManagementReceipt, String> {
         if fs::canonicalize(database).map_err(err)? != self.database {
@@ -1116,6 +1131,28 @@ impl SettingsEditor {
         let revision = self.job.run(&c, || {
             let tx = c.unchecked_transaction().map_err(err)?;
             check_revision(&tx, self.expected)?;
+            if guard_shared_titles {
+                // Non-XLSX shared settings edits have no peer-upgrade acknowledgement.
+                // Inspect only newly introduced typed labels, never unrelated old settings
+                // or personal data. A title already published by an approved import is reusable.
+                let mut fresh=tx.prepare("SELECT work FROM (
+                    SELECT work FROM management_stage.management_members UNION
+                    SELECT work FROM management_stage.management_catalog
+                ) n WHERE typeof(n.work)='text'
+                  AND NOT EXISTS(SELECT 1 FROM main.management_members m WHERE m.work=n.work)
+                  AND NOT EXISTS(SELECT 1 FROM main.management_catalog c WHERE c.work=n.work)").map_err(err)?;
+                let mut visible=tx.prepare("SELECT EXISTS(SELECT 1 FROM main.report_rows r WHERE r.work=?1 AND
+                    (?2 OR NOT EXISTS(SELECT 1 FROM main.composed_report_days d WHERE d.report_id=r.report_id)))").map_err(err)?;
+                let mut rows=fresh.query([]).map_err(err)?;
+                while let Some(row)=rows.next().map_err(err)? {
+                    self.job.check()?;
+                    let w:String=row.get(0).map_err(err)?;
+                    if analiz_import_core::shared_work_needs_updated_clients(&w)
+                        && !visible.query_row(params![&w,legacy_daily_and_settings_agree_on_flagged_name(&w)], |r| r.get::<_,bool>(0)).map_err(err)? {
+                        return Err("Старые клиенты не поддерживают это новое название. Выберите совместимое название или уже опубликованное название из общей группы или справочника. Для нового несовместимого названия нужен импорт справочника в составе подтверждённого отчёта Excel с обновлением всех клиентов. Изменения не сохранены.".into());
+                    }
+                }
+            }
             tx.execute("DELETE FROM kv WHERE name='settings'", [])
                 .map_err(err)?;
             tx.execute(
@@ -1194,7 +1231,7 @@ impl Storage {
         editor: SettingsEditor,
         connection: Connection,
     ) -> Result<ManagementReceipt, String> {
-        editor.commit(&self.db_path(), None, || {
+        editor.commit(&self.db_path(), None, false, || {
             self.check_schema_version(&connection)?;
             Ok(connection)
         })
@@ -1204,7 +1241,7 @@ impl Storage {
         editor: SettingsEditor,
         page_limit: Option<i64>,
     ) -> Result<ManagementReceipt, String> {
-        editor.commit(&self.db_path(), page_limit, || self.management_connect())
+        editor.commit(&self.db_path(), page_limit, self.publishing_v2_records, || self.management_connect())
     }
     pub fn management_delete_report_with_backup(
         &self,

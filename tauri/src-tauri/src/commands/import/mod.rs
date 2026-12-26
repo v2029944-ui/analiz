@@ -450,10 +450,10 @@ fn review<T: serde::Serialize>(
     domain: &[u8],
     organizations: &[String],
 ) -> Result<NativeWideReview, String> {
-    let mut catalog_backslash = false;
+    let mut catalog_requires_update = false;
     let catalog_entries = prepared
         .visit_catalog(organizations, &AtomicBool::new(false), |_, work| {
-            catalog_backslash |= work.contains('\\');
+            catalog_requires_update = catalog_requires_update || analiz_import_core::shared_work_needs_updated_clients(work);
             Ok(())
         })
         .map_err(|e| e.to_string())?;
@@ -575,7 +575,7 @@ fn review<T: serde::Serialize>(
     }
     let issues = prepared.source_issues(0, 12).map_err(|e| e.to_string())?;
     Ok(NativeWideReview {
-        requires_updated_clients: preview.shared_period_requires_update(prepared, catalog_backslash),
+        requires_updated_clients: preview.shared_period_requires_update(prepared, catalog_requires_update),
         review_token: format!("{:x}", hash.finalize()),
         source_name: prepared.source_name().to_string(),
         source_hash: prepared.source_hash().to_string(),
@@ -725,7 +725,7 @@ pub async fn native_wide_import_apply(
                 return Err("Source, report quality, conflicts or database changed. Preview again.".into());
             }
             if current.requires_updated_clients && !confirmation.accept_updated_clients {
-                return Err("До записи обновите все компьютеры общей базы до Preview 13 или новее.".into());
+                return Err("Preview 13 и более ранние версии могут не открыть такие названия. До записи обновите все компьютеры общей базы до версии с поддержкой расширенных названий.".into());
             }
             if preview.counts().replacements>0 && !confirmation.replace_exact {
                 return Err("Exact replacement needs explicit confirmation.".into());
@@ -1054,7 +1054,7 @@ pub async fn native_legacy_import_apply(
                 return Err("Excel, report quality, conflicts or SQLite changed. Preview again.".into());
             }
             if current.requires_updated_clients && !confirmation.accept_updated_clients {
-                return Err("До записи обновите все компьютеры общей базы до Preview 13 или новее.".into());
+                return Err("Preview 13 и более ранние версии могут не открыть такие названия. До записи обновите все компьютеры общей базы до версии с поддержкой расширенных названий.".into());
             }
             if preview.counts().replacements>0 && !confirmation.replace_exact {
                 return Err("Replacing existing reports requires confirmation.".into());

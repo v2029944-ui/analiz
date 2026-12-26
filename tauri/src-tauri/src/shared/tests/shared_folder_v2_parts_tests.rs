@@ -1044,8 +1044,14 @@ fn manual_large_day_checks_work_before_splitting_value_pages() {
     let text = "Я".repeat(1200);
     let mut rows = vec![value(&text, Some(1.), Some(2.)); 63];
     rows[31] = value("Монтаж\n/ демонтаж", Some(1.), Some(2.));
+    apply(&mut input.db, DAY, 1, &["СМУ16"], &rows, None, 70).unwrap();
+    assert!(input.plan(&w, APPROVED).is_ok(), "punctuation must survive a split page");
+    rows[31] = value("Монтаж\n/private/root", Some(1.), Some(2.));
     apply(&mut input.db, DAY, 1, &["СМУ16"], &rows, None, 71).unwrap();
-    assert!(input.plan(&w, APPROVED).is_err(), "oversized page skipped work validation");
+    assert!(input.plan(&w, APPROVED).is_ok(), "a path-like title is still text on split pages");
+    rows[31] = value("Монтаж\n/private/root\u{7f}", Some(1.), Some(2.));
+    apply(&mut input.db, DAY, 1, &["СМУ16"], &rows, None, 72).unwrap();
+    assert!(input.plan(&w, APPROVED).is_err(), "oversized page skipped control validation");
     for client in [&w, &r] {
         assert_eq!(amount(&client.db, DAY), 160.);
         assert_eq!(amount(&client.db, NEXT), 60.);
@@ -1126,8 +1132,18 @@ fn review9_multiline_work_round_trips_without_opening_private_fields() {
                                       [text], |r| r.get(0)).unwrap();
         assert_eq!(exact, 1);
     }
-    for bad in ["а\n  /local/file", "а\nc:/local", "а\tprivate.xlsx", "а\npassword=value",
-                "а\u{0}б", "а\u{1b}б", "а\u{7f}б", "а\u{85}б"] {
+    for (i, work) in ["а\n  /local/file", "а\nc:/local", "а\tprivate.xlsx", "а\npassword=value"].into_iter().enumerate() {
+        apply(&mut input.db, DAY, 1, &["СМУ16"], &[value(work, Some(1.), Some(130.))], None, 74 + i as u8).unwrap();
+        transfer(&mut input, &mut w, &mut r);
+        for db in [&w.db, &r.db] {
+            assert_eq!(amount(db, DAY), 190.);
+            assert_eq!(amount(db, NEXT), 60.);
+            let n: i64 = db.query_row("SELECT count(*) FROM daily_report_part_rows WHERE work=?1",
+                                       [work], |r| r.get(0)).unwrap();
+            assert_eq!(n, 1);
+        }
+    }
+    for bad in ["а\u{0}б", "а\u{1b}б", "а\u{7f}б", "а\u{85}б"] {
         apply(&mut input.db, DAY, 1, &["СМУ16"], &[value(bad, Some(1.), Some(1.))], None, 73).unwrap();
         assert!(input.plan(&w, APPROVED).is_err(), "{bad:?}");
     }
@@ -1253,7 +1269,7 @@ fn returning_to_a_prior_sum_reuses_verified_pages_without_rewriting_them() {
 }
 
 #[test]
-fn typed_work_punctuation_and_private_values_use_the_same_rules() {
+fn typed_work_accepts_free_text_within_technical_limits() {
     for value in [r"private-work\2", "Монтаж/демонтаж", "Монтаж /демонтаж", r"Узел\\секция//", r"М...02\Т.01",
                   "  Узел 1\nØ80 × 1,5\tм² / смена  ", r"ГОСТ 12.0.1\А-01 (№ 3)"] {
         parts::check_import_work(value).unwrap();
@@ -1263,11 +1279,114 @@ fn typed_work_punctuation_and_private_values_use_the_same_rules() {
                   r"data\..\private", "x/ ./y", "../file", r".\x", r"..\x", r"~\x",
                   r"План (\\host\share)", r"Объект %TEMP%\file", r"План X:folder", "шаг /private/name",
                   "secret = example", "API-Key: example", "пароль = example", "токен: example",
-                  "token=example", "password=example", "bearer example", "a\0b", "a\u{7f}b"] {
+                  "token=example", "password=example", "bearer example"] {
+        parts::check_import_work(value).unwrap();
+    }
+    for value in ["", "  \r\n\t", "a\0b", "a\u{7f}b"] {
         assert!(parts::check_import_work(value).is_err(), "{value:?}");
     }
     for (n,ok) in [(32768,true),(32769,false)] {
         assert_eq!(parts::check_import_work(&"Я".repeat(n)).is_ok(), ok);
     }
     assert!(parts::check_import_work(&r"A\".repeat(22000)).is_err());
+}
+
+#[test]
+fn technical_labels_are_not_drive_paths() {
+    for work in [r"Монтаж \демонтаж", "Монтаж /демонтаж", "Труба D:110 мм", "Рельс L:1500 мм"] {
+        assert!(parts::check_import_work(work).is_ok(), "{work}");
+    }
+}
+
+#[test]
+fn punctuation_and_wrapped_work_names_are_data() {
+    let values = [
+        "Датчики /МодельА/ Перепроверить,",
+        "Датчики\n/МодельА/\nПерепроверить,",
+        "Датчики\n/МодельА ISX/\nПерепроверить,",
+        "Датчики / МодельА / Перепроверить,",
+        r"Монтаж \демонтаж",
+        r"Монтаж\ демонтаж",
+        "Монтаж /демонтаж",
+        "Монтаж / демонтаж",
+        "Труба D:110 мм",
+        "Рельс L:1500 мм",
+        "Размер H:1,5 мм",
+        "Работа № 2, ремонт. (Ø80 × 1,5; /МодельА/)",
+        "Ремонт\n / демонтаж",
+        "Сверка формата .xlsx",
+        "  Ремонт  , . ; (тест) /  ",
+    ];
+    let rejected: Vec<_> = values.into_iter().filter_map(|s| parts::check_import_work(s).err().map(|e| (s, e))).collect();
+    assert!(rejected.is_empty(), "unexpected refusal: {rejected:?}");
+}
+
+#[test]
+fn only_the_work_title_accepts_unrestricted_printable_text() {
+    for value in [
+        r"Датчики /МодельА/ C:\private\report.xlsx",
+        r"Датчики /МодельА/ \\server\share",
+        "Датчики /МодельА/ ../private",
+        "Датчики /МодельА/ /private/root",
+        "Датчики /МодельА/ report.xlsx",
+        "Датчики /МодельА/ https://example.invalid",
+        "Датчики /МодельА/ token=example",
+        "Датчики /МодельА/ пароль: example",
+    ] { parts::check_import_work(value).unwrap(); }
+    assert_eq!(parts::check_import_work("Узел /Тип/ a\0b").unwrap_err(), "work-control");
+    for value in [r"C:\demo\book", "https://example.invalid", "password=example", "план.xlsx", "/путь"] {
+        parts::check_import_work(value).unwrap();
+        assert_eq!(parts::check_import_header(&[value], "[]").unwrap_err(), "XLSX-ORG");
+        let issues = serde_json::json!([{"reason":value}]).to_string();
+        assert_eq!(parts::check_import_header(&[], &issues).unwrap_err(), "XLSX-QUALITY");
+    }
+}
+
+#[test]
+fn retained_sentence_punctuation_and_dimension_ratios_are_work_data() {
+    for title in ["Осмотр /МодельА/.", "Осмотр /МодельА/: проверить", "Осмотр /МодельА/!",
+                  "Осмотр /МодельА/?", "Осмотр /МодельА/—проверить", "Осмотр /МодельА/ и /Урал/.",
+                  "Ремонт. /МодельА/. Повторить.", "Осмотр\n/МодельА/.", "Осмотр\t/ISX 15/!", "Датчики\n/МодельА/: проверить", "Размер D:12/24 мм"] {
+        assert!(parts::check_import_work(title).is_ok(), "{title:?}");
+    }
+    for title in ["/каталог/.", "/каталог/узел/.", "Осмотр /tmp/.", "Осмотр /var/log/.", "Осмотр /каталог/../",
+                  "Осмотр /Модель/.xlsx", "Осмотр /Модель/../узел", "Размер D:12/24/узел мм",
+                  "Размер D:12/узел мм", "Размер D:12/24", "Размер D:/12/24 мм"] {
+        parts::check_import_work(title).unwrap();
+    }
+}
+
+pub(super) fn punctuation_samples() -> Vec<String> {
+    let ascii = ('!'..='~').filter(char::is_ascii_punctuation);
+    let extra = "«»„“”‘’№°±×÷Ø∅²³…–—−·•→↔≤≥≠≈₽€✅🔧";
+    let mut cases = Vec::new();
+    for c in ascii.chain(extra.chars()) {
+        cases.extend([
+            format!("{c}Узел{c}"), format!("Узел {c}{c} ДВС"), format!("Деталь\n{c}Тип-1.2{c}\nСнять,"),
+            format!("Узел /Тип-1.2/{c}"), format!("Узел {c}/Тип-1.2/{c}"), format!("Узел /{c}/"),
+        ]);
+    }
+    cases
+}
+
+#[test]
+fn work_titles_accept_printable_punctuation_independently_of_position() {
+    let cases = punctuation_samples();
+    assert_eq!(cases.len(), 384);
+    for title in cases {
+        assert!(parts::check_import_work(&title).is_ok(), "{title:?}");
+    }
+}
+
+#[test]
+fn work_titles_do_not_classify_displays_as_paths_or_credentials() {
+    let cases = [
+        "Осмотр /ДВС/…", "Замена /ИС-2/?!", "Размер D:12/24мм.", "Марка X:LS",
+        "Клапан\n/Модель/\nПерепроверить,", "Сервис /М-123/...", "Сервис /Блок/—1",
+        r"Пример C:\demo\text.pdf", "//участок/1", "Печать a.xlsx", "file: пример",
+        "Обучение https://example.invalid/test", "Token ring", "Сброс пароля Password",
+        "Bearer", "data: ТУ", "API_KEY (тест)", "Дата\tвремя\r\n№2", "🛠️ № 2 < 5 & 7 > 1",
+    ];
+    let failed = cases.iter().filter(|s| parts::check_import_work(s).is_err()).count();
+    assert_eq!(failed, 0, "rejected {failed}/{} labels", cases.len());
 }
