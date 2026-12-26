@@ -347,6 +347,61 @@ test('managed reports export every detail once and stop on cancellation or a sho
   assert.deepEqual(calls,[50]);
 });
 
+test('managed reports preflight the combined cell count before fetching any detail page',async()=>{
+  const {api:{complete}}=outputTools();
+  const small=kind=>({kind,headers:Array(5).fill('h'),rows:Array(4).fill(Array(5).fill('1'))});
+  const table=small('table'), comparison=small('comparison');
+  const row=Array(8).fill('1'), noop=()=>{};
+  let calls=0;
+  const detail={kind:'detail',headers:Array(8).fill('h'),page:{count:62495,offset:0},
+    rows:Array(50).fill(row),lines:batch=>batch};
+  const more=async(start,limit)=>{
+    ++calls;
+    return Array(Math.min(limit,detail.page.count-start)).fill(row);
+  };
+  const read=(blocks,kind='all')=>complete({meta:[],blocks},kind,{more},noop,noop);
+  const blocks=[table,comparison,detail];
+  const exact=await read(blocks);
+  assert.equal(exact.blocks[2].rows.length,62495); // 40 + 62,495 * 8 = 500,000
+  assert.ok(calls>0);
+  detail.page.count++;
+  calls=0;
+  for(const offset of [0,50]){
+    detail.page.offset=offset;
+    await assert.rejects(read(blocks),/Слишком большой отчёт/);
+    await assert.rejects(read([detail,table,comparison]),/Слишком большой отчёт/);
+    assert.equal(calls,0);
+  }
+  assert.equal((await read(blocks,'table')).blocks[0],table);
+  assert.equal(calls,0);
+  assert.equal((await read(blocks,'detail')).blocks[0].rows.length,62496);
+  assert.ok(calls>0);
+});
+
+test('managed reports count UTF-16 units across visible and fetched rows before requesting more',async()=>{
+  const {api:{complete}}=outputTools();
+  const empty=['',''], noop=()=>{};
+  const prefix='😀'.repeat(7999999);
+  for(const offset of [0,50]){
+    for(const suffix of ['ab','abc']){
+      let calls=0;
+      const detail={kind:'detail',headers:['a','b'],page:{count:551,offset},
+        rows:Array(50).fill(empty),lines:batch=>batch};
+      if(!offset) detail.rows[0]=[prefix,''];
+      const more=async(start,limit)=>{
+        ++calls;
+        const rows=Array(Math.min(limit,551-start)).fill(empty);
+        if(calls===1) rows[0]=offset?[prefix,suffix]:[suffix,''];
+        return rows;
+      };
+      const promise=complete({blocks:[detail]},'all',{more},noop,noop);
+      if(suffix==='ab') assert.equal((await promise).blocks[0].rows.length,551);
+      else await assert.rejects(promise,/Слишком большой отчёт/);
+      assert.equal(calls,suffix==='ab'?2:1);
+    }
+  }
+});
+
 test('managed reports abandon an uncommitted save when leaving and returning to the same view',async()=>{
   const {api,controls}=outputTools();
   const requests=[];

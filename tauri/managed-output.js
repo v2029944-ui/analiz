@@ -8,24 +8,32 @@
   const titles = {table:'Таблица',chart:'График',trend:'Динамика',comparison:'Сравнение',detail:'Детализация'};
 
   async function complete(projection,kind,actions,ensure,progress) {
+    const maxCells=500000;
+    const selected=projection.blocks.filter(block=>kind==='all' || block.kind===kind);
+    if (!selected.length) throw Error('Выберите блок для вывода.');
+    // Each page reports the full detail count. Include the other selected
+    // blocks before requesting rows, even when detail is ordered first.
+    let expected=0;
+    for (const {page,headers,rows} of selected) {
+      expected+=page ? page.count*headers.length : rows.reduce((sum,row)=>sum+row.length,0);
+      if (expected>maxCells) throw Error(excessive);
+    }
     const blocks=[];
-    let bytes=0, cells=0;
+    let utf16Units=0, cells=0;
     const inspect=rows=>{
       for (const row of rows) {
         cells+=row.length;
-        for (const text of row) bytes+=text.length;
-        if (cells>500000 || bytes>16000000) throw Error(excessive);
+        for (const text of row) utf16Units+=text.length;
+        if (cells>maxCells || utf16Units>16000000) throw Error(excessive);
       }
     };
-    for (const block of projection.blocks) {
-      if (kind!=='all' && block.kind!==kind) continue;
+    for (const block of selected) {
       const {page,lines} = block;
       if (!page || page.offset===0 && block.rows.length===page.count) {
         inspect(block.rows);
         blocks.push(block);
         continue;
       }
-      if (page.count*block.headers.length>500000) throw Error(excessive);
       const rows=[];
       // Reuse the visible first page where possible. An offset page is
       // not the beginning, so the complete output always starts at zero.
@@ -45,7 +53,6 @@
       }
       blocks.push({...block,rows});
     }
-    if (!blocks.length) throw Error('Выберите блок для вывода.');
     return {meta:projection.meta,blocks};
   }
 
