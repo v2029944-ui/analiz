@@ -233,6 +233,24 @@ test('file status and last successful sync follow committed reports and the sele
  assert.equal(x.auto.lastSuccessfulImport(x.snapshot.folder),null);
  assert.equal(result('one.xlsx'),null);
 });
+test('a repeated listing after a failed or unacknowledged write cannot apply the same rule twice',async()=>{
+ const x=mount({apply:()=>{throw Error('no receipt');}});
+ const before=structuredClone(x.snapshot);
+ delete before.rules['one.xlsx'];
+ await x.auto.updateSnapshot(before);
+ x.snapshot.revision++;
+ await x.toggle(true);
+ const unchanged=structuredClone(x.snapshot);
+ const file=unchanged.files[0],rule=unchanged.rules[file.name];
+ assert.equal(x.auto.fileStatus(unchanged.folder,file,rule),'manual');
+ assert.equal(x.auto.fileStatus(unchanged.folder,file,undefined),null);
+ await x.auto.updateSnapshot(unchanged);
+ await x.auto.updateSnapshot({...unchanged,revision:unchanged.revision+1});
+ assert.equal(x.requests('apply').length,1);
+ assert.equal(x.auto.lastSuccessfulImport(unchanged.folder),null);
+ assert.equal(x.auto.fileStatus(unchanged.folder,file,rule),'manual');
+});
+
 test('a rejected import never sets a successful sync time',async()=>{
  const x=mount({apply:()=>{throw Error('write failed');}});
  await x.toggle(true);
