@@ -14,7 +14,12 @@ from typing import NamedTuple
 from playwright.sync_api import expect
 from reference_data_smoke import choose_calendar_date
 from reference_print_periods import _check_button, _csv_rows, _number
-from shared_period_controls import choose_data, common_filters, common_period
+from shared_period_controls import (
+    choose_data,
+    common_filters,
+    common_period,
+    select_standard_report,
+)
 from windows_smoke import (
     api,
     assert_rejected,
@@ -62,10 +67,15 @@ def expect_amount(page, value):
     expect(amount).to_have_text(value, timeout=90_000)
 
 
-def open_summary(page):
+def open_summary(page, *, day_on_select=None):
     page.locator("#sharedHeader .main-nav").get_by_role(
         "button", name="Сводка", exact=True
     ).click()
+    # A new checkout clears the report. Opening Summary only expands its picker.
+    if page.evaluate("window.reportPicker.active === null"):
+        select_standard_report(page)
+        if day_on_select:
+            common_period(page, "День", day_on_select)
     expect(page.locator("#s1")).to_be_visible()
 
 
@@ -1364,7 +1374,7 @@ def _import_daily_parts(client, first, second, native_select):
         changed=2,
         expected_warning=True,
     )
-    open_summary(page)
+    open_summary(page, day_on_select=FIRST_DAY)
     expect_amount(page, "160,00")
     previous = stored_report_parts(client)
     preserved = _unchanged_daily_parts(previous, renamed, first, second, 100)
@@ -1382,7 +1392,7 @@ def _import_daily_parts(client, first, second, native_select):
             replace=bool(changed),
             changed=changed,
         )
-        open_summary(page)
+        open_summary(page, day_on_select=FIRST_DAY)
         expect_amount(page, "190,00")
         current = stored_report_parts(client)
         assert _unchanged_daily_parts(current, renamed, first, second, 130) == preserved
