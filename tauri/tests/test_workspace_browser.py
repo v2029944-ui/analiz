@@ -3,6 +3,7 @@
 import os
 import re
 import unittest
+from itertools import pairwise
 from unittest.mock import patch
 
 import test_period_dynamics_browser as browser
@@ -379,14 +380,27 @@ class Workspace(unittest.TestCase):
             with self.subTest(width=width):
                 page.set_viewport_size({"width": width, "height": 900})
                 actions = page.locator("#s1 .title-row button:visible")
-                expect(actions).to_have_count(2)
-                left, right = actions.evaluate_all("""buttons => buttons.map(button => {
+                expect(actions).to_have_count(3)
+                boxes = actions.evaluate_all("""buttons => buttons.map(button => {
                     const {left, right, top, height} = button.getBoundingClientRect();
-                    return {left, right, top, height};
+                    const name = button.hasAttribute('data-print-report') ? 'print' : button.id;
+                    const center = document.elementFromPoint((left + right) / 2, top + height / 2);
+                    return {name, left, right, top, height, reachable: button.contains(center)};
                 }).sort((a, b) => a.left - b.left)""")
-                self.assertGreaterEqual(right["left"] - left["right"], 6)
-                self.assertAlmostEqual(left["top"], right["top"], delta=0.5)
-                self.assertAlmostEqual(left["height"], right["height"], delta=0.5)
+                expected = (
+                    ["reportEdit", "print", "summaryFilters"]
+                    if width <= 920
+                    else ["reportEdit", "summaryOrder", "print"]
+                )
+                self.assertEqual([box["name"] for box in boxes], expected)
+                self.assertTrue(all(box["reachable"] for box in boxes), boxes)
+                self.assertGreaterEqual(boxes[0]["left"], 0)
+                self.assertLessEqual(boxes[-1]["right"], width)
+                for left, right in pairwise(boxes):
+                    self.assertGreaterEqual(right["left"] - left["right"], 6)
+                for key in ("top", "height"):
+                    values = [box[key] for box in boxes]
+                    self.assertAlmostEqual(min(values), max(values), delta=0.5)
                 csv = page.locator("#s1 .data-card .card-heading button").bounding_box()
                 option = page.locator("#s1 label:has(#summaryPairedCsv)").bounding_box()
                 gap = option["x"] - csv["x"] - csv["width"]
