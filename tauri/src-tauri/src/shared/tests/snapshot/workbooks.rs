@@ -1195,3 +1195,52 @@ fn manual_period_reimport_checks_consent_and_the_current_shared_head() {
     assert!(!runtime.status().unwrap().pending);
     assert!(runtime.execute(token, Access::ManualPeriodWrite, |_| Ok(())).is_err());
 }
+
+
+#[test]
+fn manual_week_and_month_extended_work_label_requires_compatible_peers() {
+    use crate::storage::{import_apply_tests, ImportConfirmation, ImportJob};
+    use analiz_import_core::StageArea;
+    for kind in ["week", "month"] {
+        let root = tempfile::tempdir().unwrap();
+        let folder = directory_at(root.path(), "extended-label-period");
+        Checkout::open(&folder, &directory_at(root.path(), "seed")).unwrap().commit().unwrap();
+        activate_fixture(root.path(), &folder, read_head(&folder).unwrap().unwrap());
+        let area = StageArea::open(root.path().join("stage")).unwrap();
+        let source = root.path().join("period.xlsx");
+        let work = "Датчики\n/МодельА/\nПерепроверить,";
+        import_apply_tests::named_fixture(&source, 2, work);
+        let runtime = Runtime::new(root.path().join("writer")).unwrap();
+        let active = connect_runtime(&runtime, &folder);
+        let token = Some(active.workspace_token.as_str());
+        let before = read_head(&folder).unwrap();
+        let apply = |allow| {
+            let input = import_apply_tests::prepared(&area, &source, kind, "2024-01-01");
+            assert!(input.period_work_requires_updated_clients());
+            runtime.execute(token, Access::ManualPeriodWrite, |store| {
+                let preview = store.preview_import(&input)?;
+                assert!(preview.shared_period_requires_update(&input, false));
+                store.apply_import(&input, &preview, ImportConfirmation {
+                    replace_exact: true, accept_updated_clients: allow, ..Default::default()
+                }, &ImportJob::new(), |_| {})
+            })
+        };
+        assert!(apply(false).unwrap_err().contains("Preview 13"));
+        assert_eq!(read_head(&folder).unwrap(), before);
+        let applied = apply(true).unwrap();
+        assert_eq!((applied.reports, applied.rows), (1, 2));
+        let committed = read_head(&folder).unwrap();
+        let repeat = apply(true).unwrap();
+        assert_eq!((repeat.reports, repeat.rows, repeat.replaced), (0, 0, 0));
+        assert_eq!(read_head(&folder).unwrap(), committed);
+        let peer = Runtime::new(root.path().join("reader")).unwrap();
+        let reader = connect_runtime(&peer, &folder);
+        let names = peer.execute(Some(&reader.workspace_token), Access::Read, |store| {
+            let db = store.connect()?;
+            let mut stmt = db.prepare("SELECT json_extract(value,'$.work') FROM reports, json_each(CAST(reports.json AS TEXT),'$.rows') WHERE reports.period_start='2024-01-01'").map_err(err)?;
+            let names = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+            Ok(names)
+        }).unwrap();
+        assert_eq!(names, [format!("{work} 3"), format!("{work} 4")]);
+    }
+}

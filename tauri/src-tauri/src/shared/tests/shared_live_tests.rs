@@ -703,16 +703,21 @@ fn startup_legacy_group_preserves_display_punctuation_and_backup() {
 
 #[test]
 fn startup_rejected_label_keeps_original_and_allows_explicit_retry() {
+    rejected_legacy_group("Испытание", "Узел/../пример", live::LEGACY_READER_ERROR);
+    rejected_legacy_group("Узел/../пример", "Испытание", live::LABEL_ERROR);
+}
+
+fn rejected_legacy_group(group: &str, work: &str, message: &str) {
     let root = tempfile::tempdir().unwrap();
     let base = root.path().join("old");
-    legacy_group(&base, "Испытание", "Узел/../пример");
+    legacy_group(&base, group, work);
     let folder = directory(&base.join("legacy")).unwrap();
     let original = path(&folder, head(&folder).unwrap());
     let proof = migration::digest(&original).unwrap();
     let (_lease, client) = launch(&base);
     for status in [client.status().unwrap(), client.sync().unwrap()] {
         assert!(!status.available && !status.pending && status.manual_retry_only);
-        assert_eq!(status.error.as_deref(), Some(live::LABEL_ERROR));
+        assert_eq!(status.error.as_deref(), Some(message));
         assert!(!status.error.unwrap().contains("Узел"));
         assert!(!folder.join("analiz-generation-live.snapshot").exists());
         assert_eq!(migration::digest(&original).unwrap(), proof);
@@ -1034,6 +1039,10 @@ fn wide_pair_book(path: &Path, second: &str, warning: bool) {
     pair_labels(path, "Монтаж / демонтаж", second, warning, 4);
 }
 
+fn xml_label(work: &str) -> String {
+    work.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('\r', "&#13;")
+}
+
 fn pair_labels(path: &Path, first: &str, second: &str, warning: bool, row: usize) {
     use std::io::Write;
     let mut book = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
@@ -1048,8 +1057,13 @@ fn pair_labels(path: &Path, first: &str, second: &str, warning: bool, row: usize
         <Relationship Id="r1" Target="worksheets/sheet4.xml" Type="worksheet"/>
         <Relationship Id="r2" Target="worksheets/sheet3.xml" Type="worksheet"/></Relationships>"#);
     for (n, year, work) in [(4, 2024, first), (3, 2025, second)] {
+        let work = xml_label(work);
         let control = if warning { 131 } else { 130 };
-        let (year, d1, d2) = if row == 3638 && n == 4 { (2023, "09", "10") } else { (year, "05", "06") };
+        let (year, d1, d2) = match (row, n) {
+            (3638, 4) => (2023, "09", "10"),
+            (1819, 4) => (2023, "10", "11"),
+            _ => (year, "05", "06"),
+        };
         part(&format!("xl/worksheets/sheet{n}.xml"), &format!(r#"<worksheet><sheetData>
             <row r="1"><c r="A1" t="inlineStr"><is><t>Работа</t></is></c>
             <c r="B1" t="inlineStr"><is><t>{year}-01-{d1}</t></is></c>
@@ -1069,7 +1083,7 @@ fn pair_labels(path: &Path, first: &str, second: &str, warning: bool, row: usize
 }
 
 #[test]
-fn manual_wide_rejects_private_work_in_preview_and_rechecks_consent() {
+fn manual_wide_rejects_control_characters_in_preview_and_rechecks_consent() {
     use crate::storage::shared_runtime::WorkbookInput;
     let root = tempfile::tempdir().unwrap();
     let base = root.path().join("seed");
@@ -1087,9 +1101,16 @@ fn manual_wide_rejects_private_work_in_preview_and_rechecks_consent() {
     let file = path.to_str().unwrap();
     let preview = || writer.preview_parts_import(&token, file, &options, &id);
     let input = || WorkbookInput { workspace: &token, source: file, options: &options, source_id: &id };
-    for invalid in ["private-work\n/ демонтаж", r"private-work\..\2", r"C:\private-work\2", "private-work token=xyz"] {
-        wide_pair_book(&path, invalid, false);
-        let refused = preview().err().expect("unsafe work passed preview");
+    for title in ["private-work\n/private/root", r"private-work\..\2", r"C:\private-work\2", "private-work token=xyz"] {
+        wide_pair_book(&path, title, false);
+        let review = preview().expect("a title is free text");
+        assert!(review.requires_updated_clients);
+        let denied = writer.apply_parts_import(&token, file, &options, &id, &review.review_token,
+            &PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true });
+        assert!(denied.err().expect("update consent required").contains("Preview 13"));
+        wide_pair_book(&path, &format!("{title}\u{7f}"), false);
+        let refused = preview().err().expect("invalid control passed preview");
+        assert!(refused.contains("управляющий символ"));
         for part in ["XLSX-WORK", "лист 2", "2025-01-05", "A4"] {
             assert!(refused.contains(part), "{refused}");
         }
@@ -1258,8 +1279,350 @@ fn manual_work_labels_exact_in_wide_book_and_peer_cache() {
     assert!(reopened.sync().unwrap().available);
     verify(&reopened);
     pair_labels(&book, first, r"D:\private\last", false, 3638);
-    let failure = preview().err().expect("path in last worksheet passed");
+    let review = preview().expect("path-shaped text in a title is valid");
+    assert!(review.requires_updated_clients);
+    assert!(writer.apply_parts_import(&token, file, &options, source, &review.review_token,
+        &PartsImportConfirmation { accept_updated_clients: false, ..flags }).is_err());
+    pair_labels(&book, first, "D:\\private\\last\u{7f}", false, 3638);
+    let failure = preview().err().expect("control character in last worksheet passed");
     assert!(failure.contains("XLSX-WORK") && failure.contains("A3638") && !failure.contains("private"));
     assert_eq!(reopened.sync().unwrap().generation, Some(before + 1));
     verify(&reopened);
+}
+
+#[test]
+fn shared_titles_a1819_survive_preview_apply_and_fresh_checkout() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("shared");
+    fs::create_dir(&folder).unwrap();
+    let (_lease, writer) = launch(&temp.path().join("one"));
+    let token = connect(&writer, &folder, true);
+    let initial = writer.status().unwrap().generation.unwrap();
+    let source = &writer.parts_import_sources(&token).unwrap()[0].id;
+    let options = PartsWorkbook::Wide { options: Default::default() };
+    let book = temp.path().join("pair.xlsx");
+    let file = book.to_str().unwrap();
+    let preview = || writer.preview_parts_import(&token, file, &options, source);
+    let first = r"Монтаж \демонтаж";
+    let second = "Монтаж /демонтаж";
+    pair_labels(&book, first, second, false, 1819);
+    let review = preview().unwrap();
+    assert!(review.requires_updated_clients);
+    let mut flags = PartsImportConfirmation {
+        accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true,
+    };
+    let save = |review_token: &str, flags: &PartsImportConfirmation| writer.apply_parts_import(&token, file, &options, source, review_token, flags);
+    assert!(save(&review.review_token, &flags).is_err());
+    assert_eq!(writer.status().unwrap().generation, Some(initial));
+    flags.accept_updated_clients = true;
+    save(&review.review_token, &flags).unwrap();
+
+let repeat = preview().unwrap();
+    save(&repeat.review_token, &flags).unwrap();
+    assert_eq!(writer.status().unwrap().generation, Some(initial + 1));
+    let profile = temp.path().join("two");
+    for open in 0..2 {
+        let (_lease, reader) = launch(&profile);
+        if open == 0 { connect(&reader, &folder, false); }
+        let status = reader.sync().unwrap();
+        assert_eq!(status.generation, Some(initial + 1));
+        assert_eq!(amounts(&reader), [21.,130.,21.,130.]);
+        let works = reader.execute(Some(&status.workspace_token), Access::Read, |store| {
+            let db = store.connect()?;
+            let mut q = db.prepare("SELECT work FROM daily_report_part_rows ORDER BY day").map_err(err)?;
+            let rows = q.query_map([], |r| r.get::<_, String>(0)).map_err(err)?
+                .collect::<rusqlite::Result<Vec<String>>>().map_err(err)?;
+            Ok(rows)
+        }).unwrap();
+        assert_eq!(works, [first,first,second,second]);
+    }
+}
+
+#[test]
+fn shared_a1819_paired_slashes_and_linebreaks_roundtrip_without_merging() {
+    check_wide_titles("Датчики\n/МодельА/\nПерепроверить,", "Датчики /МодельА/ Перепроверить,");
+}
+
+#[test]
+fn work_titles_roundtrip_as_plain_text_across_clients() {
+    check_wide_titles(
+        "Насос /Т-2/… «ТО» < 5 & 7 > 1 № 5 + 17 %\r\nРазмер D:12/24мм.",
+        r#"Узел "№2" — C:\demo\план.xlsx, этап 1/2"#,
+    );
+    check_wide_titles(
+        "Запись https://example.invalid/?n=2&k=3 + TOKEN (обозначение)",
+        "Проверка\n/Тип-1.2/?!\nA:B → [№3] ★ × ± @ # $ ; : ^ | ~",
+    );
+}
+
+fn check_wide_titles(first: &str, second: &str) {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("shared");
+    fs::create_dir(&folder).unwrap();
+    let (_lease, writer) = launch(&temp.path().join("writer"));
+    let token = connect(&writer, &folder, true);
+    let initial = writer.status().unwrap().generation.unwrap();
+    let source = &writer.parts_import_sources(&token).unwrap()[0].id;
+    let options = PartsWorkbook::Wide { options: Default::default() };
+    let book = temp.path().join("labels.xlsx");
+    let file = book.to_str().unwrap();
+    pair_labels(&book, first, second, false, 1819);
+    let preview = || writer.preview_parts_import(&token, file, &options, source);
+    let review = preview().unwrap();
+    assert!(review.requires_updated_clients, "old readers may reject this spelling");
+    let mut flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true };
+    assert!(writer.apply_parts_import(&token, file, &options, source, &review.review_token, &flags).is_err());
+    assert_eq!(writer.status().unwrap().generation, Some(initial));
+    flags.accept_updated_clients = true;
+    writer.apply_parts_import(&token, file, &options, source, &review.review_token, &flags).unwrap();
+    let repeat = preview().unwrap();
+    writer.apply_parts_import(&token, file, &options, source, &repeat.review_token, &flags).unwrap();
+    assert_eq!(writer.status().unwrap().generation, Some(initial + 1));
+    let profile = temp.path().join("reader");
+    for open in 0..2 {
+        let (_lease, reader) = launch(&profile);
+        if open == 0 { connect(&reader, &folder, false); }
+        let status = reader.sync().unwrap();
+        assert_eq!(status.generation, Some(initial + 1));
+        assert_eq!(amounts(&reader), [21.,130.,21.,130.]);
+        let works = reader.execute(Some(&status.workspace_token), Access::Read, |store| {
+            let db = store.connect()?;
+            let mut q = db.prepare("SELECT work FROM daily_report_part_rows ORDER BY day").map_err(err)?;
+            let rows = q.query_map([], |r| r.get::<_, String>(0)).map_err(err)?.collect::<rusqlite::Result<Vec<String>>>().map_err(err)?;
+            Ok(rows)
+        }).unwrap();
+        assert_eq!(works, [first,first,second,second]);
+    }
+}
+
+
+#[test]
+fn ordinary_punctuation_and_numeric_notation_do_not_require_peer_update() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("shared"); fs::create_dir(&folder).unwrap();
+    let (_lease, writer) = launch(&temp.path().join("writer"));
+    let token = connect(&writer, &folder, true);
+    let source = &writer.parts_import_sources(&token).unwrap()[0].id;
+    let opts = PartsWorkbook::Wide { options: Default::default() };
+    let book = temp.path().join("labels.xlsx"); let file = book.to_str().unwrap();
+    let first = "Датчики /МодельА/ Перепроверить,";
+    let second = "Труба D:110 мм";
+    pair_labels(&book, first, second, false, 1819);
+    let review = writer.preview_parts_import(&token, file, &opts, source).unwrap();
+    assert!(!review.requires_updated_clients);
+    let flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true };
+    writer.apply_parts_import(&token, file, &opts, source, &review.review_token, &flags).unwrap();
+    let (_lease, peer) = launch(&temp.path().join("reader"));
+    let peer_token = connect(&peer, &folder, false);
+    let names = peer.execute(Some(&peer_token), Access::Read, |store| {
+        let db = store.connect()?;
+        let mut stmt = db.prepare("SELECT work FROM daily_report_part_rows ORDER BY day").map_err(err)?;
+        let names = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+        Ok(names)
+    }).unwrap();
+    assert_eq!(names, [first, first, second, second]);
+    assert_eq!(amounts(&peer), [21.,130.,21.,130.]);
+}
+
+#[test]
+fn a1819_sentence_and_ratio_survive_real_parts_entrypoints() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("share");
+    fs::create_dir(&folder).unwrap();
+    let (_lease, writer) = launch(&root.path().join("writer"));
+    let token = connect(&writer, &folder, true);
+    let generation = writer.status().unwrap().generation.unwrap();
+    let source = &writer.parts_import_sources(&token).unwrap()[0].id;
+    let book = root.path().join("punct.xlsx");
+    let (a,b) = ("Осмотр\n/МодельА/.", "Размер D:12/24 мм");
+    pair_labels(&book, a, b, false, 1819);
+    let opts = PartsWorkbook::Wide { options: Default::default() };
+    let preview = || writer.preview_parts_import(&token, book.to_str().unwrap(), &opts, source).unwrap();
+    let review = preview();
+    assert!(review.requires_updated_clients, "legacy reader rejects the final dot component");
+    let mut flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true };
+    let apply = |review_token: &str, consent: &PartsImportConfirmation| writer.apply_parts_import(&token, book.to_str().unwrap(), &opts, source, review_token, consent);
+    assert!(apply(&review.review_token, &flags).is_err());
+    assert_eq!(writer.status().unwrap().generation, Some(generation));
+    flags.accept_updated_clients = true;
+    apply(&review.review_token, &flags).unwrap();
+    apply(&preview().review_token, &flags).unwrap();
+    assert_eq!(writer.status().unwrap().generation, Some(generation+1));
+    let (_lease, peer) = launch(&root.path().join("reader"));
+    let other = connect(&peer, &folder, false);
+    let names = peer.execute(Some(&other), Access::Read, |s| {
+        let db = s.connect()?;
+        let mut q=db.prepare("SELECT work FROM daily_report_part_rows ORDER BY day").map_err(err)?;
+        let rows=q.query_map([],|r|r.get::<_,String>(0)).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+        Ok(rows)
+    }).unwrap();
+    assert_eq!(names,[a,a,b,b]);
+    assert_eq!(amounts(&peer),[21.,130.,21.,130.]);
+    // Once the exact text is already in the shared report, using it in a
+    // manual catalog edit must not prompt for or require another import.
+    let rev=writer.execute(Some(&token), Access::Read, |s| {
+        s.prepare_management_bootstrap()?;
+        s.revision()
+    }).unwrap();
+    writer.edit_report_independent_settings(Some(&token),rev,
+        crate::storage::shared_runtime::ReportIndependentEdit::AddCatalogEntry {
+            work:a.into(),organization:None,
+        }).unwrap();
+    assert!(peer.sync().unwrap().available);
+    // Each published generation has its own private checkout; the UI obtains
+    // the current management bootstrap before submitting the next edit.
+    let revision=|| writer.execute(Some(&token),Access::Read,|s|{
+        s.prepare_management_bootstrap()?;
+        s.revision()
+    }).unwrap();
+    use crate::storage::shared_runtime::ReportIndependentEdit::{CreateGroupWithMembers, SaveGroupMembers};
+    writer.edit_report_independent_settings(Some(&token),revision(),CreateGroupWithMembers {
+        id:"existing".into(),name:"Проверенные работы".into(),works:vec![a.into()],
+    }).unwrap();
+    let id=writer.execute(Some(&token),Access::Read,|s|{
+        s.prepare_management_bootstrap()?;
+        s.connect()?.query_row("SELECT handle FROM management_groups WHERE id='existing'",[],|r| r.get::<_,i64>(0)).map_err(err)
+    }).unwrap();
+    for works in [vec![a.to_string()], vec![]] {
+        writer.edit_report_independent_settings(Some(&token),revision(),SaveGroupMembers {
+            handle:id,id:"existing".into(),name:"Проверенные работы".into(),works,
+        }).unwrap();
+    }
+    assert!(peer.sync().unwrap().available);
+}
+
+#[test]
+fn a1819_unreviewed_shared_catalog_cannot_introduce_an_old_reader_incompatible_title() {
+    use crate::storage::shared_runtime::ReportIndependentEdit::AddCatalogEntry;
+    let root=tempfile::tempdir().unwrap();
+    let base=root.path().join("legacy");
+    tests::source(&base, 100);
+    let folder=base.join("legacy");
+    let (_lease, writer)=launch(&root.path().join("writer"));
+    let token=connect(&writer, &folder, false);
+    let revision=writer.execute(Some(&token), Access::Read, |s| {
+        s.prepare_management_bootstrap()?;
+        s.revision()
+    }).unwrap();
+    let n=writer.status().unwrap().generation.unwrap();
+    let saved=writer.edit_report_independent_settings(Some(&token),revision,
+        AddCatalogEntry { work: "Сверка формата .xlsx".into(), organization: None });
+    assert!(saved.as_ref().err().is_some_and(|e| e.contains("клиенты")), "incompatible catalog title published or unrelated error: {:?}", saved.err());
+    assert_eq!(writer.status().unwrap().generation,Some(n));
+    writer.edit_report_independent_settings(Some(&token),revision,
+        AddCatalogEntry { work:"Работа, обычная.".into(), organization:None }).unwrap();
+    let (_lease, peer)=launch(&root.path().join("peer"));
+    connect(&peer, &folder, false);
+    assert_eq!(peer.status().unwrap().generation,Some(n+1));
+    let personal=crate::storage::Storage::new(root.path().join("personal")).unwrap();
+    personal.prepare_management_bootstrap().unwrap();
+    let edit=AddCatalogEntry {work:"Сверка формата .xlsx".into(),organization:None};
+    let stage=edit.stage_settings(&personal,personal.revision().unwrap()).unwrap();
+    personal.management_commit_settings(stage).unwrap();
+}
+
+#[test]
+fn a1819_existing_daily_row_is_not_necessarily_valid_in_legacy_settings() {
+    use crate::storage::shared_runtime::ReportIndependentEdit::AddCatalogEntry;
+    let temp=tempfile::tempdir().unwrap();
+    let folder=temp.path().join("share"); fs::create_dir(&folder).unwrap();
+    let (_lease, writer)=launch(&temp.path().join("writer"));
+    let token=connect(&writer,&folder,true);
+    let source=&writer.parts_import_sources(&token).unwrap()[0].id;
+    let book=temp.path().join("day.xlsx"); let opts=PartsWorkbook::Wide { options:Default::default() };
+    let name="Проверка формата .json";
+    pair_labels(&book,name,"Работа",false,1819);
+    let preview=writer.preview_parts_import(&token,book.to_str().unwrap(),&opts,source).unwrap();
+    writer.apply_parts_import(&token,book.to_str().unwrap(),&opts,source,&preview.review_token,
+        &PartsImportConfirmation { accept_updated_clients:true, replace_part:true, accept_other_source:true, accept_quality:true }).unwrap();
+    let generation=writer.status().unwrap().generation;
+    let revision=writer.execute(Some(&token),Access::Read,|s|{s.prepare_management_bootstrap()?;s.revision()}).unwrap();
+    // Preview 13's daily row admitted the name; its stricter settings reader did not.
+    // Seeing it in report_rows alone cannot authorize first publication in settings.
+    let saved=writer.edit_report_independent_settings(Some(&token),revision,AddCatalogEntry {work:name.into(),organization:None});
+    assert!(saved.as_ref().err().is_some_and(|e| e.contains("клиенты")),"new settings-domain exposure without acknowledgement");
+    assert_eq!(writer.status().unwrap().generation,generation);
+}
+
+#[test]
+fn work_titles_all_punctuation_in_one_daily_workbook_matches_both_clients() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("base");
+    tests::source(&folder, 100);
+    let shared = folder.join("legacy");
+    let (_lease, writer) = launch(&home.path().join("writer"));
+    let token = connect(&writer, &shared, false);
+    let source = &writer.parts_import_sources(&token).unwrap()[0].id;
+    let before = writer.status().unwrap().generation.unwrap();
+    let book = home.path().join("punctuation.xlsx");
+    let mut names = parts_tests::punctuation_samples();
+    names.extend([
+        "Текст /Пример/?!", "Слово toKen=demo", r"C:\demo\проверка.xlsx", "https://example.invalid",
+        "  Позиция <10 & >3  ", "=1+1", "+сборка", "-проверка", "@знак", "Узел\t2\r\n/ДВС/…",
+    ].map(str::to_owned));
+    let mut sheet = String::from(r#"<worksheet><sheetData><row r="1">
+        <c r="A1" t="inlineStr"><is><t>Работа</t></is></c>
+        <c r="B1" t="inlineStr"><is><t>Количество</t></is></c>
+        <c r="C1" t="inlineStr"><is><t>Сумма</t></is></c></row>"#);
+    let n = names.len();
+    for (i, title) in std::iter::once("СМУ16").chain(names.iter().map(String::as_str)).enumerate() {
+        let row = i + 2;
+        let qty = if i == 0 { n } else { 1 };
+        let sum = if i == 0 { n * (n + 1) / 2 } else { i };
+        let label = xml_label(title);
+        sheet += &format!(r#"<row r="{row}"><c r="A{row}" t="inlineStr"><is><t xml:space="preserve">{label}</t></is></c>
+            <c r="B{row}"><v>{qty}</v></c><c r="C{row}"><v>{sum}</v></c></row>"#);
+    }
+    sheet += "</sheetData></worksheet>";
+    let mut zip = zip::ZipWriter::new(File::create(&book).unwrap());
+    for (name, xml) in [
+        ("xl/worksheets/sheet1.xml", sheet.as_str()),
+        ("xl/workbook.xml", r#"<workbook xmlns:r="r"><sheets><sheet name="Тест" sheetId="1" r:id="r1"/></sheets></workbook>"#),
+        ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml" Type="worksheet"/></Relationships>"#),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(xml.as_bytes()).unwrap();
+    }
+    drop(zip.finish().unwrap());
+    let options = PartsWorkbook::Legacy { options: LegacyOptions {
+        sheet: "xl/worksheets/sheet1.xml".into(), kind: "day".into(), start: "2024-01-06".into(),
+        organizations: ["СМУ16".into(), "АВТО".into(), "ТРАК".into(), "ЦЕНТР".into()],
+        period_dates: Some(vec!["2024-01-06".into()]),
+        mappings: Some(vec![TripleMapping { header_row: 1, work_col: 1, count_col: 2, amount_col: 3 }]),
+    }};
+    let file = book.to_str().unwrap();
+    let flags = PartsImportConfirmation { accept_updated_clients: true, replace_part: true,
+        accept_other_source: true, accept_quality: false };
+    for pass in 0..2 {
+        let review = writer.preview_parts_import(&token, file, &options, source).unwrap();
+        assert_eq!(review.requires_updated_clients, pass == 0);
+        assert!(!review.quality.requires_acknowledgment());
+        writer.apply_parts_import(&token, file, &options, source, &review.review_token, &flags).unwrap();
+        assert_eq!(writer.status().unwrap().generation, Some(before + 1));
+    }
+    let verify = |client: &Runtime| {
+        let status = client.sync().unwrap();
+        assert_eq!(status.generation, Some(before + 1));
+        let rows = client.execute(Some(&status.workspace_token), Access::Read, |store| {
+            let db = store.connect()?;
+            let mut q = db.prepare("SELECT work,amount FROM daily_report_part_rows WHERE day='2024-01-06'
+                AND source_id=?1 ORDER BY row_no").map_err(err)?;
+            let rows = q.query_map([source], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)))
+                .map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+            Ok(rows)
+        }).unwrap();
+        assert_eq!(rows.len(), n);
+        for (i, (title, amount)) in rows.iter().enumerate() {
+            assert_eq!(title, &names[i], "Excel row {}", i + 3);
+            assert_eq!(*amount, (i + 1) as f64);
+        }
+        assert_eq!(&amounts(client)[n..], &[60., 40., 20.]);
+    };
+    verify(&writer);
+    let profile = home.path().join("peer");
+    for open in 0..2 {
+        let (_lease, peer) = launch(&profile);
+        if open == 0 { connect(&peer, &shared, false); }
+        verify(&peer);
+    }
 }

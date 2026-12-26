@@ -348,6 +348,9 @@ pub struct Storage {
     startup_cursor: Mutex<Option<startup_page::CheckedCursor>>,
     local_connections: Arc<analysis_connection::LocalConnections>,
     parts_checkout: bool,
+    // In-memory capability only for a publication fork of the incremental V2 runtime.
+    // Legacy F-32 also marks parts_checkout, but has no V2 Records readers.
+    publishing_v2_records: bool,
     personal_parts_read_only: bool,
 }
 
@@ -864,6 +867,7 @@ impl Storage {
             folder_import: Arc::new(Mutex::new(None)),
             folder_import_serial: AtomicU64::new(0),
             parts_checkout: false,
+            publishing_v2_records: false,
             personal_parts_read_only: false,
         })
     }

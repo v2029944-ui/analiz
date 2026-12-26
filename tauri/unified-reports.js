@@ -2055,10 +2055,10 @@ function init(showConfirmation){
   try{
    const updateRequired=Boolean(target&&checked.review.requiresUpdatedClients);
    if(updateRequired){
-    const message='В названии работы есть обратная косая черта (\\). После записи Preview 12 и более ранние версии не смогут открыть общую базу. Все компьютеры этой базы уже обновлены до Preview 13 или новее?';
+    const message='Некоторые названия работ не поддерживаются старыми версиями. После записи Preview 13 и более ранние версии могут не открыть общую базу. Все компьютеры этой базы уже обновлены до версии с поддержкой расширенных названий работ?';
     if(await window.confirm(message)!==true){
      cancelled=current();partsOther.checked=false;
-     status('unifiedImportStatus','Сохранение отменено. Сначала обновите все компьютеры общей базы до Preview 13 или новее.');
+     status('unifiedImportStatus','Сохранение отменено. Сначала обновите все компьютеры общей базы до версии с поддержкой расширенных названий работ.');
      showOutcome('cancel','Сохранение отменено','Отчёты не записаны. После обновления всех компьютеров проверьте Excel заново.',[],false);
      return;
     }

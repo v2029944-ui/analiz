@@ -1,6 +1,8 @@
 //! Disk-backed XLSX ingestion. No report conversion or live-database writes here.
 mod legacy_layout;
 mod prepared;
+mod work_label;
+pub use work_label::shared_work_needs_updated_clients;
 mod manual;
 mod report_stage;
 pub use prepared::{

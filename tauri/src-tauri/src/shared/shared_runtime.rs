@@ -672,7 +672,7 @@ impl Runtime {
             pending: state.pending.is_some(),
             report_parts: parts,
             manual_retry_only: !state.available && state.pending.is_none()
-                && state.error.as_deref() == Some(live::LABEL_ERROR),
+                && matches!(state.error.as_deref(), Some(live::LABEL_ERROR | live::LEGACY_READER_ERROR)),
             auto_import_blocked: if state.selection.folder.is_some() {
                 parts
             } else {
@@ -2073,9 +2073,10 @@ impl Runtime {
     }
 
     fn fork_for_change(&self, state: &State, checkout: &Checkout) -> Result<Checkout, String> {
-        let candidate = checkout.fork(&self.cache_dir(state)?)?;
+        let mut candidate = checkout.fork(&self.cache_dir(state)?)?;
         if state.selection.incremental() {
             live::watch(&candidate.storage)?;
+            candidate.storage.publishing_v2_records = true;
         }
         Ok(candidate)
     }

@@ -38,7 +38,8 @@ const SEAL: &str = "activation";
 const BACKUP: &str = "preview8-original.snapshot";
 const DATA: &str = "store";
 const CACHE: &str = "local-parts-v9";
-pub(in crate::storage) const LABEL_ERROR: &str = "Не удалось открыть общую базу А/Б. Одно из названий похоже на путь к файлу или содержит недопустимые данные. Не удаляйте исходную базу и копии. После проверки названий повторите подключение.";
+pub(in crate::storage) const LABEL_ERROR: &str = "Не удалось открыть общую базу А/Б. Проверьте формат названий и данных источников. Не удаляйте исходную базу и копии. После проверки названий повторите подключение.";
+pub(in crate::storage) const LEGACY_READER_ERROR: &str = "Автоматический переход общей базы приостановлен. Старые версии могут не прочитать названия работ в отчётах или справочнике. Исходная база сохранена. Согласуйте переход всех компьютеров на совместимую версию.";
 const RECOVER: &str = "Переход общей базы А/Б не подтверждён. Проверьте связь, права на папку и свободное место. Закройте старые клиенты и повторите подключение. Не удаляйте оригинал, резервную копию или файлы перехода.";
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -178,6 +179,27 @@ fn random_id() -> Result<[u8; 16]> {
         .query_row("SELECT randomblob(16)", [], |r| r.get(0)).map_err(err)
 }
 
+// The one-time, automatic conversion of a legacy database has no Excel
+// confirmation step. Only activate a staged copy that old peers can read.
+// The verified projection already contains both composed days and periods.
+fn check_legacy_readers(db: &Connection) -> Result<()> {
+    let mut stmt = db.prepare(
+        "SELECT w.value FROM kv k, json_each(CAST(k.json AS TEXT),'$.groups') g, json_each(g.value,'$.works') w
+         WHERE k.name='settings'
+         UNION ALL
+         SELECT json_extract(c.value,'$.work') FROM kv k, json_each(CAST(k.json AS TEXT),'$.catalog') c
+         WHERE k.name='settings'
+         UNION ALL
+         SELECT work FROM report_rows"
+    ).map_err(err)?;
+    let mut rows = stmt.query([]).map_err(err)?;
+    while let Some(row) = rows.next().map_err(err)? {
+        let work = row.get_ref(0).map_err(err)?.as_str().map_err(err)?;
+        check(!analiz_import_core::shared_work_needs_updated_clients(work), "legacy-reader")?;
+    }
+    Ok(())
+}
+
 fn seed(stage: &Path, cache: &Path, db: Connection, old: u64,
         saved: Option<(Hash, Hash, Hash)>, progress: Progress<'_>) -> Result<Binding> {
     integrity(&db)?;
@@ -207,6 +229,7 @@ fn seed(stage: &Path, cache: &Path, db: Connection, old: u64,
     check(migration::business_with_progress(&other.db, false,
         Some(&counter(progress, StartupPhase::VerifiedTables)))? == proof,
         "не совпали источники, отчёты, периоды или настройки после переноса")?;
+    if saved.is_some() { check_legacy_readers(&other.db)?; }
     let binding = Binding {
         old, original: saved.as_ref().map(|s| s.0.clone()),
         backup: saved.map(|s| s.1), business: proof, initial,
@@ -480,8 +503,9 @@ pub(in crate::storage) fn open(folder: &Path, cache: &Path, previous: u64, diges
     create: bool, progress: Progress<'_>, before: impl FnOnce() -> Result<()>) -> Result<Checkout> {
     mount(folder, cache, previous, digest, create, progress, before)
         .map_err(|e| match e.as_str() {
+            "legacy-reader" => LEGACY_READER_ERROR.to_owned(),
             "unsafe label" | "invalid business label" | "private value" | "local source path"
-            | "work-length" | "work-control" | "work-link" | "work-path" | "work-secret" | "work-empty" =>
+            | "work-length" | "work-control" | "work-empty" =>
                 LABEL_ERROR.to_owned(),
             msg if msg.starts_with(REBUILD) => e,
             _ => format!("{RECOVER} Причина: {e}"),
