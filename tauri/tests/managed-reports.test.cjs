@@ -59,6 +59,91 @@ function registry() {
 }
 const copy=value=>JSON.parse(JSON.stringify(value));
 
+function refreshEditor() {
+  const workspace={workspace_token:'one',mode:'personal',available:true,parts_only:true};
+  const snapshot={preset_scope:'profile-a'};
+  const reply={kind:'catalog',scope,state:{stamp:{database:'D',epoch:1,revision:1,head:'H'},registry:{views:[]}}};
+  const nodes=new Map(), handlers=[], requests=[];
+  const byId=id=>{
+    if(!nodes.has(id))nodes.set(id,{replaceChildren(){},removeAttribute(){},focus(){}});
+    return nodes.get(id);
+  };
+  let draft='',phase='',editor;
+  const model={
+    init(){},open(session){draft='new variant';editor=session;},
+    get editing(){return !!draft;},close(){draft='';phase='';},
+    connection(value){phase=value;}
+  };
+  const window={
+    sharedWorkspace:{state:workspace},reportDesigner:model,managedSummary:{},
+    managedElements:{byId,button:()=>({}),el:()=>({}),message:e=>e.message},
+    managedPresets:{open:(_,valid)=>{handlers.push(valid);return {items:[]};}},
+    desktopAPI:{managedReport:async request=>{
+      assert.equal(request.kind,'catalog');
+      return requests.length?requests.shift()():reply;
+    }}
+  };
+  vm.runInNewContext(script('managed-reports'),{window});
+  const ui=window.managedReports;
+  ui.init({draw(){}});
+  return {
+    workspace,snapshot,reply,requests,handlers,
+    get phase(){return phase;},get draft(){return draft;},get dialog(){return editor;},
+    async start(){await ui.configure(snapshot,()=>true);ui.open('preset');},
+    wait:()=>ui.configure(null,()=>false),
+    resume:()=>ui.configure(snapshot,()=>true)
+  };
+}
+
+test('managed reports retain a draft without authorizing writes during a snapshot gap',async()=>{
+  const f=refreshEditor();
+  await f.start();
+  const canSave=f.handlers[0];
+  assert.ok(canSave()&&f.dialog.valid());
+  await f.wait();
+  assert.equal(f.draft,'new variant');
+  assert.ok(!canSave()&&!f.dialog.valid());
+  f.requests.push(()=>{throw Error('catalog unavailable');});
+  await f.resume();
+  assert.ok(!canSave()&&!f.dialog.valid());
+  assert.equal(f.draft,'new variant');
+  await f.wait();
+  await f.resume();
+  assert.deepEqual(f.handlers,[canSave]);
+  assert.ok(canSave()&&f.dialog.valid());
+  assert.equal(f.phase,'');
+  assert.equal(f.draft,'new variant');
+});
+
+test('managed reports never revive a draft across owners or delayed catalog checks',async()=>{
+  for(const change of ['session','profile','epoch','revision','unavailable']){
+    const f=refreshEditor();
+    await f.start();
+    const canSave=f.handlers[0];
+    await f.wait();
+    let send;
+    f.requests.push(()=>new Promise(resolve=>{send=resolve;}));
+    const early=f.resume();
+    assert.equal(typeof send,'function');
+    assert.ok(!canSave());
+    if(change==='session')f.workspace.workspace_token='two';
+    if(change==='profile')f.snapshot.preset_scope='profile-b';
+    if(change==='unavailable')f.workspace.available=false;
+    await f.wait();
+    const next=copy(f.reply);
+    if(change==='epoch')next.scope='b'.repeat(64);
+    if(change==='revision')next.state.stamp.revision++;
+    f.requests.push(()=>next);
+    await f.resume();
+    send(f.reply);
+    await early;
+    assert.ok(!canSave()&&!f.dialog.valid(),change);
+    assert.equal(f.draft,change==='revision'?'new variant':'',change);
+    if(change==='revision')assert.equal(f.phase,'stale');
+    if(change!=='unavailable')assert.ok(f.handlers.at(-1)(),change);
+  }
+});
+
 test('managed reports isolate personal variants across views, epochs and sessions', async () => {
   const reg=registry(), first=profile(), host=first.api.open(scope,()=>true);
   const brief=first.api.blank(reg.views[0],'2026-01-17');
@@ -100,6 +185,9 @@ test('managed reports reject stale writes, forged grants and unknown definitions
   await host.save([p]);
   const saved=[...store.entries()];
   await assert.rejects(race.save([p]),/измен[её]н/i);
+  const offline=api.open(scope,()=>false);
+  await assert.rejects(offline.save([{...p,name:'Ждёт подтверждения'}]),/после обновления данных/);
+  assert.deepEqual([...store.entries()],saved);
   for (const bad of [{path:'private'},{review:'ticket'},{blocks:[]},{blocks:['table','table']},
                      {sources:{kind:'only',ids:[]}},{sources:{kind:'only',ids:[a,a]}},
                      {period:{kind:'fixed',first:'2026-02-29',last:'2026-03-01'}}]) {

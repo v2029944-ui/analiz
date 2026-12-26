@@ -154,7 +154,7 @@
       const data = JSON.stringify({format:1,scope,items:next});
       if (data.length > 1500000) throw Error('Список вариантов слишком велик для локального сохранения.');
       await window.navigator.locks.request(storageKey, () => {
-        if (!valid()) throw Error('База изменилась. Откройте конструктор заново.');
+        if (!valid()) throw Error('Вариант не сохранён. Проверьте правки после обновления данных и сохраните ещё раз.');
         if (store.getItem(storageKey) !== original) {
           throw Error('Варианты изменены в другом окне. Обновите список.');
         }

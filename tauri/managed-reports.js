@@ -68,15 +68,58 @@
     return reply;
   }
 
+  async function resume(target,ready) {
+    // Only the newest refresh can reconnect a draft. Keep the original
+    // personal snapshot so a concurrent writer is still detected at save.
+    const attempt = target.paused = {};
+    const current = () => target === owner && attempt === target.paused &&
+      target.token === window.sharedWorkspace?.state?.workspace_token && ready();
+    let reply;
+    try {
+      reply = await window.desktopAPI.managedReport({kind:'catalog'});
+      if (reply.kind !== 'catalog') throw Error('Не удалось подтвердить список видов.');
+    } catch {
+      if (current()) window.reportDesigner.connection('paused');
+      return;
+    }
+    if (!current()) return;
+    const own = target.scope === reply.scope;
+    if (own && ((!state && !reply.state) || same(state?.stamp,reply.state?.stamp))) {
+      target.paused = null;
+      target.ready = ready;
+      window.reportDesigner.connection('');
+    } else {
+      // A different revision invalidates the captured editor and pending saves.
+      // Keep its text for copying only within the same database and epoch.
+      if (own) window.reportDesigner.connection('stale');
+      else reset();
+      owner = {token:target.token,legacy:target.legacy,ready};
+      load(reply,owner);
+    }
+    draw();
+  }
+
   async function configure(snapshot, ready) {
     const workspace = window.sharedWorkspace?.state;
-    if (!snapshot || workspace?.mode !== 'personal' || workspace.parts_only !== true ||
-        !workspace.available || workspace.pending || !workspace.workspace_token ||
-        !window.desktopAPI?.managedReport) {
+    const available = workspace?.mode === 'personal' && workspace.parts_only === true &&
+      workspace.available && !workspace.pending && workspace.workspace_token && window.desktopAPI?.managedReport;
+    if (!snapshot && available && owner?.token === workspace.workspace_token && window.reportDesigner.editing) {
+      // A background import clears the legacy snapshot before publishing
+      // its replacement. This is not in itself a change of workspace.
+      owner.ready = () => false;
+      owner.paused = {};
+      release();
+      byId('managedViews').hidden = true;
+      window.reportDesigner.connection('paused');
+      integration.draw();
+      return;
+    }
+    if (!snapshot || !available) {
       if (owner) { reset(); integration.draw(); }
       return;
     }
     if (owner && owner.token === workspace.workspace_token && owner.legacy === snapshot.preset_scope) {
+      if (owner.paused) return resume(owner,ready);
       owner.ready = ready;
       return;
     }

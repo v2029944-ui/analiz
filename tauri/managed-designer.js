@@ -5,15 +5,39 @@
   const presets = window.managedPresets;
   let dialog, body, actions, error, context, primary, leaving, grant;
   let busy = false, dirty = false, changed = false;
+  let offline = '', warning = '';
 
   function warn(text) {
-    error.textContent = text || '';
-    error.hidden = !text;
+    warning = text || '';
+    error.textContent = warning;
+    error.hidden = !warning && !offline;
+    if (offline === 'paused') {
+      error.append(note('Пока база недоступна, правки останутся в форме. Для сохранения обновите данные.'),
+        button('Обновить данные',()=>window.nativeWorkspaceRefresh(),'mdReconnect'));
+    } else if (offline) {
+      error.append(note('Данные конструктора изменились. Скопируйте правки и откройте форму заново.'));
+    }
+  }
+
+  function syncControls() {
+    body.inert = busy || !byId('mdUnsaved').hidden;
+    actions.inert = body.inert || !!offline;
+    byId('mdAcceptDraft').disabled = !!offline;
+    if (primary) byId('mdPrimary').disabled = !!offline;
+  }
+
+  function connection(value) {
+    if (!context || offline === 'stale') return;
+    const retry = document.activeElement?.id === 'mdReconnect';
+    offline = value;
+    syncControls();
+    warn(warning);
+    if (retry) (byId('mdReconnect') || byId('mdTitle')).focus({preventScroll:true});
   }
 
   async function run(action) {
     const owner = context;
-    if (busy || !owner?.valid()) return;
+    if (busy || offline || !owner?.valid()) return;
     busy = true;
     warn('');
     dialog.setAttribute('aria-busy','true');
@@ -27,7 +51,7 @@
       if (context === owner) {
         busy = false;
         dialog.removeAttribute('aria-busy');
-        body.inert = actions.inert = !byId('mdUnsaved').hidden;
+        syncControls();
         byId('mdClose').disabled = false;
       }
     }
@@ -47,6 +71,8 @@
     dismiss();
     context = primary = leaving = null;
     busy = dirty = changed = false;
+    offline = '';
+    byId('mdAcceptDraft').disabled = false;
     dialog.close();
     dialog.removeAttribute('aria-busy');
     body.inert = actions.inert = false;
@@ -62,7 +88,7 @@
   function stay() {
     leaving = null;
     byId('mdUnsaved').hidden = true;
-    body.inert = actions.inert = false;
+    syncControls();
     byId('mdClose').focus();
   }
 
@@ -393,7 +419,8 @@
       const action=leaving;
       stay();
       dirty=false;
-      action?.();
+      if (offline) close(true);
+      else action?.();
     };
     byId('mdAcceptDraft').onclick=()=>{
       const action=leaving;
@@ -404,5 +431,7 @@
       });
     };
   }
-  window.reportDesigner=Object.freeze({init,open,close});
+  window.reportDesigner=Object.freeze({init,open,close,connection,
+    get editing() { return !!(context && primary && (dirty || busy)); }
+  });
 })();
