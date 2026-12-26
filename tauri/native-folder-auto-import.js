@@ -87,10 +87,12 @@ async function drain(){
      let manual=true;
      if(file.nativeSignature&&!(file.nativeTooLarge??file.tooLarge)&&rule){
       const request={session:lease,folder:current.folder,revision,name:file.name,signature:file.nativeSignature};
+      let submitted=false;
       try{
        const preview=await api.nativeFolderImportPreview(request);
        if(session!==lease||latest!==current)break;
        if(safe(preview)){
+        submitted=true;
         const receipt=await api.nativeFolderImportApply(request,preview.reviewToken);
         imported+=receipt.reports;
         revision=receipt.revision;
@@ -101,13 +103,23 @@ async function drain(){
         }
        }
       }catch(error){
-       if(session!==lease||latest!==current)break;
        const message=String(error?.message??error);
+       const stale=/stale storage revision/i.test(message);
+       if(session!==lease||latest!==current){
+        // A scan can see the preceding commit while this write is pending.
+        // Preserve manual review for the same binding if its outcome is uncertain.
+        if(submitted&&workspace===workspaceVersion&&current.folder===latest?.folder&&
+           !stale&&message!==busyFileMessage&&latest.files.some(f=>f?.name===file.name&&
+             fileKey(f,latest.rules?.[file.name])===key)){
+         handled.set(file.name,{key,manual:true});
+        }
+        break;
+       }
        if(message===busyFileMessage&&retries<busyRetries){
         handled.set(file.name,{key,retries:retries+1,retryAt:Date.now()+busyRetryDelay});
         continue;
        }
-       if(/stale storage revision/i.test(message)){
+       if(stale){
         try{remember(await api.list());}catch{/* Quarantine this attempt if metadata is unavailable. */}
         if(latest!==current)break;
        }

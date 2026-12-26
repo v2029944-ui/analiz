@@ -233,6 +233,72 @@ test('file status and last successful sync follow committed reports and the sele
  assert.equal(x.auto.lastSuccessfulImport(x.snapshot.folder),null);
  assert.equal(result('one.xlsx'),null);
 });
+test('a listing that sees the first commit cannot retry a pending second write after refusal',async()=>{
+ const pending=deferred(),started=deferred();
+ const x=mount({apply:async request=>{
+  if(request.name==='one.xlsx')return {reports:1,revision:request.revision+1};
+  started.resolve();
+  await pending.result;
+  throw Error('write refused');
+ }});
+ x.add('two.xlsx');
+ x.snapshot.rules['two.xlsx'].start='2024-02-01';
+ const enabling=x.toggle(true);
+ await started.result;
+ const listing=structuredClone(x.snapshot);
+ listing.revision++;
+ const queued=x.auto.updateSnapshot(listing);
+ pending.resolve();
+ await Promise.all([enabling,queued]);
+ assert.deepEqual(x.requests('apply').map(r=>[r.name,r.revision]),[['one.xlsx',1],['two.xlsx',2]]);
+ assert.equal(x.auto.fileStatus(listing.folder,listing.files[0],listing.rules['one.xlsx']),'imported');
+ assert.equal(x.auto.fileStatus(listing.folder,listing.files[1],listing.rules['two.xlsx']),'manual');
+ assert.ok(x.auto.lastSuccessfulImport(listing.folder));
+});
+
+test('a late write refusal cannot quarantine a new workbook or another workspace',async()=>{
+ for(const change of ['signature','rule','folder','workspace']){
+  const pending=deferred(),started=deferred();
+  let first=true;
+  const x=mount({apply:async request=>{
+   if(first){first=false;started.resolve();await pending.result;throw Error('write refused');}
+   return {reports:1,revision:request.revision+1};
+  }});
+  const enabling=x.toggle(true);
+  await started.result;
+  const listing=structuredClone(x.snapshot);
+  if(change==='signature')listing.files[0].nativeSignature='new';
+  if(change==='rule')listing.rules['one.xlsx'].start='2024-02-01';
+  if(change==='folder')listing.folder+='-other';
+  if(change==='workspace')x.auto.forgetWorkspaceSession();
+  listing.revision++;
+  const queued=x.auto.updateSnapshot(listing);
+  pending.resolve();
+  await Promise.all([enabling,queued]);
+  const status=x.auto.fileStatus(listing.folder,listing.files[0],listing.rules['one.xlsx']);
+  assert.equal(status,change==='workspace'?null:'imported',change);
+  assert.equal(x.requests('apply').length,change==='workspace'?1:2,change);
+ }
+});
+
+test('a repeated listing after a failed or unacknowledged write cannot apply the same rule twice',async()=>{
+ const x=mount({apply:()=>{throw Error('no receipt');}});
+ const before=structuredClone(x.snapshot);
+ delete before.rules['one.xlsx'];
+ await x.auto.updateSnapshot(before);
+ x.snapshot.revision++;
+ await x.toggle(true);
+ const unchanged=structuredClone(x.snapshot);
+ const file=unchanged.files[0],rule=unchanged.rules[file.name];
+ assert.equal(x.auto.fileStatus(unchanged.folder,file,rule),'manual');
+ assert.equal(x.auto.fileStatus(unchanged.folder,file,undefined),null);
+ await x.auto.updateSnapshot(unchanged);
+ await x.auto.updateSnapshot({...unchanged,revision:unchanged.revision+1});
+ assert.equal(x.requests('apply').length,1);
+ assert.equal(x.auto.lastSuccessfulImport(unchanged.folder),null);
+ assert.equal(x.auto.fileStatus(unchanged.folder,file,rule),'manual');
+});
+
 test('a rejected import never sets a successful sync time',async()=>{
  const x=mount({apply:()=>{throw Error('write failed');}});
  await x.toggle(true);

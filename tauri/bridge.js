@@ -575,9 +575,13 @@
           if(!result||typeof result!=='object'||!('folder' in result)||!('files' in result)||!Array.isArray(result.files)){
             throw Error('Некорректный снимок папки Excel.');
           }
+          // A rule can change without touching the workbook. Track the visible
+          // binding, not the database revision (unrelated writes also advance it).
+          const rules='rules' in result&&result.rules&&typeof result.rules==='object'?result.rules:{};
           const fingerprint=JSON.stringify([
             result.folder,
-            result.files.map(file=>[file.name,file.signature,file.nativeSignature])
+            result.files.map(file=>[file.name,file.signature,file.nativeSignature,
+              Object.hasOwn(rules,file.name)?rules[file.name]:null])
           ]);
           const changed=previous===null?reconcileInitial:fingerprint!==previous;
           const recovered=hadError;
