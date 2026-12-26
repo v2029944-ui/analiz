@@ -181,6 +181,31 @@ test('managed reports show percentage points separately and never average ratios
   assert.throws(()=>difference(1e308,-1e308,2),/диапазон/);
 });
 
+test('managed reports reuse formatters for detail cells without changing numeric text',()=>{
+  const scope=vm.createContext({window:{}});
+  // Count per-call locale setup as well as explicit constructors, without
+  // changing the host realm or using an elapsed-time threshold in CI.
+  vm.runInContext(`
+    let setups=0;
+    const Native=Intl.NumberFormat;
+    Intl.NumberFormat=class extends Native { constructor(...args){super(...args);setups++;} };
+    for(const proto of [Number.prototype,BigInt.prototype]){
+      const native=proto.toLocaleString;
+      proto.toLocaleString=function(...args){setups++;return native.apply(this,args);};
+    }
+  `,scope);
+  vm.runInContext(script('managed-elements'),scope);
+  const {number}=scope.window.managedElements;
+  assert.equal(number(null),'—');
+  const values=[-0,0,-0.005,1.005,1e-8,12345.678,-1234567890.125,0n,10n**25n];
+  for(let digits=0;digits<=8;digits++){
+    const expected=values.map(n=>n.toLocaleString('ru-RU',{minimumFractionDigits:digits,maximumFractionDigits:digits}));
+    for(let pass=0;pass<3;pass++)assert.deepEqual(values.map(n=>number(n,digits)),expected);
+  }
+  assert.equal(number(8.5),'8,50');
+  assert.ok(vm.runInContext('setups',scope)<=9,'reuse the formatter for each supported precision');
+});
+
 test('managed reports round one ratio consistently across all blocks and the total',()=>{
   const window={managedPresets:{layout:()=>({chart:'bars'})}};
   for(const file of ['managed-elements','managed-projection'])vm.runInNewContext(script(file),{window});

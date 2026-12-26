@@ -41,8 +41,16 @@
   const date = day => day.split('-').reverse().join('.');
   const period = range => !range ? 'Дневных отчётов нет' :
     range.first === range.last ? date(range.first) : date(range.first)+' – '+date(range.last);
-  const number = (value,digits = 2) => value == null ? '—' :
-    value.toLocaleString('ru-RU',{minimumFractionDigits:digits,maximumFractionDigits:digits});
+  // A detail export can contain 500,000 cells. Reuse one formatter per
+  // precision (the definition allows 0 through 8), never the formatted values.
+  const formats = new Map();
+  function number(value,digits = 2) {
+    if (value == null) return '—';
+    if (!formats.has(digits)) formats.set(digits,new Intl.NumberFormat('ru-RU',{
+      minimumFractionDigits:digits,maximumFractionDigits:digits
+    }));
+    return formats.get(digits).format(value);
+  }
   const withUnit = (label,unit) => unit ? label+' ('+unit+')' : label;
   const title = v => v.classic ? 'Работы · конструктор' : v.name;
   const message = err => String(err?.message || err || 'Не удалось выполнить действие.');
