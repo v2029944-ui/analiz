@@ -285,7 +285,7 @@ function summaryLeaders(result,metric){
   const comparison=Number.isFinite(row.percent)?pct(row.percent,true):row.is_new?'Новая':'';
   const value=el('strong',change.label,change.direction);
   if(comparison)value.append(el('span',' '+comparison,'insight-percent'));
-  line.append(el('span',workLabel(row.name)),value);body.append(line);
+  line.append(el('span',row.name),value);body.append(line);
  }
  if(!rows.length)body.append(el('p','Нет сопоставимых работ с '+(leaderDirection==='up'?'ростом.':'снижением.'),'mut'));
 }
@@ -345,8 +345,40 @@ async function suggestWeeklyReports(s,period,current){
   note.hidden=false;
  }catch{/* The stored-report list is supplementary to the daily summary. */}
 }
-function showDivisionChart({scope:s,result,organizations}){
- window.analizWorkspace?.showChart({result,organizations,metric:s.metric,
+function visibleBlock(id){
+ return window.reportPicker?.active?.blocks.find(block=>block.id===id)?.visible??true;
+}
+const compactChart=window.matchMedia?.('(max-width: 920px)');
+function preferredChartMetric(s){
+ const metric=window.reportPicker?.active?.chartMetric;
+ return metric==='amount'||metric==='count'?metric:s.metric;
+}
+function clearDivisionChart(){
+ window.analizWorkspace?.showChart(null);
+ const fallback=$('#divisionNumbersFallback');
+ if(fallback){fallback.hidden=true;fallback.replaceChildren();}
+}
+function showDivisionChart(data){
+ const {scope:s,result,organizations}=data;
+ if(!visibleBlock('chart'))return;
+ if(window.reportPicker?.active){
+  const simple=$('#s1').matches(':not([data-full-summary],[data-custom-blocks])');
+  if(screen!=='s1'||simple&&(compactChart?.matches||$('#refRoot').hasAttribute('data-filter-sidebar'))){
+   clearDivisionChart();
+   return;
+  }
+  if(!window.analizWorkspace?.showChart){
+   const host=$('#divisionNumbersFallback');
+   host.replaceChildren();
+   host.hidden=visibleBlock('table');
+   if(!host.hidden){
+    host.append(el('p','Диаграмма недоступна. Показаны значения по периодам.'));
+    printDivisionChart(host,s,data);
+   }
+   return;
+  }
+ }
+ window.analizWorkspace?.showChart({result,organizations,metric:preferredChartMetric(s),showNumbers:!visibleBlock('table'),
   baseline:baseRange(s),period:visibleRange(s),format:overviewValue});
 }
 function summaryRetry(s,ticket){
@@ -364,7 +396,7 @@ function summaryRetry(s,ticket){
 async function refreshSummary(s,ticket,ready){
  const current=()=>ticket===generation&&scope===s&&matchesContext(displayedContext);
  try{
-  const [result,organizations]=ready?[ready.result,ready.organizations]:await window.analysisSummary.read(api,s,true);
+  const [result,organizations]=ready?[ready.result,ready.organizations]:await window.analysisSummary.read(api,s,visibleBlock('changes'));
   if(!current())return;
   if(!result?.summary?.after||!Array.isArray(result.divisions)||!Array.isArray(organizations))throw Error('Некорректный результат SQL-сводки.');
   const comparable=result.divisions.filter(r=>s.organizations.includes(r.organization)&&completeDivisionSide(r,'before')&&completeDivisionSide(r,'after')).map(r=>r.organization);
@@ -374,12 +406,12 @@ async function refreshSummary(s,ticket,ready){
   const csv=$('#s1 .data-card button');
   csv.disabled=csvJob?.tab==='s1';
   if(pairedCsv)pairedCsv.disabled=csv.disabled;
-  summaryCards(available,result,comparable.length,s.organizations.length);notice('#s1',s,comparable,result.summary);if(screen==='s2'&&changeData)notice('#s2',s,changeData.comparable,result.summary);summaryLeaders(result,s.metric);
+  summaryCards(available,result,comparable.length,s.organizations.length);notice('#s1',s,comparable,result.summary);if(screen==='s2'&&changeData)notice('#s2',s,changeData.comparable,result.summary);if(visibleBlock('changes'))summaryLeaders(result,s.metric);
   if(s.data?.source_id&&after.available_reports===0){
    $('#s1 .quality-notice').hidden=false;
    $('#s1 .quality-notice span').prepend(el('p','За анализируемый период нет дневных отчётов от выбранного источника.'));
   }
-  drawDivisions(summaryData);
+  if(visibleBlock('table'))drawDivisions(summaryData);
   showDivisionChart(summaryData);
   if(!ready){
    const week=++weeklyTicket;
@@ -389,7 +421,7 @@ async function refreshSummary(s,ticket,ready){
   problem.textContent='Не удалось рассчитать сводку: '+textError(error);
   problem.append(summaryRetry(s,ticket));}}
  finally{if(ticket===generation&&scope===s&&checkContext()){
-  if(!summaryData)window.analizWorkspace?.showChart(null);
+  if(!summaryData)clearDivisionChart();
   setBusy('#s1',false);
  }}
 }
@@ -757,8 +789,7 @@ function printContext(root,s,comparable,overview){
  }
  root.append(el('p','Пропуски не считаются нулём. Замечания импорта сами по себе не исключают отчёт. Наличие отчётов не подтверждает полноту источника.'));
 }
-function renderPrintSummary(root,s,data){
- root.append(el('h1','Сводка выполненных работ'));printContext(root,s,data.comparable,data.result);
+function printMetrics(root,data){
  root.append(el('h2','Наблюдаемые итоги за анализируемый период'));
  const after=data.result.summary.after,totals=after.available_reports===0?null:observed(after);
  printTable(root,['Показатель','Наблюдаемое значение'],['amount','count','average'].map(metric=>[summaryMetricTitle(metric,totals),metric==='average'?labeledSummaryAverage(totals):overviewValue(totals?.[metric],metric)]),'print-observed');
@@ -774,7 +805,41 @@ function renderPrintSummary(root,s,data){
  }
  const coverage=window.analysisSummary.averageCoverage(totals);
  if(coverage)root.append(el('p',coverage));
- printTable(root,divisionHeaders(s.metric),[...all('#s1 table tbody tr'),...all('#s1 table tfoot tr')].map(row=>[...row.children].map(cell=>cell.textContent)),'print-organizations');
+}
+// Use the same observed rows as the chart. The numeric comparison also
+// survives monochrome printing and WebView's disabled background fills.
+function printDivisionChart(root,s,data){
+ const metric=$('#divisionChart [data-chart-metric]')?.dataset.chartMetric||preferredChartMetric(s);
+ const before=new Map(data.result.organization_ranges.before.map(row=>[row.org,row]));
+ const value=row=>{
+  const observed=row?.available_total??row?.total;
+  const n=observed?.[metric];
+  const missing=metric==='count'?row?.quantity_missing_rows:row?.amount_missing_rows;
+  return Number.isFinite(n)?overviewValue(n,metric)+(!row.complete||missing?' · частично':''):'Нет данных';
+ };
+ root.append(el('h2','Сравнение подразделений · '+titles[metric]));
+ printTable(root,['Подразделение',baseRange(s),visibleRange(s)],data.organizations.map(row=>
+  [row.org,value(before.get(row.org)),value(row)]),'print-division-chart');
+}
+function renderPrintSummary(root,s,data){
+ const preset=window.reportPicker?.active;
+ root.append(el('h1','Сводка выполненных работ'));
+ if(preset)root.append(el('p','Предустановка · '+preset.name));
+ printContext(root,s,data.comparable,data.result);
+ if(!preset||preset.metrics&&preset.printMetrics)printMetrics(root,data);
+ for(const block of preset?.blocks||[{id:'table',visible:true,print:true}]){
+  if(!block.visible||!block.print)continue;
+  if(block.id==='table'){
+   printTable(root,divisionHeaders(s.metric),[...all('#s1 table tbody tr'),...all('#s1 table tfoot tr')].map(row=>[...row.children].map(cell=>cell.textContent)),'print-organizations');
+  }else if(block.id==='chart')printDivisionChart(root,s,data);
+  else if(block.id==='changes'){
+   root.append(el('h2','Изменения по работам · '+(leaderDirection==='up'?'рост':'снижение')));
+   for(const line of all('#s1 .leader-list > *')){
+    const text=Array.from(line.children,part=>part.textContent).join(' · ')||line.textContent;
+    root.append(el('p',text,'print-work-title'));
+   }
+  }
+ }
  if(!$('#selectedWorkSummary').hidden){
   root.append(el('h2',$('#selectedWorkSummaryTitle').textContent));
   const caption=selectionCaption(s,true),status=$('#selectedWorkSummaryStatus').textContent;
@@ -895,6 +960,15 @@ async function printScreen(anchor,shortcut=false){
  }
 }
 function init(){if(initialized)return;initialized=true;
+ if(window.reportPicker&&compactChart){
+  const repaint=()=>{
+   if(screen==='s1'&&!scopeBlocked&&summaryData&&summaryData.scope===scope)showDivisionChart(summaryData);
+  };
+  compactChart.addEventListener('change',repaint);
+  const resize=new MutationObserver(repaint);
+  resize.observe($('#s1'),{attributes:true,attributeFilter:['data-full-summary']});
+  resize.observe($('#refRoot'),{attributes:true,attributeFilter:['data-filter-sidebar']});
+ }
  window.addEventListener?.('beforeprint',prepareNativePrint);
  window.addEventListener?.('afterprint',finishNativePrint);
  for(const root of ['#s1','#s2']){const quality=$(root+' .quality-notice button');if(quality){quality.textContent='Проверить отчёты';quality.addEventListener('click',e=>openQuality(e.target));}for(const n of all(root+' button')){if(n.textContent.includes('Печать'))n.addEventListener('click',()=>printScreen(n));}}
@@ -973,7 +1047,7 @@ function invalidateScope(value,reuse=false){
  const summaryCsv=$('#s1 .data-card button'),changesCsv=$('#s2 [data-export-changes]');
  for(const button of [summaryCsv,changesCsv])button.disabled=true;
  const showOutputs=Boolean(usable(scope));
- summaryCsv.hidden=!showOutputs;
+ summaryCsv.hidden=!showOutputs||!visibleBlock('table');
  if(pairedCsv){
   pairedCsv.checked=false;pairedCsv.disabled=true;
   pairedCsv.parentElement.hidden=csvExplanation.hidden=!showOutputs;
@@ -986,7 +1060,7 @@ function invalidateScope(value,reuse=false){
  }
 }
 function clearSummary(s,loading){
- window.analizWorkspace?.showChart(null);
+ clearDivisionChart();
  const empty=$('#summaryEmpty');if(empty)empty.hidden=true;
  shownSummaryRevision=null;captions(s,['#s1']);summaryCards(null,loading?null:{summary:{}},0,0);
  $('#s1 .quality-notice').hidden=true;writeTable($('#s1 table'),divisionHeaders(s?.metric||'amount'),[]);summaryLeaders(null,s?.metric||'amount');
@@ -1042,8 +1116,16 @@ function setScreen(id){
  }
  return refreshChanges();
 }
+function setDivisionSort(key,ascending){
+ orgSort=key;orgAscending=ascending;leaderDirection='up';
+}
 function resetSelection(){kind='significant';page=0;percent=30;minCount=5;minAmount=1000;clearTimeout(searchTimer);$('#s2 input[placeholder]').value='';$('#s2 [data-sort]').value='delta';sensitivityCaption();}
-window.referenceResults=Object.freeze({init,refresh,setScreen,resetSelection,beginScopeChange,failScopeChange,printShortcut,
+window.referenceResults=Object.freeze({init,refresh,setScreen,setDivisionSort,get divisionSort(){return {sort:orgSort,ascending:orgAscending};},resetSelection,beginScopeChange,failScopeChange,printShortcut,
+ get chartMetric(){
+  const metric=$('#divisionChart [data-chart-metric]')?.dataset.chartMetric;
+  if(metric&&metric!==scope?.metric)return metric;
+  return window.reportPicker?.active?.chartMetric==='auto'?'auto':metric||window.reportPicker?.active?.chartMetric||'auto';
+ },
  get hasSelectionChanges(){
   return kind!=='significant'||page!==0||percent!==30||minCount!==5||minAmount!==1000||
    Boolean($('#s2 input[placeholder]')?.value)||($('#s2 [data-sort]')?.value||'delta')!=='delta';

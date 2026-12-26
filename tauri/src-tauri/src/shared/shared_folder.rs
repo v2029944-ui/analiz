@@ -24,7 +24,7 @@ pub(in crate::storage) mod v2;
 #[path = "shared_folder_checkpoint.rs"]
 mod checkpoint;
 #[path = "shared_folder_files.rs"]
-mod files;
+pub(super) mod files;
 #[path = "shared_folder_retention.rs"]
 pub(super) mod retention;
 #[path = "shared_folder_return.rs"]
@@ -243,7 +243,7 @@ pub(super) fn move_write_through(source: &Path, target: &Path) -> std::io::Resul
 
 // Paths passed here are a canonical directory plus our own fixed leaf. Check
 // the opened handle before copying a single byte, including on Windows/SMB.
-fn open_regular(path: &Path) -> Result<File, String> {
+pub(super) fn open_regular(path: &Path) -> Result<File, String> {
     open_verified_file(path, false)
 }
 
@@ -284,7 +284,7 @@ fn open_verified_file(path: &Path, _local_sqlite: bool) -> Result<File, String> 
     Ok(file)
 }
 
-fn lock_publication(folder: &Path) -> Result<File, String> {
+pub(super) fn lock_publication(folder: &Path) -> Result<File, String> {
     let path = folder.join(".analiz-publication.lock");
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);

@@ -119,7 +119,7 @@
     case 'shared_workspace_sync':
     case 'shared_workspace_status':return {mode:'personal',pending:false,available:true,workspace_token:fixture.workspace};
     case 'native_read_revision':return fixture.revision;
-    case 'native_settings_bootstrap':return {revision:fixture.revision,org_names:orgs,reports:30,groups:1};
+    case 'native_settings_bootstrap':return {revision:fixture.revision,org_names:orgs,reports:30,groups:1,preset_scope:'a'.repeat(64)};
     case 'native_analysis_index_page':return {processed:0,done:true,next:null};
     case 'native_analysis_index_type':return 0;
     case 'unified_period_options':return {rows:[],min:'2024-01-01',max:'2024-03-10',total_rows:70,next:null};

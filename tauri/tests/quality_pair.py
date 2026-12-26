@@ -39,15 +39,18 @@ def suite_for(browser, web):
     return Capture
 
 
-def examine(browser, web, out, delay):
+def examine(browser, web, out, delay, *, historical=False):
     if not (web / "index.html").is_file():
         raise FileNotFoundError(f"Run prepare:frontend first: {web}")
     out.mkdir()
     case = suite_for(browser, web)
+    case.historical = historical
     case.setUpClass()
     page = browser.new_page(viewport={"width": 1440, "height": 1050})
     try:
-        performance = benchmark(page, FIXTURES, case(SCENES[0]).serve, delay)
+        performance = benchmark(
+            page, FIXTURES, case(SCENES[0]).serve, delay, historical=historical
+        )
         runtime = page.evaluate("""() => ({
             userAgent:navigator.userAgent, locale:navigator.language, scale:devicePixelRatio,
             viewport:[innerWidth,innerHeight], timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -96,7 +99,7 @@ def run(args):
             return
         for side, web in (("before", args.before), ("after", args.after)):
             data[side] = examine(
-                browser, web.resolve(), args.output / side, args.ipc_ms
+                browser, web.resolve(), args.output / side, args.ipc_ms, historical=side == "before"
             )
         data["median_delta_ms"] = {
             key: round(

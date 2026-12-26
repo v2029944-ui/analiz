@@ -1096,6 +1096,8 @@ def _check_restore_copy(page, temporary, backup, reports):
 
 
 def _reload_after_restore_preview(walk, reports):
+    from shared_period_controls import select_standard_report
+
     page = walk.page
     # Clear the private verified-preview draft before removing its temporary
     # source. Reload uses the real app bootstrap and retains the SQLite data.
@@ -1108,6 +1110,7 @@ def _reload_after_restore_preview(walk, reports):
     walk.settled()
     assert walk.native.revision() == walk.revision
     expect(page.locator("dialog:modal")).to_have_count(0)
+    select_standard_report(page)
     page.locator("#sharedHeader .main-nav").get_by_role(
         "button", name="Сводка", exact=True
     ).click()

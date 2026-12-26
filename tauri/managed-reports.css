@@ -1,0 +1,143 @@
+/* The existing navigation owns placement, visibility and keyboard navigation. */
+#refRoot[data-managed-report]:not([data-management-open],[data-report-editor]) #refImport,
+#refRoot[data-managed-report] #reportWelcome,
+#refRoot:is([data-management-open],[data-report-editor],[data-settings-page]) #managedSummary,
+#refRoot :is(#managedSummary,#reportDesigner,#managedViews) [hidden],
+#refRoot #managedSummary[hidden], #refRoot #reportDesigner:not([open]) {display:none!important}
+#refRoot #reportChoices:has(#managedViews:not([hidden])) {overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#refRoot #reportChoices:has(#managedViews:not([hidden])) #reportPresets {max-height:none;overflow:visible}
+#refRoot #managedViews {border-top:1px solid var(--border);margin-top:4px;padding-top:4px}
+#refRoot #managedViews .md-variants button {padding-inline-start:25px;position:relative}
+#refRoot #managedViews [data-view-id]::after {content:'＋';float:right}
+#refRoot #managedViews [aria-expanded=true]::after {content:'−'}
+#refRoot #managedViews :is(.md-parent,[aria-current]) {font-weight:650;color:var(--accent)}
+#refRoot #managedViews [aria-current]::before {content:'✓';position:absolute;left:6px}
+#refRoot #managedViews #mdOpen {background:var(--workspace-tint,var(--surface));font-weight:600;margin-top:4px}
+#refRoot #managedViews .md-note {overflow-wrap:anywhere;line-height:1.45}
+#refRoot :is(#reportDesigner,#managedSummary) {
+  --md-tint:var(--workspace-tint,color-mix(in srgb,var(--accent) 8%,var(--surface)));
+  --md-rule:var(--workspace-rule,var(--border));
+  --md-space:clamp(12px,1.5vw,22px);
+  color:var(--text);font:15px/1.45 var(--font-body,system-ui,sans-serif);overflow-wrap:anywhere;
+}
+#refRoot :is(#reportDesigner,#managedSummary) :is(h1,h2,h3,p,ul) {margin:0;color:inherit;line-height:1.4}
+#refRoot :is(#reportDesigner,#managedSummary) h1 {font-size:26px;font-weight:680;letter-spacing:-.02em}
+#refRoot :is(#reportDesigner,#managedSummary) h2 {font-size:20px}
+#refRoot :is(#reportDesigner,#managedSummary) h3 {font-size:17px}
+#refRoot :is(#reportDesigner,#managedSummary) .md-eyebrow {
+  color:var(--accent);display:block;margin-bottom:2px;font-size:14px;font-weight:600;
+}
+#refRoot :is(#reportDesigner,#managedSummary) .md-note {color:var(--muted)}
+#refRoot :is(#reportDesigner,#managedSummary) .md-actions {
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+}
+#refRoot :is(#reportDesigner,#managedSummary) :is(.md-top,.md-intro,.md-line,.md-formula,.md-chart-total) {
+  display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;
+}
+#refRoot :is(#reportDesigner,#managedSummary) .md-card {
+  display:grid;gap:12px;align-content:start;align-items:center;min-width:0;
+  grid-template-columns:minmax(0,1fr);padding:14px;
+  background:var(--surface);border:1px solid var(--md-rule);border-radius:var(--workspace-radius,12px);
+}
+#refRoot :is(#reportDesigner,#managedSummary) button {
+  border:1px solid var(--border);border-radius:var(--radius-control,8px);padding:8px 13px;
+  color:var(--text);background:var(--surface);font:inherit;font-weight:550;line-height:1.35;
+  min-height:38px;height:auto;white-space:normal;overflow-wrap:anywhere;cursor:pointer;
+}
+#refRoot :is(#reportDesigner,#managedSummary) button.md-action {background:var(--accent-fill);color:var(--on-accent);border-color:transparent}
+#refRoot :is(#reportDesigner,#managedSummary) button:hover:enabled {border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+#refRoot :is(#reportDesigner,#managedSummary) button:disabled {opacity:.55;cursor:default}
+#refRoot :is(#reportDesigner,#managedSummary) :focus-visible {outline:2px solid var(--focus,var(--accent));outline-offset:2px}
+#refRoot #reportDesigner {position:fixed;inset:0;margin:auto;box-sizing:border-box;border:1px solid var(--md-rule);
+  border-radius:var(--workspace-radius,14px);padding:0;background:var(--bg);box-shadow:0 22px 70px #0004;
+  width:min(928px,calc(100vw / var(--desktop-ui-scale,1) - 24px));max-width:none;
+  max-height:calc(100dvh / var(--desktop-ui-scale,1) - 24px);overflow:auto;
+}
+#refRoot #reportDesigner[open] {display:flex;flex-direction:column}
+#reportDesigner::backdrop {background:#07101e8a}
+#refRoot #reportDesigner :is(.md-top,#mdActions,#mdUnsaved) {
+  flex:none;background:var(--surface);padding:12px var(--md-space);border-bottom:1px solid var(--md-rule);
+}
+#refRoot #reportDesigner .md-top>div {flex:1 1 140px;min-width:0}
+#refRoot #reportDesigner :is(#mdActions,#mdUnsaved) {border-top:1px solid var(--md-rule);border-bottom:0;justify-content:end}
+#refRoot #reportDesigner #mdBack {margin-inline-end:auto}
+#refRoot #mdUnsaved {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#refRoot #mdUnsaved p {margin-inline-end:auto}
+#refRoot #reportDesigner #mdDialogStatus,
+#refRoot #managedSummary :is(.md-warning,[role=alert]) {
+  color:var(--text);border-inline-start:4px solid var(--accent);background:var(--md-tint);padding:10px var(--md-space);
+}
+#refRoot #mdDialogStatus {flex:none;overflow:auto;max-height:22vh}
+#refRoot #reportDesigner #mdForm {
+  padding:var(--md-space);min-height:80px;overflow:auto;overscroll-behavior:contain;scroll-padding-block:14px;
+}
+#refRoot #reportDesigner :is(#mdForm,.md-fields,.md-review,.md-check-list) {
+  display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:14px;
+}
+#refRoot #reportDesigner .md-review:empty {display:none}
+#refRoot #reportDesigner :is(.md-grid,.md-three) {
+  display:grid;gap:14px;align-items:end;grid-template-columns:repeat(auto-fit,minmax(min(282px,100%),1fr));
+}
+#refRoot #reportDesigner .md-three {grid-template-columns:repeat(auto-fit,minmax(min(188px,100%),1fr))}
+#refRoot #reportDesigner .md-home {align-items:start}
+#refRoot #reportDesigner .md-line {padding-block:9px;border-top:1px solid var(--md-rule)}
+#refRoot #reportDesigner .md-copy {flex:1 1 120px;min-width:0}
+#refRoot #reportDesigner .md-link {color:var(--accent);padding:5px 8px;min-height:32px;background:none;border-color:transparent}
+#refRoot #reportDesigner :is(.md-check,.md-field) {font-size:15px;line-height:1.4}
+#refRoot #reportDesigner .md-field {display:grid;gap:6px;min-width:0;font-weight:550}
+#refRoot #reportDesigner .md-field :is(select,input) {
+  background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-control,8px);
+  padding:7px 9px;width:100%;box-sizing:border-box;min-width:0;height:40px;font:inherit;font-weight:400;color:var(--text);
+}
+#refRoot #reportDesigner .md-check {display:flex;align-items:center;min-height:34px;gap:8px;cursor:pointer}
+#refRoot #reportDesigner .md-check input {flex:none;width:18px;height:18px;accent-color:var(--accent)}
+#refRoot #reportDesigner .md-check-list {max-height:215px;overflow:auto;gap:3px;padding:4px}
+#refRoot #reportDesigner #mdPeers {padding-inline-start:22px;display:grid;gap:8px}
+#refRoot :is(#reportDesigner,#managedSummary) .md-formula {
+  font-variant-numeric:tabular-nums;padding:12px 16px;border-radius:10px;background:var(--md-tint);gap:10px 20px;
+}
+#refRoot #managedSummary {padding:var(--md-space);box-sizing:border-box;width:100%;max-width:var(--max,1500px);overflow:visible}
+#refRoot #managedSummary>div {min-height:0!important}
+#refRoot #managedSummary #mdOutput {display:grid;gap:12px;margin-top:10px;grid-template-columns:minmax(0,1fr)}
+#refRoot #managedSummary .md-title {min-width:0;flex:1 1 160px}
+#refRoot #managedSummary .md-definition {display:flex;gap:6px 16px;align-items:baseline;flex-wrap:wrap}
+#refRoot #managedSummary #mdResult {font-size:22px;letter-spacing:-.02em}
+#refRoot #managedSummary .md-results {display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(470px,100%),1fr))}
+#refRoot #managedSummary .md-table-card {padding:0;overflow:hidden}
+#refRoot :is(#reportDesigner,#managedSummary) .md-scroll {min-width:0;max-width:100%;overflow-x:auto}
+#refRoot #managedSummary .md-scroll:focus-visible {outline-offset:-3px}
+#refRoot :is(#managedSummary,#reportDesigner) :is(#mdTable,#mdSample) {
+  width:100%;font:inherit;font-variant-numeric:tabular-nums;color:inherit;table-layout:auto;border-collapse:collapse;
+}
+#refRoot :is(#mdTable,#mdSample) :is(th,td) {
+  color:inherit;background:transparent;font:inherit;text-align:end;padding:10px 14px;line-height:1.35;
+  height:auto;border:0;border-bottom:1px solid var(--md-rule);white-space:nowrap;
+}
+#refRoot :is(#mdTable,#mdSample) :is(th,td):first-child {text-align:start}
+#refRoot #mdTable th:first-child {max-width:22em;white-space:normal;min-width:10em}
+#refRoot :is(#mdTable,#mdSample) thead th {min-width:7em;white-space:normal;font-weight:600;background:var(--md-tint)}
+#refRoot #mdTable :is(tfoot th,tfoot td,td.md-result) {font-weight:650}
+#refRoot #mdTable tfoot :is(th,td) {border:0;background:var(--md-tint)}
+#refRoot #mdSample .md-literal {white-space:pre-wrap;text-align:start;min-width:14em}
+#refRoot #mdChart ul {display:grid;gap:12px;list-style:none;padding:4px 0}
+#refRoot #mdChart li {display:grid;grid-template-columns:minmax(80px,1fr) minmax(40px,2fr) minmax(52px,auto);align-items:center;gap:10px;font-variant-numeric:tabular-nums}
+#refRoot #mdChart li strong {text-align:end}
+#refRoot #mdChart .md-track {height:12px;position:relative;border-radius:5px;background:var(--md-tint)}
+#refRoot #mdChart .md-bar {position:absolute;height:100%;border-radius:4px;background:var(--accent-fill)}
+#refRoot #mdChart .md-bar.negative {background:var(--danger,var(--accent))}
+#refRoot #mdChart .md-signed .md-track::before {content:'';position:absolute;left:50%;width:1px;inset-block:-4px;background:var(--muted)}
+#refRoot #mdChart .md-chart-total {padding-top:9px;border-top:1px solid var(--md-rule);font-variant-numeric:tabular-nums}
+@media screen and (max-height:680px) {
+  #refRoot #managedSummary .md-title :is(h1,.md-eyebrow) {
+    display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+  }
+  #refRoot #managedSummary #mdOutput {gap:8px;margin-top:6px}
+  #refRoot #managedSummary .md-formula {padding-block:7px}
+  #refRoot #mdTable :is(th,td) {padding-block:7px}
+}
+@media(forced-colors:active) {
+  #refRoot #mdChart .md-bar {forced-color-adjust:none;background:Highlight}
+  #refRoot #managedViews [aria-current] {border-color:Highlight}
+  #refRoot :is(#reportDesigner,#managedSummary) :focus-visible {outline-color:Highlight}
+}
+@media print {#refRoot :is(#reportDesigner,#managedSummary) {display:none!important}}

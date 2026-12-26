@@ -13,7 +13,7 @@
   // main summary and adjacent-history tools among the five detail tabs.
   const analyticsTabs = ['chartPanel','structurePanel','comparison','usualPanel','regularityPanel'];
   let active = 's1', panel = '', analyticsTab = 'chartPanel', panelOpener = null, dialogOpener = null;
-  let panelChange = 0;
+  let panelChange = 0, deferDetails = false;
   let returnPanel = null, settingsReturn = null;
   let navigation;
   const screens = {s1: 'Сводка', s2: 'Анализ изменений'};
@@ -47,7 +47,8 @@
       };
     }
     function present() {
-      const current = management.includes(panel) || reading ? panel : active;
+      const current = management.includes(panel) || reading ? panel :
+        window.reportPicker.active || window.managedReports?.active ? active : null;
       for (const {button, key} of links) {
         if (key === current) button.setAttribute('aria-current', 'page');
         else button.removeAttribute('aria-current');
@@ -161,6 +162,7 @@
 
   function disclosures() {
     const inline = active === 's1' && analyticsTabs.includes(panel);
+    byId('reportDetails').hidden = !deferDetails || Boolean(panel);
     byId('refRoot').toggleAttribute('data-summary-analytics', inline);
     byId('refRoot').toggleAttribute('data-tools-open', Boolean(panel) && !inline);
     byId('refRoot').toggleAttribute('data-management-open', management.includes(panel));
@@ -208,12 +210,14 @@
     byId('toolsPage').style.removeProperty('min-block-size');
     delete byId('refNative').dataset.panel;
     disclosures();
-    if (restoreFocus && active === 's1') openPanel(analyticsTab, null, false);
+    if (restoreFocus && window.reportPicker.active && !deferDetails && active === 's1') openPanel(analyticsTab, null, false);
     if (restoreFocus && panelOpener?.isConnected) panelOpener.focus({preventScroll: true});
   }
 
   function openPanel(key, opener, moveFocus = true) {
     if (!Object.hasOwn(sections, key)) return;
+    if (!management.includes(key) && !window.reportPicker.active) return window.reportPicker.show();
+    if (window.managedReports?.active) window.managedReports.leave();
     if(panel==='upload')window.unifiedReports?.closeReportRows?.(false);
     const tools = byId('toolsPage'), nav = byId('analyticsTabs');
     ++panelChange;
@@ -229,14 +233,20 @@
       if (!window.referenceFilters.atSide()) window.referenceFilters.closeFilters();
     }
     panel = key;
-    if (analyticsTabs.includes(key)) analyticsTab = key;
+    if (analyticsTabs.includes(key)) {
+      analyticsTab = key;
+      deferDetails = false;
+    }
     const back = byId('backBtn');
     back.hidden = analyticsTabs.includes(key);
+    const choosing = !window.reportPicker.active && !window.managedReports?.active && !returnPanel && !settingsReturn?.panel;
     const returnTitle = settingsReturn && (sections[settingsReturn.panel] || (active === 's1' ? 'Сводка' : 'Анализ изменений'));
     back.textContent = key === 'changes' ? '← К анализу изменений' :
       settingsReturn?.panel && analyticsTabs.includes(settingsReturn.panel) ? '← К анализу' :
-      returnPanel || settingsReturn?.panel ? 'Назад' : active === 's1' ? 'К сводке' : 'К анализу изменений';
-    if (returnTitle) back.setAttribute('aria-label', 'Вернуться в раздел «' + returnTitle + '»');
+      returnPanel || settingsReturn?.panel ? 'Назад' : choosing ? 'К выбору отчёта' :
+        active === 's1' ? 'К сводке' : 'К анализу изменений';
+    if (choosing) back.setAttribute('aria-label','Вернуться к выбору отчёта');
+    else if (returnTitle) back.setAttribute('aria-label', 'Вернуться в раздел «' + returnTitle + '»');
     else back.removeAttribute('aria-label');
     tools.hidden = false;
     byId('refNative').dataset.panel = key;
@@ -267,19 +277,33 @@
 
   function navigate(id) {
     if (id !== 's1' && id !== 's2') return;
+    if (window.managedReports?.active) {
+      if (id !== 's1') return managedUnavailable();
+      if (panel) closePanel(false);
+      active = 's1';
+      disclosures();
+      window.scrollTo(0,0);
+      byId('mdHeading')?.focus({preventScroll:true});
+      return;
+    }
+    if (!window.reportPicker.active) return window.reportPicker.show();
     const repeat = active === id && !panel;
     if (panel && (settingsReturn || id !== 's1' || active !== 's1' || !analyticsTabs.includes(panel))) closePanel(false);
     active = id;
     byId('s1').hidden = id !== 's1';
     byId('s2').hidden = id !== 's2';
     disclosures();
-    if (active === 's1' && !panel) openPanel(analyticsTab, null, false);
+    if (active === 's1' && !panel && !deferDetails) openPanel(analyticsTab, null, false);
     window.referenceResults.setScreen(active);
     if (!repeat) window.scrollTo(0, 0);
   }
 
+  function managedUnavailable() {
+    window.unifiedUI.notice('Этот раздел доступен для «Выполненных работ». В конструкторе выберите динамику, сравнение или состав работ.',true);
+  }
+
   function canPrintReport() {
-    return !byId(active).hidden && !byId('sheet').open && !document.querySelector('dialog[open]') &&
+    return Boolean(window.reportPicker.active) && byId('reportEditor').hidden && !byId(active).hidden && !byId('sheet').open && !document.querySelector('dialog[open]') &&
       (!panel || byId('refRoot').hasAttribute('data-summary-analytics'));
   }
 
@@ -287,21 +311,34 @@
     const screen = byId('s1'), results = byId('summaryResults');
     const table = results.querySelector('.data-card');
     const layout = byId('summaryLayout'), order = byId('summaryOrder');
-    const preference = 'analiz.summary.order';
-    function showTableFirst(first) {
-      // Only move the table. The plot keeps its React root and metric.
-      if (first) results.prepend(table);
-      else results.append(table);
-      order.textContent = first ? 'Сначала график' : 'Сначала таблица';
+
+    const hosts = {table,chart:byId('divisionChart'),changes:results.querySelector('.insight-card')};
+    let positions;
+    function orderLabel() {
+      order.textContent = positions.indexOf('table') < positions.indexOf('chart') ? 'Сначала график' : 'Сначала таблица';
     }
-    try {
-      if (window.localStorage.getItem(preference) === 'chart') showTableFirst(false);
-    } catch { /* The template already has the default order. */ }
+    function arrange(item) {
+      positions = item.blocks.map(b => b.id);
+      screen.querySelector('.metrics-grid').toggleAttribute('data-omitted', !item.metrics);
+      for (const block of item.blocks) {
+        const host = hosts[block.id];
+        host.toggleAttribute('data-omitted', !block.visible);
+        host.dataset.reportWidth = block.width;
+        if (results.lastElementChild !== host) results.append(host);
+      }
+      const ids = item.blocks.filter(b => b.visible).map(b => b.id);
+      order.hidden = !ids.includes('table') || !ids.includes('chart');
+      orderLabel();
+      screen.toggleAttribute('data-custom-blocks', !item.metrics || ids.length < 3);
+    }
     order.addEventListener('click', () => {
-      const first = results.firstElementChild !== table;
-      showTableFirst(first);
-      try { window.localStorage.setItem(preference, first ? 'table' : 'chart'); }
-      catch { /* Keep the choice for this session only. */ }
+      if (!positions || order.hidden) return;
+      const next = window.reportPresets.switchOrder(positions);
+      void window.reportPicker.reorder(next, () => {
+        positions = next;
+        for (const id of positions) results.append(hosts[id]);
+        orderLabel();
+      });
     });
     layout.addEventListener('click', () => {
       const full = layout.getAttribute('aria-pressed') !== 'true';
@@ -320,6 +357,7 @@
         target.scrollIntoView({block:'center', behavior:'instant'});
       }
     });
+    return arrange;
   }
 
   function init() {
@@ -395,6 +433,14 @@
     navigation = initNavigation({
       sections, analyticsTabs, management,
       select(key, opener) {
+        if (window.managedReports?.active && !management.includes(key)) {
+          if (key === 's1') return navigate(key);
+          const block = {chartPanel:'trend',comparison:'comparison',structurePanel:'detail'}[key];
+          if (!block) return managedUnavailable();
+          navigate('s1');
+          return window.managedReports.showBlock(block);
+        }
+        if (!management.includes(key) && !window.reportPicker.active) return window.reportPicker.show();
         if (key === 's1' || key === 's2') return navigate(key);
         if (management.includes(key)) {
           if (key === 'storage' && panel === key && settingsReturn) closePanel();
@@ -408,14 +454,23 @@
         }
         // In wide windows a rail selection must also reveal the inline section.
         analyticsTab = key;
+        deferDetails = false;
         if (active !== 's1' || !analyticsTabs.includes(panel)) navigate('s1');
         else if (panel !== key) openPanel(key, null, false);
         opener.focus({preventScroll:true});
         tools.scrollIntoView({block:'start'});
       }
     });
-    byId('refImport').addEventListener('click', event => window.unifiedReports.openImport(event.currentTarget));
-    initSummaryLayout();
+    byId('refImport').addEventListener('click', event => {
+      if (window.managedReports?.active && !management.includes(panel)) return window.managedReports.open('import');
+      window.unifiedReports.openImport(event.currentTarget);
+    });
+    const orderSummary = initSummaryLayout();
+    byId('reportDetails').addEventListener('click', () => {
+      openPanel(analyticsTab, null, false);
+      byId('toolsTitle').focus({preventScroll:true});
+      tools.scrollIntoView({block:'start'});
+    });
     byId('summaryFilters').addEventListener('click', () => window.referenceFilters.openFilters());
     byId('referenceAdjacentHistory')?.addEventListener('click', event => openPanel('changes', event.currentTarget));
     byId('backBtn').addEventListener('click', () => {
@@ -454,8 +509,17 @@
     notices.append(byId('flash'));
     header.after(notices);
     const currentStatus = byId('unifiedIndexStatus'), status = header.querySelector('.source-state');
-    status.addEventListener('click', () => openPanel('databases', status));
+    const designerActive = () => root.hasAttribute('data-managed-report') &&
+      !root.hasAttribute('data-management-open') && !root.hasAttribute('data-report-editor');
+    status.addEventListener('click', () => designerActive() ? window.managedReports.open() : openPanel('databases', status));
     function statusChanged() {
+      if (designerActive()) {
+        status.firstElementChild.textContent = 'Личная · Конструктор';
+        status.title = 'Открыть конструктор отчётов';
+        status.setAttribute('aria-label', status.title);
+        statusAction.hidden = true;
+        return;
+      }
       const full = currentStatus.firstElementChild.textContent;
       status.title = full + ' · Открыть базы данных';
       status.setAttribute('aria-label', status.title);
@@ -475,6 +539,9 @@
     statusAction.type = 'button';
     statusAction.className = 'btn';
     status.after(statusAction);
+    new MutationObserver(statusChanged).observe(root, {
+      attributeFilter:['data-managed-report','data-management-open','data-report-editor']
+    });
     new MutationObserver(statusChanged).observe(currentStatus, {childList:true,subtree:true,attributes:true});
     statusChanged();
 
@@ -522,8 +589,23 @@
     syncAppearance();
     window.referenceDetail.init();
     window.referenceResults.init();
+    window.reportPicker.init(item => {
+      if (panel) closePanel(false);
+      analyticsTab = 'chartPanel';
+      deferDetails = !item.blocks.some(block => block.id === 'chart' && block.visible);
+      orderSummary(item);
+      navigate('s1');
+      window.scrollTo(0, 0);
+      byId('s1').querySelector('h1').focus({preventScroll:true});
+    }, () => {
+      deferDetails = false;
+      if (!management.includes(panel)) closePanel(false);
+      returnPanel = null;
+      if (settingsReturn) settingsReturn.panel = '';
+      disclosures();
+    });
     window.referenceFilters.init();
-    navigate('s1');
+    disclosures();
   }
 
   window.referenceDesktop = Object.freeze({init, dialog, setDialogApply, openPanel, navigate, canPrintReport});

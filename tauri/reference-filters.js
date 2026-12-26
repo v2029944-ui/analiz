@@ -21,7 +21,7 @@ const duration=n=>{return n+' '+({one:'день',few:'дня',many:'дней',ot
 const today=()=>{const d=new Date();return C.dateAt(d.getFullYear(),d.getMonth(),d.getDate());};
 let initialized=false,scope=null,revision=null,snapshot=null,latestDay=null,lastTicket=0,userDates=false,syncFields=null;
 let refreshOpenWorkPicker=null;
-let workspaceKey=null;
+let workspaceKey=null,presetTicket=0,openingFilters=null;
 let orgs=new Set(),orgNames=[],allOrgs=true,allNames=true,nameRows=new Map(),excludedGroups=new Map(),nameCount=0,metric='amount',workCounts=null;
 let chartGroupDetails=false;
 let workCountTicket=0,workCountNotice='';
@@ -378,6 +378,7 @@ function applyDraft(){
  return reload&&snapshot?readBounds(snapshot,true):publish();
 }
 function publish(appliedInOverview=false){
+ if(window.reportPicker&&!window.reportPicker.active)return;
  if(boundsPending)return;
  if(boundsFailed&&snapshot)return readBounds(snapshot);
  return withPeriods(()=>publishResolved(appliedInOverview));
@@ -387,7 +388,7 @@ function publishResolved(appliedInOverview){
  const previous=scope;
  appliedPlan=plan;
  paint(baseFrom,baseTo);
- scope=revision===null?null:Object.freeze({revision,type:'day',displayType:kind,source:'daily',overviewMode:mode,
+ scope=revision===null?null:Object.freeze({revision,...(presetTicket?{presetTicket}:{}),type:'day',displayType:kind,source:'daily',overviewMode:mode,
   workspaceToken:window.sharedWorkspace?.state?.workspace_token,
   hasDailyReports:Boolean(latestDay),
   ...(scopedWorkspace()?{data:scopedData(sourceId),dataLabel:dataName(sourceId)}:{}),
@@ -409,6 +410,7 @@ function setMetric(value){
  metric=value;return publish();
 }
 function openImportedPeriod(range){
+ if(window.reportPicker&&!window.reportPicker.active)return false;
  if(!range||range.kind!=='day'||!validRange(range.from,range.to))return false;
  discardDraft();
  kind='day';mode='range';rule='prev';custom=null;customEnd=null;userDates=true;
@@ -465,9 +467,10 @@ function setWorks(everything,selection,appliedInOverview=false,fromDialog=false,
  const exclusions=new Map(excludedGroupKeys.map(key=>[key,excludedGroups.get(key)||{key}]));
  return updateWorks(everything,selection,exclusions,appliedInOverview,fromDialog);
 }
-function setOrganizations(values,fromDialog=false){
+function setOrganizations(values,fromDialog=false,includeFuture=null){
  if(!fromDialog)discardDraft();
- orgs=new Set(values.filter(x=>orgNames.includes(x)));allOrgs=orgs.size===orgNames.length;
+ orgs=new Set(values.filter(x=>orgNames.includes(x)));
+ allOrgs=includeFuture??orgs.size===orgNames.length;
  return fromDialog?stage():snapshot&&scopedWorkspace()?readBounds(snapshot,true):publish();
 }
 function close(box){box.closest('dialog')?.close();}
@@ -495,12 +498,16 @@ function checkbox(list,text,checked,change,textClass){
 function chooseOrgs(anchor){
  const {box,actions,list,count}=listShell('Подразделения',anchor);
  const opened=snapshot,epoch=snapshotEpoch,names=orgNames,selected=new Set(orgs);
+ // Restoring an unchecked box in an otherwise unchanged picker is a no-op.
+ // Starting from “Снять выбор” builds an explicit list, even at full size.
+ let includeFuture=allOrgs;
  const update=()=>count.textContent='Выбрано '+selected.size+' из '+names.length;
  const rows=names.map(name=>checkbox(list,name,selected.has(name),input=>{
   if(input.checked)selected.add(name);else selected.delete(name);
   update();
  }));
  function toggleAll(checked){
+  includeFuture=checked;
   selected.clear();
   rows.forEach((input,i)=>{
    input.checked=checked;
@@ -517,7 +524,7 @@ function chooseOrgs(anchor){
   if(!opened||opened!==snapshot||epoch!==snapshotEpoch||snapshotToken!==workspaceToken()||revision!==UI.revision){
    UI.notice('Данные изменились. Откройте выбор повторно.',true);close(box);return;
   }
-  close(box);setOrganizations([...selected],true);
+  close(box);setOrganizations([...selected],true,includeFuture&&selected.size===names.length);
  });
  window.referenceDesktop.setDialogApply(apply);
  update();(rows[0]||apply).focus();
@@ -839,6 +846,10 @@ async function readBounds(snap,forceClear=false){
  window.referenceResults.beginScopeChange(snap.revision,forceClear);
  const current=()=>mine===lastTicket&&UI.revision===snap.revision&&token===workspaceToken();
  try{
+  if(sourceId!==null&&!scopedWorkspace())throw Error('Сохранённый источник недоступен.');
+  if([...orgs].some(name=>!orgNames.includes(name)))throw Error('Не найдено выбранное подразделение. Проверьте предустановку.');
+  if(openingFilters?.period==='lastDay'&&!allOrgs&&!scopedWorkspace())
+   throw Error('Последний день по подразделениям недоступен. Закрепите даты.');
   const context=scopedWorkspace()&&orgs.size?dailyBounds().pending:null;
   const registry=scopedWorkspace()&&!orgs.size?UI.api.nativePartsImportSources():null;
   const daily=scopedWorkspace()?null:UI.api.unifiedPeriodOptions(snap.revision,'day',null,null,1);
@@ -852,12 +863,16 @@ async function readBounds(snap,forceClear=false){
   const [selected,metadata,availableSources,names]=await Promise.all([daily,context,registry,nameMetadata.request]);
   if(!current())return;
   sources=metadata?.sources??availableSources??[];
+  if(sourceId!==null&&!sources.some(source=>source.id===sourceId))
+   throw Error('Не найден выбранный источник. Проверьте предустановку.');
   boundsOptions=metadata??selected;
   appliedBoundsKey=metadata?boundsKey():null;
   latestDay=boundsOptions?.max??null;nameCount=names.total_rows;
   workCounts=names.work_counts||null;workCountNotice='';
   if(selectedKeys.length){
    const available=new Map(names.rows.map(row=>[row.key,row]));
+   if(presetTicket&&selectedKeys.some(key=>!available.has(key)))
+    throw Error('Не найдены выбранные работы или группы. Проверьте предустановку.');
    const selectedWorks=selectedWorkRows();
    for(const key of selectedKeys)if(selectedWorks.has(key)){
     if(available.has(key))selectedWorks.set(key,available.get(key));
@@ -871,7 +886,12 @@ async function readBounds(snap,forceClear=false){
    if(counts)workCounts=counts;
    else workCountNotice=excludedLabel(excludedGroups);
   }
-  if(!userDates){
+  if(openingFilters){
+   const range=window.reportPresets.dates(openingFilters,today(),latestDay);
+   if(!validRange(...range))throw Error('Недоступны сохранённые даты.');
+   [from,to]=range;
+   openingFilters=null;
+  }else if(!userDates){
    if(!dates(latestDay||today()))dates(reportBounds(boundsOptions)?.hi||today());
   }
   boundsFailed=false;setBoundsPending(false);return publish();
@@ -920,7 +940,7 @@ function configure(snap){
  const priorToken=snapshotToken;
  snapshotToken=workspaceToken();
  ++snapshotEpoch;workPages.clear();workSelections.clear();workView=null;
- if(!scopedWorkspace()){sourceId=null;sources=[];}
+ if(!scopedWorkspace())sources=[];
  // A new shared generation can keep the same catalog. A different database can
  // reuse a group key for unrelated work even when the numeric revisions match.
  const workspace=window.sharedWorkspace?.state;
@@ -933,6 +953,7 @@ function configure(snap){
  }
  workspaceKey=key;
  ++lastTicket;++workCountTicket;nameMetadata=null;workCounts=null;workCountNotice='';boundsFailed=false;
+ const selected=window.reportPicker?.configure(snap);
  if(!snap){
   snapshot=null;revision=null;scope=null;setBoundsPending(false);
   window.unifiedReports?.refreshCalendarScope?.(null);
@@ -940,10 +961,60 @@ function configure(snap){
   return;
  }
  snapshot=snap;revision=snap.revision;
- orgNames=snap.org_names.slice();orgs=new Set(allOrgs?orgNames:[...orgs].filter(x=>orgNames.includes(x)));
- return readBounds(snap);
+ orgNames=snap.org_names.slice();
+ // An explicit set must survive a refresh unchanged. A missing member
+ // invalidates the whole selection, including export, until it is resolved.
+ if(allOrgs)orgs=new Set(orgNames);
+ if(!window.reportPicker)return readBounds(snap);
+ return Promise.resolve(selected).then(ready=>{
+  if(snapshot!==snap||UI.snapshot!==snap||snapshotToken!==workspaceToken())return;
+  if(!ready){scope=null;setBoundsPending(false);return;}
+  return readBounds(snap);
+ });
+}
+function releasePreset(){
+ finishDateRead();++lastTicket;++periodTicket;++dateTicket;++workCountTicket;++snapshotEpoch;
+ heldDraft=null;discardDraft();
+ scope=openingFilters=periodPending=appliedDetailScope=detailRequest=null;
+ setBoundsPending(false);
+ window.unifiedReports?.refreshCalendarScope?.(null);
+ window.unifiedAnalytics?.applyReferenceScope(null);
+ window.referenceResults.refresh(null);
+}
+function capturePreset(){
+ if(!scope||boundsPending||boundsFailed||snapshot!==UI.snapshot||snapshotToken!==workspaceToken())return null;
+ const f=draftStart||filterState();
+ return {period:'fixed',kind:f.kind,mode:f.mode,from:f.from,to:f.to,metric:f.metric,
+  rule:f.rule,custom:f.rule==='custom'?f.custom:null,customEnd:f.rule==='custom'?f.customEnd:null,
+  sourceId:f.sourceId,organizations:f.allOrgs?null:[...f.orgs],
+  works:f.allNames?(f.excludedGroups.size?'exclude':'all'):'selected',
+  keys:[...(f.allNames?f.excludedGroups:f.nameRows).keys()],chartGroupDetails:f.chartGroupDetails};
+}
+function openPreset(item){
+ if(!snapshot||snapshot!==UI.snapshot||snapshotToken!==workspaceToken())return;
+ finishDateRead();
+ ++dateTicket;++workCountTicket;++snapshotEpoch;
+ heldDraft=null;discardDraft();
+ one('[data-filter-draft-status]').hidden=true;
+ if(!atSide())closeFilters();
+ scope=null;detailRequest=null;periodPending=null;plan=appliedPlan=null;
+ boundsFailed=false;workView=null;workCounts=null;workCountNotice='';
+ ++presetTicket;
+ const f=openingFilters=item.filters;
+ ({kind,mode,rule,metric,custom,customEnd,sourceId,chartGroupDetails}=f);
+ allOrgs=f.organizations===null;
+ orgs=new Set(f.organizations??orgNames);
+ allNames=f.works!=='selected';
+ const rows=new Map(f.keys.map(key=>[key,{key}]));
+ nameRows=allNames?new Map():rows;
+ excludedGroups=allNames?rows:new Map();
+ userDates=f.period!=='latest';
+ window.referenceResults.resetSelection();
+ window.referenceResults.setDivisionSort(item.sort,item.ascending);
+ return readBounds(snapshot,true);
 }
 function reset(){
+ openingFilters=null;
  if(draftStart)draftReset=Boolean(window.referenceResults.hasSelectionChanges);
  else window.referenceResults.resetSelection?.();
  const changedSource=sourceId!==null;
@@ -1145,7 +1216,8 @@ function init(){
  if(UI.snapshot)void configure(UI.snapshot);
 }
 function refresh(){syncFields?.();return draftStart?stage():publish();}
-window.referenceFilters=Object.freeze({init,refresh,openFilters,closeFilters,atSide,setMetric,setOrganizations,setWorks,openImportedPeriod,syncDetails,
+window.referenceFilters=Object.freeze({init,refresh,capturePreset,releasePreset,openPreset,
+ sourceName:id=>sources.find(source=>source.id===id)?.name,openFilters,closeFilters,atSide,setMetric,setOrganizations,setWorks,openImportedPeriod,syncDetails,
  get scope(){return scope;},
  get activeData(){return boundsPending&&scopedWorkspace()?scopedData(sourceId):scope?.data;}
 });

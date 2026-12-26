@@ -47,6 +47,8 @@ pub use unified_reports::{UnifiedCalendar, UnifiedQualityFilter, UnifiedQualityP
 mod part_sources;
 #[path = "reports/report_parts.rs"]
 mod report_parts;
+#[path = "reports/managed/mod.rs"]
+pub mod managed;
 
 /// Synchronous notifications for the startup window only. No filenames, SQL
 /// values or operation handles cross the UI thread boundary.
@@ -348,6 +350,8 @@ pub struct Storage {
     startup_cursor: Mutex<Option<startup_page::CheckedCursor>>,
     local_connections: Arc<analysis_connection::LocalConnections>,
     parts_checkout: bool,
+    #[cfg(windows)]
+    verified_preset_binding: Option<[u8; 32]>,
     // In-memory capability only for a publication fork of the incremental V2 runtime.
     // Legacy F-32 also marks parts_checkout, but has no V2 Records readers.
     publishing_v2_records: bool,
@@ -358,6 +362,8 @@ pub struct Storage {
 mod analysis_connection;
 #[path = "database/personal_projection.rs"]
 mod personal_projection;
+#[path = "management/report_preset_scope.rs"]
+mod report_preset_scope;
 #[path = "database/startup_indexes.rs"]
 mod startup_indexes;
 #[path = "management/startup_page.rs"]
@@ -867,6 +873,8 @@ impl Storage {
             folder_import: Arc::new(Mutex::new(None)),
             folder_import_serial: AtomicU64::new(0),
             parts_checkout: false,
+            #[cfg(windows)]
+            verified_preset_binding: None,
             publishing_v2_records: false,
             personal_parts_read_only: false,
         })

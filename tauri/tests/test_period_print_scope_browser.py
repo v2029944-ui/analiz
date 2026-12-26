@@ -10,11 +10,7 @@ from reference_print_periods import _verify_csv
 from shared_period_controls import common_period
 
 
-class PeriodPrintScope(unittest.TestCase):
-    setUpClass = classmethod(browser.PeriodDynamics.setUpClass.__func__)
-    setUp = browser.PeriodDynamics.setUp
-    serve = browser.PeriodDynamics.serve
-
+class PeriodPrintScope(browser.PreparedDesktop):
     def open_dynamics(self):
         self.page.evaluate("""() => {
             fixture.printScenario = true;

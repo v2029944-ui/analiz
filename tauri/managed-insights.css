@@ -1,0 +1,86 @@
+/* Scope table rules to the additional report blocks. The summary and print layouts are independent. */
+#refRoot #managedSummary .md-insight {container:md-insight / inline-size}
+#refRoot #managedSummary #mdDetail {grid-column:1 / -1}
+#refRoot #managedSummary .md-insight-heading {display:grid;gap:4px;min-width:0}
+#refRoot #managedSummary .md-insight-heading h2 {scroll-margin-block:16px}
+#refRoot #managedSummary .md-insight-scroll {
+  min-width:0;max-width:100%;max-height:clamp(12rem,calc(54dvh / var(--desktop-ui-scale,1)),32rem);
+  overflow:auto;scroll-padding-block-start:4em;
+  border:1px solid var(--md-rule);border-radius:var(--radius-control,8px);
+}
+#refRoot #managedSummary .md-insight table {
+  width:100%;border-collapse:separate;border-spacing:0;table-layout:auto;
+  color:var(--text);background:var(--surface);font:inherit;font-variant-numeric:tabular-nums;
+}
+#refRoot #managedSummary .md-insight :is(td,th) {
+  height:auto;box-sizing:border-box;padding:9px 12px;vertical-align:middle;
+  font:inherit;line-height:1.35;color:inherit;background:var(--surface);
+  text-align:start;white-space:break-spaces;overflow-wrap:anywhere;
+  border:0;border-block-end:1px solid var(--md-rule);
+}
+#refRoot #managedSummary .md-insight :is(thead,tfoot) :is(th,td) {
+  background:linear-gradient(var(--md-tint),var(--md-tint)),var(--surface);font-weight:650;
+}
+#refRoot #managedSummary .md-insight thead th {position:sticky;top:0;z-index:2}
+#refRoot #managedSummary .md-insight :is(tfoot tr,table:not(:has(tfoot)) tbody tr:last-child) > * {
+  border-block-end:0;
+}
+#refRoot #managedSummary .md-insight tbody tr:hover > * {
+  background:color-mix(in srgb,var(--accent) 5%,var(--surface));
+}
+#refRoot #managedSummary .md-insight .md-insight-text {min-width:9em;max-width:23em}
+#refRoot #managedSummary .md-insight .md-insight-number {min-width:6em;max-width:19em;text-align:end}
+#refRoot #managedSummary .md-insight thead th:not([data-long]) {overflow-wrap:normal}
+#refRoot #managedSummary #mdComparison .md-insight-number {min-width:4.7em}
+#refRoot #managedSummary #mdComparison th:first-child {min-width:9.5em}
+#refRoot #managedSummary #mdComparison thead th:last-child {min-width:7.2em}
+#refRoot #managedSummary #mdDetail tr > :nth-child(4) {min-width:15em;max-width:32em}
+#refRoot #managedSummary #mdDetail tbody :is(td,th) {vertical-align:top}
+#refRoot #managedSummary #mdDetail .md-insight-literal {
+  display:block;max-height:10.8em;overflow:auto;outline-offset:-2px;
+}
+#refRoot #managedSummary #mdTrend .md-insight-number:nth-child(2) {min-width:8em;width:45%}
+#refRoot #managedSummary .md-insight table thead th[data-long] {min-width:20em;max-width:26em}
+#refRoot #managedSummary .md-insight-track {
+  display:block;height:7px;position:relative;margin-top:5px;
+  background:var(--md-tint);border-radius:4px;
+}
+#refRoot #managedSummary .md-insight-fill {
+  display:block;position:absolute;inset-block:0;border-radius:4px;background:var(--accent-fill);
+}
+#refRoot #managedSummary .md-insight-track[data-sign="-1"] .md-insight-fill {
+  background:var(--danger,var(--accent));
+}
+#refRoot #managedSummary .md-insight-track[data-signed="true"]::after {
+  content:"";position:absolute;left:50%;inset-block:-2px;width:1px;background:var(--muted);
+}
+#refRoot #managedSummary .md-insight-track[data-sign="0"] .md-insight-fill::after {
+  content:"";display:block;height:100%;width:3px;border-radius:2px;background:var(--text);
+}
+#refRoot #managedSummary .md-insight-pages {
+  display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;
+  font-variant-numeric:tabular-nums;
+}
+#refRoot #managedSummary .md-insight-pages button {max-width:100%}
+@container md-insight (min-width:35rem) {
+  #refRoot #managedSummary .md-insight tr > :first-child {
+    position:sticky;inset-inline-start:0;z-index:1;max-width:15em;
+    border-inline-end:1px solid var(--md-rule);
+  }
+  #refRoot #managedSummary .md-insight thead tr > :first-child {z-index:3}
+}
+@container md-insight (max-width:32rem) {
+  #refRoot #managedSummary .md-insight :is(td,th) {padding:8px}
+  #refRoot #managedSummary .md-insight-pages .md-actions {flex:1 1 100%}
+  #refRoot #managedSummary .md-insight-pages button {flex:1 1 7em}
+}
+@media (forced-colors:active) {
+  #refRoot #managedSummary .md-insight-track {outline:1px solid CanvasText}
+  #refRoot #managedSummary .md-insight .md-insight-track .md-insight-fill {
+    forced-color-adjust:none;background:Highlight;
+  }
+  #refRoot #managedSummary .md-insight-track[data-signed]::after,
+  #refRoot #managedSummary .md-insight-track[data-sign="0"] .md-insight-fill::after {
+    forced-color-adjust:none;background:CanvasText;
+  }
+}

@@ -64,8 +64,12 @@ fn fixed_dir(parent: &Path, name: &str) -> Result<PathBuf> {
 }
 
 fn bytes(path: &Path) -> Result<Vec<u8>> {
+    read_bytes(open_regular(path)?)
+}
+
+fn read_bytes(file: File) -> Result<Vec<u8>> {
     let mut data = Vec::new();
-    open_regular(path)?.take(LIMIT as u64 + 1).read_to_end(&mut data).map_err(err)?;
+    file.take(LIMIT as u64 + 1).read_to_end(&mut data).map_err(err)?;
     check(data.len() <= LIMIT, "повреждена контрольная запись")?;
     Ok(data)
 }
@@ -327,8 +331,38 @@ impl Open {
     // Callers hold the outer publication lock. Reject a missing marker,
     // another database at this path, or even an equal-numbered fork.
     fn load(folder: &Path, previous: u64, digest: Option<&str>) -> Result<Self> {
+        Self::load_observing(folder, previous, digest, |_| {})
+    }
+
+    // Observe the same immutable activation handle as the ordinary trust
+    // check. Do not open another share file or store UI data on the share.
+    #[cfg(windows)]
+    fn with_report_binding(folder: &Path, previous: u64, digest: Option<&str>)
+        -> Result<(Self, Option<[u8; 32]>)>
+    {
+        let mut activation = None;
+        let open = Self::load_observing(folder, previous, digest, |file| {
+            activation = crate::storage::report_preset_scope::physical_handle(file, false);
+        })?;
+        let binding = activation.map(|words| {
+            let mut digest = Sha256::new();
+            digest.update(open.tip.identity.database);
+            digest.update(open.tip.identity.epoch.to_le_bytes());
+            for word in words {
+                digest.update(word.to_le_bytes());
+            }
+            digest.update(folder.as_os_str().as_encoded_bytes());
+            digest.finalize().into()
+        });
+        Ok((open, binding))
+    }
+
+    fn load_observing(folder: &Path, previous: u64, digest: Option<&str>,
+                      inspect: impl FnOnce(&File)) -> Result<Self> {
         let root = fixed_dir(folder, ENTRY)?;
-        let binding: Binding = unseal(b'9', &bytes(&root.join(SEAL))?)?;
+        let activation = open_regular(&root.join(SEAL))?;
+        inspect(&activation);
+        let binding: Binding = unseal(b'9', &read_bytes(activation)?)?;
         let initial = &binding.initial;
         let store = records::store(&fixed_dir(&root, DATA)?, initial.identity)?;
         let tip = store.tip()?;
@@ -392,6 +426,16 @@ pub(in crate::storage) fn current(folder: &Path, previous: u64, digest: &str) ->
     let _guard = read_guard(folder)?;
     let active = Open::load(folder, previous, Some(digest))?;
     active.binding.number(&active.tip)
+}
+
+#[cfg(windows)]
+pub(in crate::storage) fn current_for_checkout(
+    folder: &Path, previous: u64, digest: &str, checkout: &Checkout,
+) -> Result<(u64, bool)> {
+    let _guard = read_guard(folder)?;
+    let (active, binding) = Open::with_report_binding(folder, previous, Some(digest))?;
+    let replaced = !checkout.storage.matches_report_binding(binding);
+    Ok((active.binding.number(&active.tip)?, replaced))
 }
 
 fn profile(cache: &Path) -> u64 {
@@ -459,6 +503,9 @@ fn mount(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
     } else {
         check(!create, "в этой папке уже есть общая база")?;
     }
+    #[cfg(windows)]
+    let (open, binding) = Open::with_report_binding(&folder, previous, digest)?;
+    #[cfg(not(windows))]
     let open = Open::load(&folder, previous, digest)?;
     let target = cache.join(CACHE);
     let profile = profile(&cache);
@@ -493,6 +540,8 @@ fn mount(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
     LAST.replace(Some(client.store.take_counts()));
     let digest = Sha256::digest(encode(b'C', &tip)?).into();
     let generation = open.binding.number(&tip)?;
+    #[cfg(windows)]
+    let storage = storage.bind_report_presets(binding);
     Ok(Checkout {
         storage,
         snapshot: LocalSnapshot { folder, local, generation, digest: Some(digest), reset_missing: false },

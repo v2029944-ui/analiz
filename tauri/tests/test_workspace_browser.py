@@ -3,6 +3,7 @@
 import os
 import re
 import unittest
+from itertools import pairwise
 from unittest.mock import patch
 
 import test_period_dynamics_browser as browser
@@ -119,7 +120,7 @@ class Workspace(unittest.TestCase):
 
     def open(self):
         self.page.goto("https://desktop.local.test/")
-        self.assertTrue(self.page.evaluate("window.appReady"))
+        browser.select_standard_report(self.page)
 
     def before_start(self, script, target="tauri-unified-app.js"):
         def inject(route):
@@ -127,6 +128,134 @@ class Workspace(unittest.TestCase):
             route.fulfill(content_type="text/javascript", body=script + "\n" + entry)
 
         self.page.route("**/" + target, inject)
+
+    def test_report_choice_ignores_late_success_and_error(self):
+        page = self.page
+        self.before_start("""{
+          const invoke = __TAURI__.core.invoke;
+          window.pickerProbe = {reads:0, hold:null, finish:null};
+          __TAURI__.core.invoke = async (name,args) => {
+            const probe = window.pickerProbe;
+            if (name !== 'native_analysis_compare') return invoke(name,args);
+            probe.reads++;
+            const held = probe.hold;
+            probe.hold = null;
+            const result = await invoke(name,args);
+            if (held) {
+              await new Promise(resolve => {probe.finish=resolve;});
+              if (held === 'error') throw Error('Запоздалый ответ');
+              if (held === 'abort') throw new DOMException('Отменено','AbortError');
+              result.summary.after.available_total.amount = 9876543;
+            }
+            return result;
+          };
+        }""", target="tauri-shared-workspace.js")
+        page.goto("https://desktop.local.test/")
+        self.assertTrue(page.evaluate("window.appReady"))
+        trigger = page.locator("#reportToggle")
+        group = page.locator("#reportType")
+        expect(page.locator("#reportWelcome")).to_be_visible()
+        group.press("Space")
+        expect(page.locator("#reportPresets")).to_be_hidden()
+        group.press("Enter")
+        page.keyboard.press("Tab")
+        page.keyboard.press("Escape")
+        expect(trigger).to_be_focused()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+        self.assertEqual(page.evaluate("pickerProbe.reads"), 0)
+        for kind in ("success", "error", "abort"):
+            with self.subTest(kind=kind):
+                page.evaluate("kind=>{pickerProbe.hold=kind;pickerProbe.finish=null}", kind)
+                trigger.press("Enter")
+                page.locator('[data-preset-id="standard"]').press("Space")
+                page.wait_for_function("pickerProbe.finish !== null")
+                trigger.press("Space")
+                page.locator('[data-preset-id="chart"]').press("Enter")
+                expect(page.locator("#s1")).to_have_attribute("aria-busy", "false")
+                expect(page.locator("#s1 h1")).to_be_focused()
+                total = page.locator("#s1 table tfoot")
+                expect(total).to_contain_text("Итого")
+                current = total.inner_text()
+                page.evaluate("""async () => {
+                  pickerProbe.finish();
+                  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+                }""")
+                self.assertEqual(total.inner_text(), current)
+                expect(page.locator("#reportSelectedName")).to_have_text("Сначала график")
+                expect(page.locator("#s1 h1")).to_be_focused()
+                expect(page.locator("#s1")).to_have_attribute("aria-busy", "false")
+                expect(page.locator("body")).not_to_contain_text("Запоздалый ответ")
+
+    def test_report_draft_isolation_and_conflict_on_first_save(self):
+        self.open()
+        page = self.page
+        page.locator("#reportToggle").click()
+        page.locator("#reportCreate").click()
+        name = page.locator("#editName")
+        name.fill("Личная сверка")
+        page.locator('[data-block="chart"] [data-action="up"]').click()
+        page.evaluate("unifiedUI.refreshWorkspace()")
+        expect(name).to_be_visible()
+        expect(name).to_have_value("Личная сверка")
+        expect(page.locator("#editBlocks > div").first).to_have_attribute("data-block", "chart")
+        # A second editor opened the same scope and saved before this one.
+        page.evaluate("""async () => {
+          const book=await reportPresets.open(unifiedUI.snapshot.preset_scope);
+          const items=book.items;
+          items.push({...reportPresets.standard(),id:crypto.randomUUID(),name:'Второе окно'});
+          await book.save(items);
+        }""")
+        page.locator("#editSave").click()
+        expect(page.locator("#editError")).to_contain_text("другом окне")
+        page.locator("#editReload").click()
+        expect(page.locator("#editError")).to_be_hidden()
+        expect(name).to_have_value("Личная сверка")
+        page.locator("#editSave").click()
+        expect(page.locator("#reportSelectedName")).to_have_text("Личная сверка")
+        self.open()
+        page.locator("#reportToggle").click()
+        expect(page.locator("[data-preset-id]")).to_have_text([
+            "Стандартная", "Сначала график", "Второе окно", "Личная сверка"
+        ])
+
+    def test_report_exit_save_keeps_active_revision_and_block_visibility(self):
+        self.open()
+        page = self.page
+        page.locator("#reportEdit").click()
+        page.locator("#editName").fill("Оперативная")
+        page.locator('[data-block="changes"] input').first.uncheck()
+        page.locator("#editCancel").click()
+        expect(page.locator("#discardStay")).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(page.locator("#editName")).to_have_value("Оперативная")
+        page.locator("#editCancel").click()
+        page.locator("#discardSave").click()
+        expect(page.locator("#reportSelectedName")).to_have_text("Оперативная")
+        expect(page.locator("#s1 .insight-card")).to_be_hidden()
+        page.locator("#summaryOrder").click()
+        page.wait_for_function("reportPicker.active.rev===3")
+        self.open()
+        expect(page.locator("#summaryResults > #divisionChart:first-child")).to_be_visible()
+        expect(page.locator("#s1 .insight-card")).to_be_hidden()
+        page.locator("#reportEdit").click()
+        page.locator("#editCopy").click()
+        page.locator("#editName").fill("Отдельный вариант")
+        page.locator("#editPosition").select_option(index=0)
+        page.locator("#editChartMetric").select_option("count")
+        page.locator('[data-block="table"] input').first.uncheck()
+        page.locator("#editMetrics").uncheck()
+        page.locator("#editSave").click()
+        expect(page.locator('[data-chart-metric="count"]')).to_be_visible()
+        expect(page.locator("#s1 .data-card")).to_be_hidden()
+        page.locator("#reportEdit").click()
+        page.locator("#editArchive").click()
+        expect(page.locator("#reportWelcome")).to_be_visible()
+        page.locator("[data-restore-id]").click()
+        expect(page.locator("[data-preset-id]").first).to_have_text("Отдельный вариант")
+        expect(page.locator("#reportWelcome")).to_be_visible()
+        self.open()
+        expect(page.locator("#reportSelectedName")).to_have_text("Оперативная")
+        expect(page.locator("#s1 .data-card")).to_be_visible()
 
     def test_diagnostics_are_local_bounded_and_do_not_include_report_data(self):
         self.open()
@@ -251,14 +380,27 @@ class Workspace(unittest.TestCase):
             with self.subTest(width=width):
                 page.set_viewport_size({"width": width, "height": 900})
                 actions = page.locator("#s1 .title-row button:visible")
-                expect(actions).to_have_count(2)
-                left, right = actions.evaluate_all("""buttons => buttons.map(button => {
+                expect(actions).to_have_count(3)
+                boxes = actions.evaluate_all("""buttons => buttons.map(button => {
                     const {left, right, top, height} = button.getBoundingClientRect();
-                    return {left, right, top, height};
+                    const name = button.hasAttribute('data-print-report') ? 'print' : button.id;
+                    const center = document.elementFromPoint((left + right) / 2, top + height / 2);
+                    return {name, left, right, top, height, reachable: button.contains(center)};
                 }).sort((a, b) => a.left - b.left)""")
-                self.assertGreaterEqual(right["left"] - left["right"], 6)
-                self.assertAlmostEqual(left["top"], right["top"], delta=0.5)
-                self.assertAlmostEqual(left["height"], right["height"], delta=0.5)
+                expected = (
+                    ["reportEdit", "print", "summaryFilters"]
+                    if width <= 920
+                    else ["reportEdit", "summaryOrder", "print"]
+                )
+                self.assertEqual([box["name"] for box in boxes], expected)
+                self.assertTrue(all(box["reachable"] for box in boxes), boxes)
+                self.assertGreaterEqual(boxes[0]["left"], 0)
+                self.assertLessEqual(boxes[-1]["right"], width)
+                for left, right in pairwise(boxes):
+                    self.assertGreaterEqual(right["left"] - left["right"], 6)
+                for key in ("top", "height"):
+                    values = [box[key] for box in boxes]
+                    self.assertAlmostEqual(min(values), max(values), delta=0.5)
                 csv = page.locator("#s1 .data-card .card-heading button").bounding_box()
                 option = page.locator("#s1 label:has(#summaryPairedCsv)").bounding_box()
                 gap = option["x"] - csv["x"] - csv["width"]
@@ -298,7 +440,11 @@ class Workspace(unittest.TestCase):
         expect(chart).to_be_visible()
         expect(count).to_have_attribute("aria-pressed", "true")
         self.assertEqual(rows.all_inner_texts(), sorted_rows)
-        self.assertEqual(page.evaluate("localStorage.getItem('analiz.summary.order')"), "chart")
+        page.wait_for_function("""() => {
+          const key = 'analiz.report.presets.v1.' + unifiedUI.snapshot.preset_scope;
+          return JSON.parse(localStorage.getItem(key))?.items[0].blocks[0].id === 'chart';
+        }""")
+        self.assertIsNone(page.evaluate("localStorage.getItem('analiz.summary.order')"))
         self.open()
         expect(chart).to_be_visible()
         order.press("Space")
@@ -309,7 +455,10 @@ class Workspace(unittest.TestCase):
     def test_summary_invalid_and_unavailable_preference(self):
         self.open()
         page = self.page
-        page.evaluate("localStorage.setItem('analiz.summary.order', 'invalid')")
+        page.evaluate("""() => {
+          localStorage.removeItem('analiz.report.presets.v1.first');
+          localStorage.setItem('analiz.summary.order', 'invalid');
+        }""")
         self.open()
         table = page.locator("#summaryResults > .data-card:first-child")
         expect(table).to_be_visible()
@@ -317,7 +466,8 @@ class Workspace(unittest.TestCase):
           for (const method of ['getItem', 'setItem']) {
             const original = Storage.prototype[method];
             Storage.prototype[method] = function(key, ...rest) {
-              if (key === 'analiz.summary.order') throw new DOMException('Blocked', 'SecurityError');
+              if (key === 'analiz.summary.order' || key.startsWith('analiz.report.presets.'))
+                throw new DOMException('Blocked', 'SecurityError');
               return original.call(this, key, ...rest);
             };
           }
@@ -394,6 +544,8 @@ class Workspace(unittest.TestCase):
         page.locator(".plot-switch button").first.focus()
         page.set_viewport_size({"width": 720, "height": 530})
         layout = page.locator("#summaryLayout")
+        expect(page.locator("#s1 .data-card tbody tr:visible")).to_have_count(4)
+        expect(page.locator("#s1 .data-card tfoot")).to_be_visible()
         expect(layout).to_be_focused()
         expect(layout).to_be_in_viewport(ratio=1)
         amount = page.locator('#s1 [data-metric="amount"]')

@@ -23,12 +23,14 @@ from reference_shell_layout import (
     check_sidebar_shift_labels,
     check_widescreen_margins,
 )
-from shared_period_controls import common_filters, common_period
+from shared_period_controls import common_filters, common_period, select_standard_report
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 class PreparedDesktop(unittest.TestCase):
+    historical = False
+
     @classmethod
     def setUpClass(cls, **launch_options):
         temp = tempfile.TemporaryDirectory()
@@ -80,7 +82,7 @@ class PreparedDesktop(unittest.TestCase):
             path=str(ROOT / "tests/fixtures/period-dynamics-desktop.js")
         )
         self.page.goto("https://desktop.local.test/")
-        self.assertTrue(self.page.evaluate("window.appReady"))
+        select_standard_report(self.page, historical=self.historical)
         common_period(self.page, "День", "2024-02-01", "2024-02-04", base="2024-01-01")
         self.page.evaluate("""async () => {
             const scope=fixture.scope();
@@ -1328,13 +1330,29 @@ class PeriodDynamics(PreparedDesktop):
         self.page.wait_for_function(
             "sharedWorkspace.state.workspace_token==='fixture-2' && !sharedWorkspace.busy"
         )
+        # Changing workspace clears the report and closes the comparison panel.
+        expect(self.panel).to_be_hidden()
+        self.page.wait_for_function(
+            "fixture.cancellations.includes('fixture-cancel-2024-02-13')"
+        )
+        self.assertFalse(
+            self.page.evaluate("""fixture.calls.some(call=>call.workspace==='fixture-2'&&
+            call.command==='native_analysis_work_timelines')""")
+        )
+        select_standard_report(self.page)
         self.page.evaluate(
             "unifiedUI.publishScope(fixture.scope(8,'2024-02-15','2024-02-16',fixture.names.slice(0,1)))"
         )
+        self.page.evaluate("referenceDesktop.openPanel('comparison')")
+        expect(self.dynamic).to_be_visible()
         expect(self.dynamic.locator(".chart-legend [data-period-role]")).to_have_count(
             2
         )
+        expect(self.dynamic).to_contain_text("15.02.2024 — 16.02.2024")
         self.page.evaluate("fixture.holds.forEach(read=>read.resolve())")
+        expect(self.dynamic.locator(".chart-legend [data-period-role]")).to_have_count(
+            2
+        )
         expect(self.dynamic).to_contain_text("15.02.2024 — 16.02.2024")
         self.assertTrue(
             self.page.evaluate("""fixture.calls.some(call=>call.from==='2024-02-15'&&

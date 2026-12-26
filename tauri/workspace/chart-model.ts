@@ -5,6 +5,7 @@ export interface ChartData {
   result: ComparisonDashboard;
   organizations: (OrganizationSummary & {observed: AnalysisTotals | null})[];
   metric: Metric;
+  showNumbers?: boolean;
   period: string;
   baseline: string;
   format: (value: number | null, metric: Metric) => string;

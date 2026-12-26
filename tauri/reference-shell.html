@@ -16,6 +16,18 @@
 <div class="brand"><span class="brand-mark"><span class="header-symbol mark-symbol" aria-hidden="true"></span></span><strong>Анализ работ</strong><span id="navigationPlace"></span></div>
 <div id="desktopNavigation">
 <div class="rail-brand"><span class="brand-mark"><span class="header-symbol mark-symbol" aria-hidden="true"></span></span><strong>Анализ работ</strong><span class="rail-version">2.0</span></div>
+<div id="reportPicker">
+<button type="button" id="reportToggle" aria-controls="reportChoices" aria-expanded="true" aria-label="Отчёт">
+<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="2" width="14" height="16" rx="2"/><path d="M6 6h8M6 10h8M6 14h5"/></svg>
+<span>Отчёт</span><span id="reportSelectedType"></span><strong id="reportSelectedName"></strong>
+</button>
+<div id="reportChoices">
+<button type="button" id="reportType" aria-expanded="true" aria-controls="reportPresets">Выполненные работы</button>
+<div id="reportPresets" role="group" aria-labelledby="reportType"></div>
+<div id="managedViews" hidden></div>
+<p id="reportStorage" role="status" hidden></p>
+</div>
+</div>
 <nav class="main-nav" aria-label="Разделы аналитики">
 <button type="button" class="btn workspace-link" data-page="s1" aria-label="Сводка" aria-current="page"></button>
 <button type="button" class="btn workspace-link" data-page="s2" aria-label="Анализ изменений"></button>
@@ -29,6 +41,86 @@
 <button type="button" class="btn workspace-link" data-page="databases" aria-label="Базы данных" data-section="databases" aria-pressed="false" aria-controls="toolsPage"></button>
 <button type="button" class="btn workspace-link" data-page="storage" data-section="storage" aria-pressed="false" aria-controls="toolsPage" id="refSettings" aria-expanded="false" aria-label="Настройки"></button>
 </nav></div></header></div>
+<section id="reportEditor" class="card" aria-labelledby="reportEditHeading" hidden>
+<div class="report-edit-head"><h2 id="reportEditHeading">Настройка сводки</h2><span>Личный вариант</span></div>
+<p id="editStorage" class="muted" hidden></p>
+<div class="report-edit-grid">
+<div class="report-edit-fields">
+<label>Название<input id="editName" maxlength="80" required></label>
+<label>Описание<input id="editDescription" maxlength="300"></label>
+<label>Место в меню<select id="editPosition"></select></label>
+<label>Период<select id="editPeriod">
+<option value="fixed">Закрепить даты</option>
+<option value="latest">Неделя с последними данными</option>
+<option value="month">Текущий месяц</option>
+<option value="previousWeek">Предыдущая неделя</option>
+<option value="lastDay">Последний день с данными</option>
+</select></label>
+<div id="editDates"><label>С<input type="date" id="editFrom"></label><label>По<input type="date" id="editTo"></label></div>
+<label>Сравнение<select id="editRule">
+<option value="prev">Предыдущий равный период</option>
+<option value="prevWeek">Прошлая неделя</option>
+<option value="prevMonth">Прошлый месяц</option>
+<option value="year">Тот же период год назад</option>
+<option value="custom">Свой период</option>
+</select></label>
+<div id="editBase"><label>С<input type="date" id="editBaseFrom"></label><label>По<input type="date" id="editBaseTo"></label></div>
+<label>Показатель таблицы и изменений<select id="editMetric"><option value="amount">Сумма</option><option value="count">Количество</option></select></label>
+<p id="editScope"></p>
+<div class="report-edit-actions"><button class="btn" id="editCapture" type="button">Взять применённые фильтры</button>
+<button class="btn" id="editAll" type="button">Все данные</button></div>
+</div>
+<div>
+<h3>Состав и порядок</h3>
+<div class="report-metrics-row"><label><input type="checkbox" id="editMetrics"> Итоги</label>
+<label><input type="checkbox" id="editPrintMetrics"> В печати</label></div>
+<div id="editBlocks"></div>
+<div class="report-edit-actions"><label>Показатель графика<select id="editChartMetric">
+<option value="auto">Как в таблице</option><option value="amount">Сумма</option><option value="count">Количество</option>
+</select></label></div>
+<div class="report-edit-actions">
+<label>Сортировка<select id="editSort">
+<option value="org">Подразделение</option><option value="amount">Сумма</option>
+<option value="count">Количество</option><option value="share">Доля</option>
+<option value="average">Сумма / количество</option><option value="delta">Изменение</option>
+</select></label>
+<label><input id="editAscending" type="checkbox"> По возрастанию</label>
+</div>
+<h3>Предпросмотр раскладки</h3>
+<div id="editPreview" aria-live="polite"></div>
+</div>
+</div>
+<p id="editError" role="alert" hidden></p>
+<div class="report-edit-actions"><button class="btn" type="button" id="editReset">Сбросить изменения</button>
+<button class="btn" type="button" id="editDefault">Стандартная раскладка</button>
+<button class="btn" type="button" id="editReload" hidden>Перечитать</button>
+<button class="btn" type="button" id="editArchive">В архив</button>
+<button class="btn" type="button" id="editCancel">Отменить</button>
+<button class="btn" type="button" id="editCopy">Сохранить как…</button>
+<button class="btn pri" type="button" id="editSave">Сохранить</button></div>
+</section>
+<dialog id="reportDiscard" aria-labelledby="discardCaption">
+<h2 id="discardCaption">Сохранить изменения сводки?</h2>
+<div class="report-edit-actions"><button type="button" class="btn" id="discardSave">Сохранить</button>
+<button type="button" class="btn" id="discardLeave">Не сохранять</button>
+<button type="button" class="btn pri" autofocus id="discardStay">Остаться</button></div>
+</dialog>
+<section class="screen" id="managedSummary" aria-labelledby="mdHeading" hidden></section>
+<dialog id="reportDesigner" aria-labelledby="mdTitle">
+  <div class="md-top"><div><span class="md-eyebrow">Конструктор отчётов · Личная база</span><h2 id="mdTitle" tabindex="-1"></h2></div>
+    <button type="button" id="mdClose" class="btn" aria-label="Закрыть конструктор">Закрыть</button>
+  </div>
+  <div id="mdDialogStatus" role="alert" hidden></div>
+  <div id="mdForm"></div>
+  <div id="mdActions" class="md-actions"></div>
+  <div id="mdUnsaved" hidden role="group" aria-label="Несохранённые изменения">
+    <p>Сохранить изменения перед выходом?</p>
+    <button type="button" class="btn md-action" id="mdAcceptDraft">Сохранить</button>
+    <button type="button" class="btn" id="mdDiscard">Не сохранять</button>
+    <button type="button" class="btn" id="mdStay">Остаться</button>
+  </div>
+</dialog>
+<div id="reportWelcome" class="screen" role="status"><p>Выберите предустановку в меню «Отчёт».</p><span>Доступны импорт, базы данных и настройки.</span></div>
 <div class="screen" id="reportShell"><section aria-label="Фильтры" class="card report-filter">
 <details class="filter-fold">
 <summary><strong>Периоды и фильтры</strong><span class="filter-current-period"></span><span class="filter-summary"></span><span class="filter-edit-label">Изменить фильтры</span><span class="filter-close-label">Свернуть ↑</span></summary>
@@ -93,10 +185,10 @@
 
 <main style="width:100%;max-width:1200px;margin:0 auto;padding:28px 40px 48px;display:flex;flex-direction:column;gap:20px">
 <div class="title-row"><div>
-<h1><span class="summary-title-wide">Анализ выполненных работ</span><span class="summary-title-compact">Сводка</span></h1>
+<h1 tabindex="-1"><span class="summary-title-wide">Анализ выполненных работ</span><span class="summary-title-compact">Сводка</span></h1>
 <p class="report-range"></p>
 <p class="compact-report-range"></p>
-</div><div class="summary-actions"><button type="button" class="btn" id="summaryOrder" aria-controls="summaryResults">Сначала график</button><button class="btn" hidden data-print-report title="Печать сводки (Ctrl+P)">Печать / PDF</button></div><button type="button" class="btn" id="summaryFilters">Изменить фильтры</button></div>
+</div><div class="summary-actions"><button type="button" class="btn" id="reportEdit">Настроить</button><button type="button" class="btn" id="summaryOrder" aria-controls="summaryResults">Сначала график</button><button class="btn" hidden data-print-report title="Печать сводки (Ctrl+P)">Печать / PDF</button></div><button type="button" class="btn" id="summaryFilters">Изменить фильтры</button></div>
 <section class="card summary-empty" id="summaryEmpty" aria-labelledby="summaryEmptyTitle" hidden>
 <svg class="empty-workbook" viewBox="0 0 196 134" fill="none" aria-hidden="true" focusable="false">
   <rect x="33" y="24" width="125" height="96" rx="10" fill="currentColor" opacity=".12" transform="rotate(-10 33 24)"/>
@@ -152,6 +244,8 @@
 <button type="button" class="btn" id="referenceAllChanges">Все изменения →</button>
 </div>
 </section>
+<section id="divisionNumbersFallback" class="card" hidden></section>
+<button type="button" class="btn" id="reportDetails" hidden>Открыть подробную аналитику</button>
 <button type="button" class="btn" id="summaryLayout" aria-pressed="false">К полной сводке</button>
 
 </main>

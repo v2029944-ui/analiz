@@ -699,6 +699,9 @@ async function configure(snapshot){
  workTotal=null;++workCountTicket;invalidateScope();
  if(lastRevision!==null&&(lastRevision!==revision||lastWorkspaceToken!==workspaceToken)){selectionReady=false;allNames=false;excludedGroupKeys=[];selectedRows.clear();}
  lastRevision=revision;lastWorkspaceToken=workspaceToken;
+ // The report shell supplies its single resolved scope. Do not race it with
+ // an independent default period or a ranking while the picker is open.
+ if(window.reportPicker)return;
  if(window.referenceFilters?.activeData?.source_id){
   const shared=window.referenceFilters.scope;
   if(shared?.data?.source_id===window.referenceFilters.activeData.source_id)return applyReferenceScope(shared);
@@ -776,7 +779,7 @@ function init(){if(initialized)return;initialized=true;state.selectedMetrics=sta
  $('clearAll').addEventListener('click',()=>{allNames=false;excludedGroupKeys=[];selectedRows.clear();void changeWorks(true);});
  $('selectTop').addEventListener('click',async()=>{if(await top())await changeWorks(true);});
  $('advancedAnalytics').addEventListener('toggle',()=>{if($('advancedAnalytics').open)void renderCharts();});$('printSummary').addEventListener('click',print);
- UI.onSnapshot(configure);UI.onView('dashboard',()=>{if(!scope&&UI.snapshot)void configure(UI.snapshot);});
+ UI.onSnapshot(configure);UI.onView('dashboard',()=>{if(!window.reportPicker&&!scope&&UI.snapshot)void configure(UI.snapshot);});
 }
 // Apply the shared shell filters in one revision. Dispatching several native change
 // events here would publish transient mixtures of old and new date boundaries.

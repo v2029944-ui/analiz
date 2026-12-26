@@ -1014,6 +1014,22 @@ impl Runtime {
         }
         Self::reject_checkout(state, error);
     }
+    // The signed-off generation can be byte-identical in a restored copy.
+    // Reuse the normal trust read and invalidate the lease on that boundary.
+    fn checked_head(state: &State) -> Result<(u64, bool), String> {
+        #[cfg(windows)]
+        if let Some(checkout) = state.checkout.as_ref().filter(|_| state.selection.incremental()) {
+            let pin = &state.selection;
+            return live::current_for_checkout(
+                pin.folder.as_deref().ok_or("Папка не выбрана.")?,
+                pin.highest_generation,
+                pin.highest_digest.as_deref().ok_or("Нет отметки поколения.")?,
+                checkout,
+            );
+        }
+        Self::check_trust(&state.selection).map(|number| (number, false))
+    }
+
     fn latest(&self, state: &mut State) -> Result<(), String> {
         if state.isolated.is_some() {
             return Err(ISOLATED_ONLY.into());
@@ -1032,7 +1048,7 @@ impl Runtime {
             state.token = token();
             return Err("Общая база обновилась. Повторите выбор.".into());
         }
-        let head = match Self::check_trust(&state.selection) {
+        let (head, replaced) = match Self::checked_head(state) {
             Ok(head) => head,
             Err(error) => {
                 Self::unavailable(state, error.clone());
@@ -1044,6 +1060,7 @@ impl Runtime {
             return Err(error);
         }
         if !state.available
+            || replaced
             || state
                 .checkout
                 .as_ref()

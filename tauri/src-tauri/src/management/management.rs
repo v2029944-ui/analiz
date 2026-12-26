@@ -72,6 +72,8 @@ pub struct ManagementReceipt {
 }
 #[derive(Debug, Serialize)]
 pub struct ManagementBootstrap {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset_scope: Option<String>,
     pub revision: i64,
     pub org_names: Vec<String>,
     pub groups: i64,
@@ -472,6 +474,7 @@ impl ManagementBootstrap {
     fn read(tx: &Transaction<'_>, revision: i64) -> Result<Self, String> {
         Ok(Self {
             revision,
+            preset_scope: None,
             org_names: Self::organizations(tx)?,
             groups: count(tx, "management_groups")?,
             work_group_hierarchy: unified_settings_io::group_parents_node(tx)?.is_some(),
@@ -548,7 +551,9 @@ impl Storage {
     pub fn management_bootstrap(&self, rev: i64) -> Result<ManagementBootstrap, String> {
         let mut c = self.management_read_connection()?;
         let tx = settings_snapshot(&mut c, rev)?;
-        ManagementBootstrap::read(&tx, rev)
+        let mut result = ManagementBootstrap::read(&tx, rev)?;
+        result.preset_scope = self.report_preset_scope(&tx);
+        Ok(result)
     }
 
     pub fn management_group_page(

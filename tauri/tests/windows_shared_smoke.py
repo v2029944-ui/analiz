@@ -32,6 +32,7 @@ from windows_smoke import (
     navigate,
     ready,
     record_secondary_failure,
+    select_standard_report,
     set_calendar_field,
     wait_for_app_state,
     wait_for_text,
@@ -255,13 +256,16 @@ class InstalledClient:
             self.page = wait_for_webview_page(self.browser)
             self.errors = []
             self.page.on("pageerror", lambda error: self.errors.append(str(error)))
-            self.ready_ms = (ready(self.page, reports, shared=shared) - launched) * 1000
+            ready_at = ready(self.page, reports, shared=shared, select_report=False)
+            self.ready_ms = (ready_at - launched) * 1000
             info = api(self.page, "info")
             database = Path(require_private_database(info["dataFile"], self.data))
             self.verified = True
             self.personal_file = self.data / "reports.sqlite3"
             self.confirmations = NativeConfirmations(self.process.pid, database)
             self.dialogs = OwnedFileDialogs(self.confirmations)
+            self.started_at = time.monotonic()
+            select_standard_report(self.page)
         except BaseException as error:
             record_secondary_failure(
                 error, self.name + " startup cleanup failed", self.force_stop
@@ -329,7 +333,7 @@ class InstalledClient:
         self.env["WEBVIEW2_USER_DATA_FOLDER"] = str(self.root / f"webview-{port}")
         started = time.monotonic()
         self.start(reports, shared=True)
-        return (time.monotonic() - started) * 1000
+        return (self.started_at - started) * 1000
 
     def state(self):
         return self.page.evaluate("""() => {

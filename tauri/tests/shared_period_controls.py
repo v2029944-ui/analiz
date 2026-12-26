@@ -8,6 +8,27 @@ from reference_data_smoke import (
 )
 
 
+def select_standard_report(page, *, historical=False):
+    """Observe the neutral shell before driving the production picker."""
+    assert page.evaluate("window.appReady") is True
+    picker = page.locator("#desktopNavigation #reportPicker")
+    if historical and not picker.count():
+        # A comparison may use a pre-picker build only on its before side.
+        return
+    expect(picker).to_be_visible()
+    expect(page.locator("#s1")).to_be_hidden()
+    assert page.evaluate("referenceFilters.scope") is None
+    expect(page.locator("#reportToggle")).to_have_attribute("aria-expanded", "true")
+    picker.locator('[data-preset-id="standard"]').click(timeout=90_000)
+    expect(page.locator("#reportToggle")).to_have_attribute("aria-expanded", "false")
+    expect(page.locator("#s1")).to_be_visible()
+    page.wait_for_function(
+        """() => window.referenceFilters.scope &&
+          document.querySelector('#s1').getAttribute('aria-busy') === 'false'""",
+        timeout=90_000,
+    )
+
+
 def common_filters(page):
     fold = page.locator("#reportShell .filter-fold")
     if not fold.evaluate("node => node.open"):

@@ -17,6 +17,9 @@ use runtime_options::DataModel;
 mod guarded_updater;
 #[path = "commands/native_shared_runtime.rs"]
 mod native_shared_runtime;
+#[path = "commands/personal/managed_reports.rs"]
+mod managed_reports;
+use managed_reports::native_managed_report;
 #[cfg(feature = "ci-webview2")]
 #[path = "commands/isolated_smoke.rs"]
 mod isolated_smoke;
@@ -926,6 +929,12 @@ fn main() {
                     let _ = sender.send(_phase);
                 }
             };
+            let designer_root = private_root.with_file_name("managed-reports");
+            app.manage(managed_reports::Designer::new(
+                designer_root,
+                #[cfg(feature = "ci-webview2")]
+                smoke.as_ref().map(|(directory, _)| directory.join("managed-input")),
+            ));
             let desktop = || if parts_only {
                 storage::shared_runtime::Runtime::with_startup_progress(root.clone(), private_root, &lease, &report)
             } else {
@@ -1177,6 +1186,7 @@ fn main() {
             native_folder_import_session,
             native_folder_import_preview,
             native_folder_import_apply,
+            native_managed_report,
             native_parts_import_sources,
             native_parts_import_preview,
             native_parts_import_apply,

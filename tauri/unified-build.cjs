@@ -11,7 +11,7 @@ const withWorkspace = process.env.ANALIZ_WORKSPACE !== '0';
 const referenceStyles = [
   'reference-shell', 'reference-detail', 'figma-shell', 'figma-filters', 'figma-analytics',
   'figma-reports', 'figma-groups', 'figma-database', 'figma-settings', 'figma-management',
-  ...(withWorkspace ? ['workspace', 'workspace-styles'] : ['basic-navigation'])
+  ...(withWorkspace ? ['workspace', 'workspace-styles'] : ['basic-navigation']), 'report-picker', 'managed-reports', 'managed-insights', 'managed-output'
 ];
 const headScripts = ['shared-workspace', 'bridge'];
 const bodyScripts = [
@@ -20,7 +20,10 @@ const bodyScripts = [
   'unified-confirmation', 'unified-management', 'database-backups', 'unified-reports',
   'native-metric-kinds', 'period-dynamics', 'unified-extended', 'unified-analytics',
   'reference-calendar', 'reference-detail', 'reference-results', 'reference-filters',
-  ...(withWorkspace ? ['workspace'] : []), 'reference-desktop', 'unified-app', 'updates'
+  ...(withWorkspace ? ['workspace'] : []), 'report-presets', 'report-editor',
+  'managed-elements', 'managed-presets', 'managed-projection', 'managed-insights', 'managed-print', 'managed-output',
+  'managed-summary', 'managed-definitions', 'managed-excel',
+  'managed-designer', 'managed-reports', 'report-picker', 'reference-desktop', 'unified-app', 'updates'
 ];
 
 const read = name => fs.readFileSync(path.join(__dirname, name), 'utf8');

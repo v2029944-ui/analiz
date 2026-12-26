@@ -15,7 +15,7 @@ export function DivisionChart(data: ChartData) {
   const partial = rows.some(row => row.values.some(d => d.partial && d.value !== null));
   const missing = rows.some(row => row.values.some(d => d.value === null));
   if (!rows.length) return null;
-  return <section className="card division-plot" aria-labelledby="divisionChartTitle">
+  return <section className="card division-plot" data-chart-metric={metric} aria-labelledby="divisionChartTitle">
     <div className="plot-heading">
       <h2 id="divisionChartTitle">Сравнение подразделений</h2>
       <div className="plot-switch" role="group" aria-label="Показатель диаграммы">
@@ -61,6 +61,15 @@ export function DivisionChart(data: ChartData) {
         })}
       </div>
     </div> : <p className="plot-empty">В этих периодах нет данных по выбранному показателю.</p>}
+    {data.showNumbers && <details className="plot-numbers">
+      <summary>Значения по подразделениям</summary>
+      <dl>{rows.map(({name, values}) => <div key={name}>
+        <dt>{name}</dt>
+        <dd>{values.map(({value, partial}, i) =>
+          dates[i] + ' — ' + (value === null ? 'Нет данных' :
+            data.format(value, metric) + (partial ? ' · частично' : ''))).join(' · ')}</dd>
+      </div>)}</dl>
+    </details>}
     {numbers.length > 0 && (partial || missing) &&
       <p className="plot-note">{partial && 'Штриховка — частичные данные. '}{missing && 'Прочерк — нет данных.'}</p>}
   </section>;

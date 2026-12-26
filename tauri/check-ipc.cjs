@@ -35,7 +35,25 @@ const trends = 'analytics/trends.rs';
 const partsImport = "shared/shared_parts_import.rs";
 const partsWatch = "commands/import/parts_watch.rs";
 
+const managed = 'reports/managed/';
+const designStructs = (file, types, derives = 'Serialize') =>
+  types.split(' ').map(name => [name, managed + file + '.rs', derives]);
 const structures = [
+  ...designStructs('mod', 'Column Layout', 'Serialize, Deserialize'),
+  ...designStructs('mod', 'RawRow'),
+  ...designStructs('workbook', 'SheetRef HeaderSample'),
+  ...designStructs('database', 'Stamp', 'Serialize, Deserialize'),
+  ...designStructs('database', 'Snapshot'),
+  ...designStructs('registry', 'Division Source View Profile Registry'),
+  ...designStructs('registry', 'Field Definition Mapping', 'Serialize, Deserialize'),
+  ...designStructs('document', 'Period Binding', 'Serialize, Deserialize'),
+  ...designStructs('summary', 'Query', 'Deserialize'),
+  ...designStructs('summary', 'Metrics DivisionResult Summary'),
+  ...designStructs('summary', 'DetailPage AnalysisOptions', 'Deserialize'),
+  ...designStructs('summary', 'ReportInterval ReportLine ReportAnalysis'),
+  ...designStructs('exchange/report_csv', 'ReportBlock ReportSheet', 'Deserialize'),
+  ...designStructs('import', 'Peer Preview'),
+  ...designStructs('import', 'Approvals', 'Deserialize'),
   ['FilterPeriodRequest', calendarPlan, 'Deserialize'],
   ['FilterPeriods', calendarPlan],
   ['PeriodSpanRequest', calendarPlan, 'Deserialize'],
@@ -154,7 +172,16 @@ const structures = [
   ['ReferenceChangeRow', referenceChanges],
   ['ReferenceChangeCounts', referenceChanges]
 ];
+const strictKind = 'tag="kind",rename_all="snake_case",deny_unknown_fields';
 const taggedUnions = [
+  ['Edit', managed + 'registry.rs', strictKind, 'Clone, Debug, Serialize, Deserialize'],
+  ['Formula', managed + 'registry.rs', 'tag="op",rename_all="snake_case",deny_unknown_fields',
+    'Clone, Debug, PartialEq, Serialize, Deserialize'],
+  ['Selection', managed + 'summary.rs', strictKind, 'Clone, Debug, Serialize, Deserialize, PartialEq, Eq'],
+  ['Window', managed + 'summary.rs', strictKind, 'Clone, Debug, Serialize, Deserialize, PartialEq, Eq'],
+  ['ComparisonRule', managed + 'summary.rs', strictKind],
+  ['ManagedRequest', managed + 'session.rs', strictKind],
+  ['ManagedReply', managed + 'session.rs', 'tag="kind",rename_all="snake_case"', 'Serialize'],
   ['PrintEvent', referenceCommands, 'tag="kind",rename_all="camelCase"', 'Serialize'],
   ['DailyTrendTarget', dailySource, 'tag="kind",rename_all="snake_case",deny_unknown_fields'],
   ['DailyTrendResult', dailySource, 'tag="kind",rename_all="snake_case"', 'Serialize'],
@@ -166,6 +193,7 @@ const taggedUnions = [
   ['GroupTreeAction', groupCommands, 'tag="kind",rename_all="snake_case"']
 ];
 const commands = [
+  ['native_managed_report', 'commands/personal/managed_reports.rs', 'NativeManagedReportArgs', 'ManagedReply'],
   ['shared_workspace_status', sharedCommands, 'SharedWorkspaceStatusArgs', 'WorkspaceStatus'],
   ['native_personal_switch_settings', 'commands/personal/personal_switch_settings.rs', 'NativePersonalSwitchSettingsArgs',
     'PersonalSwitchStatus', 'String', '#[cfg(not(feature = "ci-webview2"))] personal_switch_settings::'],
@@ -249,6 +277,8 @@ const primitives = {
   i32: 'number',
   u64: 'number',
   u16: 'number',
+  u8: 'number',
+  '[Division; 4]': '[Division, Division, Division, Division]',
   u32: 'number',
   usize: 'number',
   u128: 'number',
@@ -256,6 +286,7 @@ const primitives = {
   '()': 'null'
 };
 const structureNames = new Set([...structures, ...taggedUnions].map(([name]) => name));
+structureNames.add('Action');
 const qualifiedTypes = {
   'crate::storage::DailyDataScope': 'DailyDataScope',
   'storage::FilterPeriods': 'FilterPeriods',
@@ -421,18 +452,29 @@ function taggedUnionDeclaration(name, file, serde, direction = 'Deserialize') {
     const fields = contents.trim().replace(/,$/, '').replace(/\s*\n\s*/g, ' ');
     return fields ? '{ ' + fields + ' }' : '{}';
   });
+  const key = serde.startsWith('tag="op",') ? 'op' : 'kind';
   const variants = body.trim().split('\n').map(line => {
     const variant = /^(\w+)(?: \{(?: (.+) )?\})?,$/.exec(line.trim());
     if (!variant) throw new Error(`Unsupported ${name} variant: ${line}`);
     const tag = variant[1][0].toLowerCase() + variant[1].slice(1).replace(/[A-Z]/g, letter => '_' + letter.toLowerCase());
     const fields = (variant[2]?.split(', ') ?? []).map(field => {
+      // One lossless binary64 coefficient. Refuse any other adapter or
+      // wire type, including a silent change back to a JSON number.
+      if (name === 'Formula' && tag === 'ratio' &&
+          compactAttribute(field) === '#[serde(with="coefficient")] factor: f64') {
+        const adapter = /^mod coefficient \{\n([^]*?)^\}/m.exec(readRust(file))?.[1];
+        if (!adapter?.includes('out.serialize_str(&text)') || !adapter.includes('String::deserialize(input)')) {
+          throw new Error('Unsupported Formula coefficient adapter');
+        }
+        return 'factor: string';
+      }
       const match = /^(\w+): (.+)$/.exec(field);
       if (!match) throw new Error(`Unsupported ${name} field: ${field}`);
       const [ , fieldName, rustType ] = match;
       const optional = rustType.startsWith('Option<') ? '?' : '';
       return `${fieldName}${optional}: ${fieldType(rustType)}`;
     });
-    return `  | { ${[`kind: '${tag}'`, ...fields].join('; ')} }`;
+    return `  | { ${[`${key}: '${tag}'`, ...fields].join('; ')} }`;
   });
   return `export type ${name} =\n${variants.join('\n')};`;
 }
@@ -481,7 +523,15 @@ for (const [command, , , , , registration = ''] of commands) {
   if (!registered.has(registration + command)) throw new Error(`IPC command is not registered: ${command}`);
 }
 
+function managedAction() {
+  const action = /^#\[derive\(Clone, Copy, Debug, PartialEq, Eq, Serialize\)\]\n#\[serde\(rename_all = "snake_case"\)\]\npub enum Action \{\n((?: +[A-Z][a-z]+,\n)+)\}/m
+    .exec(readRust(managed + 'import.rs'));
+  if (!action) throw Error('Unexpected import action');
+  const names = action[1].trim().split(',').filter(Boolean).map(value => "'" + value.trim().toLowerCase() + "'");
+  return 'export type Action = ' + names.join(' | ') + ';';
+}
 const declarations = [
+  managedAction(),
   ...commands.map(command => commandDeclaration(...command)),
   ...structures.map(structure => structDeclaration(...structure)),
   ...taggedUnions.map(union => taggedUnionDeclaration(...union)),
