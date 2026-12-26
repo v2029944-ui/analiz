@@ -1330,13 +1330,29 @@ class PeriodDynamics(PreparedDesktop):
         self.page.wait_for_function(
             "sharedWorkspace.state.workspace_token==='fixture-2' && !sharedWorkspace.busy"
         )
+        # Changing workspace clears the report and closes the comparison panel.
+        expect(self.panel).to_be_hidden()
+        self.page.wait_for_function(
+            "fixture.cancellations.includes('fixture-cancel-2024-02-13')"
+        )
+        self.assertFalse(
+            self.page.evaluate("""fixture.calls.some(call=>call.workspace==='fixture-2'&&
+            call.command==='native_analysis_work_timelines')""")
+        )
+        select_standard_report(self.page)
         self.page.evaluate(
             "unifiedUI.publishScope(fixture.scope(8,'2024-02-15','2024-02-16',fixture.names.slice(0,1)))"
         )
+        self.page.evaluate("referenceDesktop.openPanel('comparison')")
+        expect(self.dynamic).to_be_visible()
         expect(self.dynamic.locator(".chart-legend [data-period-role]")).to_have_count(
             2
         )
+        expect(self.dynamic).to_contain_text("15.02.2024 — 16.02.2024")
         self.page.evaluate("fixture.holds.forEach(read=>read.resolve())")
+        expect(self.dynamic.locator(".chart-legend [data-period-role]")).to_have_count(
+            2
+        )
         expect(self.dynamic).to_contain_text("15.02.2024 — 16.02.2024")
         self.assertTrue(
             self.page.evaluate("""fixture.calls.some(call=>call.from==='2024-02-15'&&
