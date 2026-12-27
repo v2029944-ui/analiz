@@ -17,7 +17,7 @@ from typing import NamedTuple
 from preview_webview import CONFIG
 import preview_desktop
 from preview_generation import share
-from reference_file_dialogs import OwnedFileDialogs
+from reference_file_dialogs import OwnedFileDialogs, windows_input_type
 from windows_smoke import NativeConfirmations
 
 LEGACY = "2.0.0-preview.8"
@@ -83,7 +83,7 @@ def verify(root, db, revision, keep=None):
 
 def controls(pid, command):
     script = Path(__file__).with_name("preview_controls.ps1").read_text("utf8")
-    powershell(
+    return powershell(
         f"$app=Get-Process -Id {pid};\n"
         r'if ($app.Path -ne "$env:RUNNER_TEMP\preview-upgrade\analiz-rabot-preview.exe") '
         "{ throw 'Unexpected Preview process' }\n"
@@ -425,18 +425,59 @@ def check_work_labels(root, selection, exe, version):
         saved.rename(workspace)
 
 
+def excel_input(native, *, picker):
+    """Physical input only for the verified, foreground ordinary Preview on this hosted runner."""
+    from ctypes import wintypes
+    assert os.environ["RUNNER_ENVIRONMENT"] == "github-hosted" and os.environ["GITHUB_ACTIONS"] == "true"
+    user = native.user32
+    user.GetForegroundWindow.restype = wintypes.HWND
+    user.GetForegroundWindow.argtypes = []
+    Input = windows_input_type()
+    user.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(Input), ctypes.c_int]
+    user.SendInput.restype = wintypes.UINT
+    if picker:
+        point = json.loads(controls(native.pid, "Get-PreviewPickerPoint"))
+        hwnd, x, y = point["hwnd"], point["x"], point["y"]
+        left, top, width, height = [user.GetSystemMetrics(i) for i in (76, 77, 78, 79)]
+        assert width > 1 and height > 1 and left <= x < left + width and top <= y < top + height
+        events = (Input * 3)()
+        events[0].mi.dx = round((x - left) * 65535 / (width - 1))
+        events[0].mi.dy = round((y - top) * 65535 / (height - 1))
+        events[0].mi.dwFlags = 0x0001 | 0x8000 | 0x4000  # move, absolute, virtual desktop
+        events[1].mi.dwFlags, events[2].mi.dwFlags = 2, 4  # left down + up
+        user.WindowFromPoint.restype = wintypes.HWND
+        user.WindowFromPoint.argtypes = [wintypes.POINT]
+        hit = user.WindowFromPoint(wintypes.POINT(x, y))
+        assert hit and (hit == hwnd or user.IsChild(hwnd, hit)), "Picker is covered by another window"
+    else:
+        # The styled select opens on Up. Home then Enter commits День.
+        hwnd = int(controls(native.pid, "Focus-PreviewPeriod"))
+        events = (Input * 6)()
+        for i, key in enumerate((0x26, 0x24, 0x0D)):
+            for release in (0, 1):
+                event = events[2 * i + release]
+                event.type, event.ki.wVk = 1, key
+                event.ki.dwFlags = (0 if key == 0x0D else 1) | (release << 1)
+    assert native.process(hwnd) == native.pid and user.GetForegroundWindow() == hwnd
+    assert user.IsWindowEnabled(hwnd) and user.IsWindowVisible(hwnd)
+    if user.SendInput(len(events), events, ctypes.sizeof(Input)) != len(events):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
 def import_titles(book, expected_book, exe, app_hash, shared, before, action):
     assert action in ("reject", "cancel", "save") and digest(book) == expected_book
     (local,) = shared[0].parent.glob("shared-cache/*/local-parts-v9/reports.sqlite3")
     with desktop(exe, app_hash) as pid:
         native = NativeConfirmations(pid, local)
         dialogs = OwnedFileDialogs(native)
-        controls(pid, "Invoke-PreviewButton 'Импорт Excel'\n"
-                      "Invoke-PreviewButton 'Один файл'\nInvoke-PreviewButton 'Файл .xlsx'")
+        excel_input(native, picker=True)
         title = "Выберите XLSX для нативного импорта"
         hwnd, owner = dialogs.find(title)
         dialogs.open_file_for_preview(hwnd, owner, title, book, None)
+        print(f"Ordinary Preview: A1819 opened in the owned XLSX dialog ({action})", flush=True)
+        excel_input(native, picker=False)
         controls(pid, "Start-PreviewTitleReview")
+        print(f"Ordinary Preview: daily review, source A ({action})", flush=True)
         if action == "reject":
             controls(pid, "Test-PreviewRejectedTitle")
         else:
@@ -496,7 +537,7 @@ def check_designer(exe, installed, selection):
                     first = state
                 else:
                     assert state == first
-        print("Ordinary Preview: separate designer, source and report type survived reopen", flush=True)
+        print("Ordinary Preview: separate designer, source, report type and personal summary survived reopen", flush=True)
     finally:
         if workspace.exists():
             workspace.rename(workspace.with_name("checked-personal-workspace"))

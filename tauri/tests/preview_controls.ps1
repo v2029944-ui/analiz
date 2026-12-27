@@ -9,6 +9,11 @@ $select = [System.Windows.Automation.SelectionItemPattern]::Pattern
 function Find-PreviewControl([string]$Name, [string]$Type, [int]$Seconds=40, [switch]$Ready) {
     $end = (Get-Date).AddSeconds($Seconds)
     $condition = [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, $Name)
+    if ($Name -eq 'Тестовая выработка ＋') {
+        # Some UIA providers omit the CSS ::after decoration on the view button.
+        $plain = [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, 'Тестовая выработка')
+        $condition = [System.Windows.Automation.OrCondition]::new($condition, $plain)
+    }
     do {
         $app.Refresh()
         if ($app.HasExited) { throw 'Preview closed unexpectedly' }
@@ -23,13 +28,16 @@ function Find-PreviewControl([string]$Name, [string]$Type, [int]$Seconds=40, [sw
         }
         Start-Sleep -Milliseconds 250
     } while ((Get-Date) -lt $end)
-    throw "No $Type named $Name in the Preview window"
+    if (!$window) { throw "No Preview window while waiting for $Name" }
+    $found = @($window.FindAll($scope, $condition) | ForEach-Object { $_.Current.ControlType.ProgrammaticName })
+    throw "No $Type named $Name in the Preview window. Matches: $found"
 }
 
 function Invoke-PreviewButton([string]$Name) {
     $control = Find-PreviewControl $Name 'Button' -Ready
     if (!$control.Current.IsEnabled) { throw "Button disabled: $Name" }
-    if ($Name -eq 'Настройки') {
+    if ($Name -eq 'Настройки' -or ($Name -eq 'Тестовая выработка ＋' -and
+            $control.GetCurrentPropertyValue($element::IsExpandCollapsePatternAvailableProperty))) {
         $control.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     } elseif ($control.Current.IsEnabled -and $control.GetCurrentPropertyValue($element::IsTogglePatternAvailableProperty)) {
         $control.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
@@ -55,20 +63,45 @@ function Test-PreviewRejectedTitle {
     throw 'The published reader did not report XLSX-WORK at A1819'
 }
 
-function Start-PreviewTitleReview {
+function Get-PreviewPickerPoint {
+    # The file input covers the visible label. Its HTML label "Файл .xlsx"
+    # is clipped and is not the name of a UIA Button on the installed 13.
+    Invoke-PreviewButton 'Импорт Excel'
+    Invoke-PreviewButton 'Один файл'
+    $label = Find-PreviewControl 'Выбрать файл Excel…' ''
+    $bounds = $label.Current.BoundingRectangle
+    if ($label.Current.IsOffscreen -or $bounds.Width -le 0 -or $bounds.Height -le 0) {
+        throw 'The Excel picker is not visible'
+    }
+    [ordered]@{
+        hwnd = $app.MainWindowHandle.ToInt64()
+        x = [int]($bounds.Left + $bounds.Width / 2)
+        y = [int]($bounds.Top + $bounds.Height / 2)
+    } | ConvertTo-Json -Compress
+}
+
+function Focus-PreviewPeriod {
     Invoke-PreviewButton 'Названия слева, периоды в столбцах'
     $period = Find-PreviewControl 'Период отчёта' 'ComboBox' -Ready
-    $period.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    $day = Find-PreviewControl 'День' 'ListItem' -Ready
-    $day.GetCurrentPattern($select).Select()
+    $period.SetFocus()
+    $end = (Get-Date).AddSeconds(5)
+    while (!$period.Current.HasKeyboardFocus) {
+        if ((Get-Date) -ge $end) { throw 'Period selector did not receive focus' }
+        Start-Sleep -Milliseconds 50
+    }
+    $app.MainWindowHandle.ToInt64()
+}
+
+function Start-PreviewTitleReview {
+    # Source choice exists only in the daily layout.
     $source = Find-PreviewControl 'Источник А' 'RadioButton' -Ready
     $source.GetCurrentPattern($select).Select()
     Invoke-PreviewButton 'Проверить Excel'
 }
 
 function Test-PreviewDesigner([bool]$Create) {
-    Invoke-PreviewButton 'Конструктор отчётов'
     if ($Create) {
+        Invoke-PreviewButton 'Конструктор отчётов'
         Invoke-PreviewButton 'Создать отдельную базу'
         Invoke-PreviewButton 'Создать базу'
         Invoke-PreviewButton 'Добавить источник'
@@ -81,11 +114,16 @@ function Test-PreviewDesigner([bool]$Create) {
         $name.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Тестовая выработка')
         Invoke-PreviewButton 'Создать вид'
         $null = Find-PreviewControl 'Новая версия' 'Button'
+        Invoke-PreviewButton 'Создать вариант'
+        $variant = Find-PreviewControl 'Название' 'Edit' -Ready
+        $variant.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Моя тестовая сводка')
+        Invoke-PreviewButton 'Сохранить и открыть'
     } else {
-        $null = Find-PreviewControl 'Тестовый источник' ''
-        $null = Find-PreviewControl 'Тестовая выработка' ''
+        Invoke-PreviewButton 'Тестовая выработка ＋'
+        Invoke-PreviewButton 'Моя тестовая сводка'
     }
-    Invoke-PreviewButton 'Закрыть конструктор'
+    $null = Find-PreviewControl 'Нет целых документов за этот период. Измените отбор или загрузите книгу.' ''
+    $null = Find-PreviewControl 'Показатели по подразделениям' ''
 }
 
 function Test-PreviewSettings([string]$Version, [bool]$SetSize) {
