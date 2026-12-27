@@ -144,6 +144,34 @@ impl Month {
     }
 }
 
+fn prepare_year(
+    tx: &Connection,
+    scope: &AnalysisScope,
+    range: &RangeQuery,
+) -> Result<(), AnalysisReadError> {
+    workspace::fill_periods(tx, scope, range, 1)?;
+    // Calendar buckets read report_rows directly. Each subtotal uses a subset
+    // of these rows, with at most one group per work. Include even unselected
+    // organizations and sum magnitudes so opposite signs cannot hide overflow.
+    let (count, amount): (Option<f64>, Option<f64>) = tx.query_row(
+        "SELECT TOTAL(ABS(x.count)), TOTAL(ABS(x.amount))
+         FROM (
+             SELECT DISTINCT v.report_id,v.start
+             FROM temp.an_valid v
+             JOIN temp.an_periods p ON p.slot=1 AND p.start=v.start
+         ) selected
+         CROSS JOIN report_rows x ON x.report_id=selected.report_id",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    // Keep the original overflow checks near the float limit or without a bound.
+    let safe = |total: Option<f64>| total.is_some_and(|n| n.is_finite() && n < f64::MAX / 2.0);
+    if !safe(count) || !safe(amount) {
+        workspace::fill_range_values(tx, scope, 1)?;
+    }
+    Ok(())
+}
+
 impl Storage {
     pub fn analysis_report_year(
         &self,
@@ -174,7 +202,7 @@ impl Storage {
                         .map(|row| (row.date.clone(), row))
                         .collect()
                 };
-                fill_range(tx, scope, &range, 1)?;
+                prepare_year(tx, scope, &range)?;
                 let daily = analysis.daily_buckets(tx, scope, "day", None, 366)?.points;
                 let monthly = analysis.daily_buckets(tx, scope, "month", None, 12)?.points;
                 let annual = analysis

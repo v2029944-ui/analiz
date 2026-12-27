@@ -4,7 +4,7 @@ use crate::storage::report_parts::{self, DayPart, PartRow};
 const D1: &str = "2024-01-06";
 const D2: &str = "2024-01-07";
 
-fn source_fixture() -> (tempfile::TempDir, Storage, i64, [String; 2]) {
+fn source_parts() -> (tempfile::TempDir, Connection, [String; 2]) {
     let dir = tempdir().unwrap();
     let store = Storage::new(dir.path().into()).unwrap();
     store.save(json!({"reports":[],"settings":{"orgNames":["A","B","C","D"],"catalog":[],"groups":[]}})).unwrap();
@@ -54,11 +54,96 @@ fn source_fixture() -> (tempfile::TempDir, Storage, i64, [String; 2]) {
         )
         .unwrap();
     }
+    (dir, conn, sources)
+}
+
+fn source_fixture() -> (tempfile::TempDir, Storage, i64, [String; 2]) {
+    let (dir, conn, sources) = source_parts();
     drop(conn);
     let store = Storage::new_personal(dir.path().into()).unwrap();
     let revision = store.revision().unwrap();
     store.analysis_index_settings(revision).unwrap();
     (dir, store, revision, sources)
+}
+
+#[test]
+fn calendar_temp_writes_do_not_scale_with_distinct_works() {
+    let writes = |works: usize| {
+        let dir = tempdir().unwrap();
+        let store = Storage::new(dir.path().into()).unwrap();
+        let mut data = fixture();
+        data["reports"].as_array_mut().unwrap().truncate(1);
+        data["reports"][0]["rows"] = Value::Array(
+            (0..256)
+                .map(|i| {
+                    json!({"organization":"A","work":format!("job-{}", i % works),
+                           "count":1.0,"amount":2.0})
+                })
+                .collect(),
+        );
+        let request = CalendarRequest {
+            revision: prepare(&store, &data),
+            year: 2024,
+            organizations: vec!["A".into()],
+            data: None,
+        };
+        // SQLite counts TEMP inserts even when the read lease discards its workspace.
+        let before = store.connect_analysis().unwrap().total_changes();
+        let year = store.analysis_report_year(&request, None).unwrap();
+        assert_eq!(year.annual.available_total.amount, Some(512.));
+        assert_eq!(year.annual.available_total.count, Some(256.));
+        let after = store.connect_analysis().unwrap().total_changes();
+        after - before
+    };
+    let one = writes(1);
+    assert!(one >= 366); // The calendar still visits every day.
+    assert_eq!(writes(256), one);
+}
+
+#[test]
+fn calendar_checks_hidden_work_overflow_only_in_selected_sources() {
+    for quantity in [false, true] {
+        let (dir, mut conn, [a, b]) = source_parts();
+        for day in [D1, D2] {
+            // The two works cancel every day, but their separate sums overflow.
+            let row = |work, value| PartRow {
+                organization: "A",
+                work,
+                count: Some(if quantity { value } else { 1. }),
+                amount: Some(if quantity { 1. } else { value }),
+            };
+            let part = DayPart {
+                day,
+                source_id: &a,
+                file_sha256: [99; 32],
+                organizations: &["A"],
+                rows: &[row("one", 1e308), row("two", -1e308)],
+            };
+            let revision = crate::storage::read_model::revision(&conn).unwrap();
+            report_parts::apply_day_part(&mut conn, revision, &part, false).unwrap();
+        }
+        drop(conn);
+        let store = Storage::new_personal(dir.path().into()).unwrap();
+        let revision = store.revision().unwrap();
+        store.analysis_index_settings(revision).unwrap();
+        let read = |data| {
+            let request = CalendarRequest {
+                revision,
+                year: 2024,
+                organizations: vec!["A".into()],
+                data,
+            };
+            store.analysis_report_year(&request, None)
+        };
+        let single = |id| Some(DailyDataScope { source_id: Some(id) });
+        for data in [single(a), Some(DailyDataScope { source_id: None }), None] {
+            let error = read(data).unwrap_err();
+            assert_eq!(error.to_string(), "Analysis numeric overflow");
+        }
+        let other = read(single(b)).unwrap().annual.available_total;
+        assert_eq!(other.amount, Some(120.));
+        assert_eq!(other.count, Some(4.));
+    }
 }
 
 #[test]
