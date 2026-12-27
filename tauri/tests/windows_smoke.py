@@ -317,7 +317,7 @@ class NativeConfirmations:
             f"Native confirmation did not appear for {expected!r}; owned windows and controls: {owned}"
         )
 
-    def answer(self, dialog, owner, prompt, button_id):
+    def answer(self, dialog, owner, prompt, button_id, *, next_prompt=None):
         expected_label = {1: "OK", 2: "Cancel"}[button_id]
         result = self.inspect(dialog, prompt)
         commands = [
@@ -358,6 +358,12 @@ class NativeConfirmations:
             raise RuntimeError(
                 f"Task Dialog did not accept {expected_label}: {result}"
             ) from self.ctypes.WinError(self.ctypes.get_last_error())
+        if next_prompt is not None:
+            # The second confirmation can disable the owner again before polling.
+            assert button_id == 1 and next_prompt != prompt
+            following, parent = self.find_dialog(next_prompt)
+            assert parent == owner and not self.user32.IsWindowEnabled(owner)
+            return following, parent
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             if not self.user32.IsWindowVisible(dialog) and self.user32.IsWindowEnabled(

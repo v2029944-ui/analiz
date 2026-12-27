@@ -1238,6 +1238,10 @@ fn manual_work_labels_exact_in_wide_book_and_peer_cache() {
             }
         }
         save_tree(&folder, &root.join("prior"));
+        // Same A1819 pair as shared_a1819_paired_slashes_and_linebreaks_roundtrip_without_merging.
+        // Only export the workbook. Both installed readers must use the native Excel picker.
+        pair_labels(&root.join("a1819.xlsx"), "Датчики\n/МодельА/\nПерепроверить,",
+                    "Датчики /МодельА/ Перепроверить,", false, 1819);
     }
     let before = peer.status().unwrap().generation.unwrap();
     let source = &writer.parts_import_sources(&token).unwrap()[0].id;

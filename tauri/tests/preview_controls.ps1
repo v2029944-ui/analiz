@@ -6,7 +6,7 @@ $scope = [System.Windows.Automation.TreeScope]::Descendants
 $element = [System.Windows.Automation.AutomationElement]
 $select = [System.Windows.Automation.SelectionItemPattern]::Pattern
 
-function Find-PreviewControl([string]$Name, [string]$Type, [int]$Seconds=40) {
+function Find-PreviewControl([string]$Name, [string]$Type, [int]$Seconds=40, [switch]$Ready) {
     $end = (Get-Date).AddSeconds($Seconds)
     $condition = [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, $Name)
     do {
@@ -16,6 +16,7 @@ function Find-PreviewControl([string]$Name, [string]$Type, [int]$Seconds=40) {
             $window = $element::FromHandle($app.MainWindowHandle)
             try {
                 foreach ($match in $window.FindAll($scope, $condition)) {
+                    if ($Ready -and !$match.Current.IsEnabled) { continue }
                     if (!$Type -or $match.Current.ControlType.ProgrammaticName -eq "ControlType.$Type") { return $match }
                 }
             } catch [System.Windows.Automation.ElementNotAvailableException] {}
@@ -26,13 +27,65 @@ function Find-PreviewControl([string]$Name, [string]$Type, [int]$Seconds=40) {
 }
 
 function Invoke-PreviewButton([string]$Name) {
-    $control = Find-PreviewControl $Name 'Button'
+    $control = Find-PreviewControl $Name 'Button' -Ready
     if (!$control.Current.IsEnabled) { throw "Button disabled: $Name" }
     if ($Name -eq 'Настройки') {
         $control.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    } elseif ($control.Current.IsEnabled -and $control.GetCurrentPropertyValue($element::IsTogglePatternAvailableProperty)) {
+        $control.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
     } else {
         $control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     }
+}
+
+function Test-PreviewRejectedTitle {
+    $end = (Get-Date).AddSeconds(60)
+    $text = [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+    do {
+        $app.Refresh()
+        if ($app.HasExited) { throw 'Preview exited during Excel review' }
+        $window = $element::FromHandle($app.MainWindowHandle)
+        try {
+            foreach ($node in $window.FindAll($scope, $text)) {
+                if ($node.Current.Name -cmatch '\[XLSX-WORK\].*ячейка A1819\b') { return }
+            }
+        } catch [System.Windows.Automation.ElementNotAvailableException] {}
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $end)
+    throw 'The published reader did not report XLSX-WORK at A1819'
+}
+
+function Start-PreviewTitleReview {
+    Invoke-PreviewButton 'Названия слева, периоды в столбцах'
+    $period = Find-PreviewControl 'Период отчёта' 'ComboBox' -Ready
+    $period.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    $day = Find-PreviewControl 'День' 'ListItem' -Ready
+    $day.GetCurrentPattern($select).Select()
+    $source = Find-PreviewControl 'Источник А' 'RadioButton' -Ready
+    $source.GetCurrentPattern($select).Select()
+    Invoke-PreviewButton 'Проверить Excel'
+}
+
+function Test-PreviewDesigner([bool]$Create) {
+    Invoke-PreviewButton 'Конструктор отчётов'
+    if ($Create) {
+        Invoke-PreviewButton 'Создать отдельную базу'
+        Invoke-PreviewButton 'Создать базу'
+        Invoke-PreviewButton 'Добавить источник'
+        $field = Find-PreviewControl 'Название источника' 'Edit' -Ready
+        $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Тестовый источник')
+        Invoke-PreviewButton 'Сохранить'
+        $null = Find-PreviewControl 'Тестовый источник' ''
+        Invoke-PreviewButton 'Создать вид'
+        $name = Find-PreviewControl 'Название вида' 'Edit' -Ready
+        $name.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Тестовая выработка')
+        Invoke-PreviewButton 'Создать вид'
+        $null = Find-PreviewControl 'Новая версия' 'Button'
+    } else {
+        $null = Find-PreviewControl 'Тестовый источник' ''
+        $null = Find-PreviewControl 'Тестовая выработка' ''
+    }
+    Invoke-PreviewButton 'Закрыть конструктор'
 }
 
 function Test-PreviewSettings([string]$Version, [bool]$SetSize) {
