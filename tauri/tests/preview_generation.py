@@ -39,6 +39,12 @@ def fixture():
     return root, data["pin"]
 
 
+def desktop_share(exchange):
+    # share() uses the leaf name as the UNC name. Only the backing directory
+    # changes between the completed installer test and the two-profile test.
+    return exchange / "two-days" / exchange.name
+
+
 def share(root, start):
     assert os.environ.get("GITHUB_REPOSITORY") == "v2029944-ui/analiz"
     assert os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
@@ -325,8 +331,9 @@ if __name__ == "__main__":
     # Independently exercise the actual desktop workspace (no role injection).
     import preview_desktop
     exchange = Path(os.environ["RUNNER_TEMP"]).resolve() / "analiz-upgrade-fixture"
-    share(exchange, True)
+    desktop = desktop_share(exchange)
+    share(desktop, True)
     try:
         preview_desktop.exercise(binary, exchange)
     finally:
-        share(exchange, False)
+        share(desktop, False)

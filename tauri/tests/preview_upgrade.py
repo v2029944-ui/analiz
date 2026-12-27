@@ -16,7 +16,7 @@ from typing import NamedTuple
 
 from preview_webview import CONFIG
 import preview_desktop
-from preview_generation import share
+from preview_generation import desktop_share, share
 from reference_file_dialogs import OwnedFileDialogs, windows_input_type
 from windows_smoke import NativeConfirmations
 
@@ -544,6 +544,27 @@ def check_designer(exe, installed, selection):
         saved.rename(workspace)
 
 
+def fixture_hashes(folder):
+    return {p.relative_to(folder): digest(p) for p in folder.rglob("*") if p.is_file()}
+
+
+def reserve_desktop_fixture(exchange, shared, expected_head):
+    # The subsequent two-profile test must start with the original two days.
+    # All clients are closed. Copy only the synthetic share, never a profile.
+    source = exchange / "transport"
+    target = desktop_share(exchange) / "transport"
+    assert source.resolve(strict=True) == source
+    # Local and UNC file IDs need not share a Windows volume identifier.
+    assert fixture_hashes(source / "legacy") == fixture_hashes(shared[1].parent)
+    assert not target.exists()
+    before = fixture_hashes(source)
+    head = Path("legacy/analiz-generation-live.snapshot/store/analiz-generation-root.snapshot")
+    assert before[head] == expected_head, "Not the two-day head verified by the installed app"
+    shutil.copytree(source, target)
+    assert fixture_hashes(target) == before == fixture_hashes(source)
+    return before
+
+
 def check_published_rows(exe, version, shared, committed):
     # Rebuild from the share, without the writer's SQLite cache. Preserve
     # the original profile and its pinned generation for the final reopen.
@@ -630,6 +651,9 @@ def upgrade(root, db, revision, exe, dest, version, channel, slash_base, previou
     import_titles(book, book_hash, exe, installed, shared, first, "cancel")
     close(launch(exe, version))
     assert verify_shared(shared, True) == first
+    if not channel:
+        exchange = root / "analiz-upgrade-fixture"
+        frozen = reserve_desktop_fixture(exchange, shared, first.head)
     committed = import_titles(book, book_hash, exe, installed, shared, first, "save")
     close(launch(exe, version))
     assert verify_shared(shared, True, imported=True) == committed
@@ -646,6 +670,9 @@ def upgrade(root, db, revision, exe, dest, version, channel, slash_base, previou
     print(f"{PREVIOUS} to {version}, channel={channel}, installed SHA256={installed}, "
           "two reports, A/B 130/60/190, group, member, settings, integrity OK", flush=True)
     if not channel:
+        assert fixture_hashes(desktop_share(exchange) / "transport") == frozen
+        assert fixture_hashes(exchange / "transport") != frozen
+        print(f"Two-day SMB fixture unchanged at {first.head}, ordinary import advanced to {committed.head}", flush=True)
         subprocess.run([dest / "uninstall.exe", "/S", f"_?={dest}"], check=True, timeout=180)
         assert not exe.exists()
 
