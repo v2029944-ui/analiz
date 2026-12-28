@@ -1,0 +1,65 @@
+# Inactive review copy. Only synthetic installers on a disposable hosted VM.
+name: Preview v2 local HTTPS upgrade smoke
+on:
+  workflow_dispatch:
+    inputs:
+      approved_commit:
+        description: Reviewed 40-character checkout SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    if: >-
+      github.repository == 'v2029944-ui/analiz' &&
+      github.event_name == 'workflow_dispatch' &&
+      startsWith(github.ref, 'refs/heads/') &&
+      inputs.approved_commit == github.sha
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: '1.100.0'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Provision only the public published predecessor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') {
+            throw 'Disposable Windows x64 runner required'
+          }
+          $file = Join-Path $env:RUNNER_TEMP 'published-2.0.0-preview.13.exe'
+          if (Test-Path -LiteralPath $file) { throw 'Stale input' }
+          curl.exe --fail --proto '=https' --proto-redir '=https' --location --max-time 120 --output $file 'https://github.com/v2029944-ui/analiz/releases/download/tauri-preview-v2.0.0-preview.13/Analiz-rabot-Preview-Windows-x64-setup.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'Predecessor unavailable' }
+          if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne '17d84f2db920902f3885e8fe227094aeca625f192dc6fe95e0ddea9ca2c0aa46') { throw 'Predecessor SHA mismatch' }
+          python -m pip install --only-binary=:all: --disable-pip-version-check -r tauri/tests/requirements.txt 'cryptography==51.0.1'
+          if ($LASTEXITCODE -ne 0) { throw 'Smoke dependencies unavailable' }
+      - name: Manual 13 to 15, button 15 to 16
+        shell: pwsh
+        env:
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+        run: |
+          python -I -B -X utf8 tauri/tests/hosted-v2/hosted.py --approved-commit $env:APPROVED_COMMIT
+          if ($LASTEXITCODE -ne 0) { throw 'Smoke did not complete' }
+      - name: Keep only the public receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: preview-v2-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/preview-smoke-receipt.json
+          if-no-files-found: error
+          retention-days: 2
