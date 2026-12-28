@@ -2,6 +2,14 @@ name: Verify published Preview update
 on:
   workflow_dispatch:
     inputs:
+      bridge_setup_sha256:
+        description: Independently verified Preview 15 manual installer SHA-256
+        type: string
+        required: true
+      bridge_app_sha256:
+        description: Installed Preview 15 application SHA-256 from accepted main CI
+        type: string
+        required: true
       installed_sha256:
         description: Installed app SHA-256 from the verified main upgrade test
         type: string
@@ -16,6 +24,8 @@ jobs:
     env:
       PYTHONUTF8: '1'
       TEST_CHANNEL: '1'
+      BRIDGE_SETUP_HASH: ${{ inputs.bridge_setup_sha256 }}
+      BRIDGE_APP_HASH: ${{ inputs.bridge_app_sha256 }}
       EXPECTED_APP_HASH: ${{ inputs.installed_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -27,7 +37,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
-      - name: Install the published predecessor and exercise the Preview update button
+      - name: Install Preview 15 manually over 13, then check the new channel
         run: |
           if ($env:EXPECTED_APP_HASH -notmatch '^[A-Fa-f0-9]{64}$') { throw 'Missing verified app digest' }
           python -m pip install -r tauri/tests/requirements.txt

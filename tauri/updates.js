@@ -4,6 +4,11 @@
   const tauri=window.__TAURI__,panel=document.getElementById('onlineUpdates'),main=document.getElementById('refRoot')||document.querySelector('main');
   if(!tauri?.updater||!panel||!main)return;
   const preview=window.sharedWorkspace?.state?.parts_only===true;
+  function previewNumber(version){
+    const match=/^2\.0\.0-preview\.([1-9]\d*)$/.exec(version);
+    const number=match?Number(match[1]):0;
+    return number>=15 && number<=0xffffffff ? number : 0;
+  }
   const deferredKey='work-reports-update-deferred-v1',operations=window.tauriOperations;
   let busy=false,update=null;
   panel.append(elem('p','Новая версия скачивается и устанавливается только после подтверждения. Отчёты и настройки сохраняются. Программа закроется на время установки.','muted small'));
@@ -63,9 +68,10 @@
       if(update){await update.close();update=null;}
       showAvailable(false);message('Проверяем новую версию…');
       const candidate=await tauri.updater.check({timeout:15000});
-      if(preview&&candidate&&!/^2\.\d+\.\d+-preview\.(0|[1-9]\d*)$/.test(candidate.version)){
+      if(preview&&candidate&&(!previewNumber(candidate.currentVersion)||
+          previewNumber(candidate.version)<=previewNumber(candidate.currentVersion))){
         await candidate.close();
-        throw Error('Ожидалась версия канала Preview.');
+        throw Error('Ожидалась более новая версия текущего канала Preview.');
       }
       update=candidate;
       message(update?'Доступна версия '+update.version+' (установлена '+update.currentVersion+').':'Установлена актуальная версия.');

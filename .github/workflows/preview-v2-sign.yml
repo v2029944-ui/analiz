@@ -1,0 +1,584 @@
+# Review copy. Requires a protected branch, independent environment reviewer and verified backup.
+name: Preview v2 detached signature
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Inspect first. A signature requires a distinct approval record.
+        required: true
+        type: choice
+        default: inspect
+        options: [inspect, sign]
+      approval_sha256:
+        description: SHA-256 of the separately approved release record
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: preview-v2-sign
+  cancel-in-progress: false
+jobs:
+  sign:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'v2029944-ui/analiz' &&
+      github.ref == 'refs/heads/main' &&
+      github.ref_protected == true &&
+      github.run_attempt == '1'
+    environment: preview-v2-sign
+    permissions:
+      actions: read
+      contents: read
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - name: Pinned Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Pinned Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Verify exact approved main run, artifact, program and CLI
+        shell: python -I -B -X utf8 {0}
+        env:
+          HOST_KIND: ${{ runner.environment }}
+          OPERATION: ${{ inputs.operation }}
+          REQUEST_SHA256: ${{ inputs.approval_sha256 }}
+          APPROVED_RELEASE: ${{ vars.PREVIEW_V2_RELEASE }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import base64
+
+          import hashlib
+
+          import io
+
+          import os
+
+          from pathlib import Path
+
+          import shutil
+
+          import subprocess
+
+          import tarfile
+
+          import urllib.request
+
+          VERSION = "2.0.0-preview.15"
+
+          CLI_VERSION = "2.12.6"
+
+          NATIVE = "cli.win32-x64-msvc.node"
+
+          FILES = {
+              "tauri.js": "d06dd9b4585c22d61af175b5a02fd7c8553ca1ac0bba2c76f25fa6e85054b8ac",
+              "main.js": "49df414a16784e3711d5582d55c5c9e537aceb1108c5ecfc6a17cdc2f5259b4d",
+              "index.js": "caf256905ed2ed5ee75210c13b317fba5237bb3b49acac90c3d755dc307d1979",
+              NATIVE: "e994a12e77784d89dc7c2089e6fbef0b0bccddd4ce93bcd56980b61df49832c7",
+          }
+
+          TARBALLS = {
+              "cli": "/cOeQgqq8PBDPODOjjT0YHs4qxKCHcQMWMiBm4rLM3JNr9mZE+PHNKOK4zAkhIUtYMNL/0fweW48VNvzD1AbqA==",
+              "cli-win32-x64-msvc": "ion7Chbj21ROxMRpjQ7G8rz5sIOaI7IoBQum1oq5sl1V5zGWyc/oYnCrQhVqO2TxK/lBDWxt648BzLi02SY3Xg==",
+          }
+
+          def require(condition, code):
+              if not condition:
+                  raise ValueError(code)
+
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+
+          def file_sha(path):
+              with path.open("rb") as stream:
+                  return hashlib.file_digest(stream, "sha256").hexdigest()
+
+          def verify_cli(folder):
+              require({p.name for p in folder.iterdir()} == set(FILES), "Unexpected CLI inventory")
+              for name, expected in FILES.items():
+                  p = folder / name
+                  require(p.is_file() and p.resolve() == p and p.stat().st_nlink == 1
+                          and file_sha(p) == expected, "CLI pin mismatch")
+
+          def pinned_cli(folder):
+              """Only in the future workflow's public preparation step, never during signing."""
+              folder.mkdir()
+              client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+              for package, integrity in TARBALLS.items():
+                  url = f"https://registry.npmjs.org/@tauri-apps/{package}/-/{package}-{CLI_VERSION}.tgz"
+                  with client.open(url, timeout=45) as response:
+                      require(response.status == 200 and response.geturl() == url, "Unexpected registry reply")
+                      payload = response.read(32 * 1024**2)
+                  require(hashlib.sha512(payload).digest() == base64.b64decode(integrity), "Wrong package digest")
+                  with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as archive:
+                      for name, pin in FILES.items():
+                          if (name == NATIVE) != (package != "cli"):
+                              continue
+                          item = archive.getmember("package/" + name)
+                          require(item.isfile() and item.size <= 24 * 1024**2, "Invalid CLI file")
+                          data = archive.extractfile(item).read()
+                          require(sha(data) == pin, "Unexpected CLI bytes")
+                          with (folder / name).open("xb") as stream:
+                              stream.write(data)
+              verify_cli(folder)
+
+          import base64
+
+          import io
+
+          import os
+
+          import subprocess
+
+          import datetime
+
+          import json
+
+          import re
+
+          import stat
+
+          import zipfile
+
+          REPO = "v2029944-ui/analiz"
+
+          WORKFLOW = ".github/workflows/tauri-windows.yml"
+
+          SIGNER = ".github/workflows/preview-v2-sign.yml"
+
+          CHANNEL = "https://github.com/v2029944-ui/analiz/releases/download/tauri-preview-updates-v2/tauri-preview.json"
+
+          GATE = "verify-and-build"
+
+          PREVIEW_JOB = "preview-native / installed-preview"
+
+          SUITES = {
+              "quick-checks / renderer", "windows-rust (app)", "windows-rust (storage)",
+              "windows-package (shared)", "windows-package (desktop)", PREVIEW_JOB,
+              "preview-native / coverage (coverage_app)", "preview-native / coverage (coverage_storage)",
+          }
+
+          MAX = 256 * 1024 * 1024
+
+          OLD_PIN = "03d3be0bbfb64dc49abbc4c04c7e54f89d6abfadeb2e381b58559571c37cb8cc"
+
+          def unique(pairs):
+              result = {}
+              for key, value in pairs:
+                  require(key not in result, "Duplicate JSON field")
+                  result[key] = value
+              return result
+
+          def parse(data):
+              return json.loads(data.decode("utf-8-sig"), object_pairs_hook=unique)
+
+          def exact(actual, **expected):
+              for key, value in expected.items():
+                  require(key in actual and type(actual[key]) is type(value) and actual[key] == value,
+                          "Mismatch in " + key)
+
+          def intent(data, requested, env):
+              require(sha(data) == requested, "Different approved request")
+              doc = parse(data)
+              ids = ("repositoryId", "run", "attempt", "gate", "artifact", "size", "dispatchNumber")
+              hashes = ("zip", "setup", "app", "pin")
+              require(set(doc) == set(ids + hashes + ("commit", "version", "public", "operation")),
+                      "Unexpected approval schema")
+              require(doc["operation"] in ("inspect", "sign"), "Unknown operation")
+              for name in ids:
+                  require(type(doc[name]) is int and 0 < doc[name] < 2**63, "Invalid ID or size")
+              for name in hashes:
+                  require(re.fullmatch("[a-f0-9]{64}", doc[name]), "Invalid digest")
+              require(len({doc[k] for k in hashes}) == 4 and doc["size"] <= MAX, "Conflicting release inputs")
+              require(re.fullmatch("[a-f0-9]{40}", doc["commit"]), "Invalid commit")
+              require(doc["version"] == VERSION and doc["pin"] != OLD_PIN and doc["public"].isascii()
+                      and sha(doc["public"].encode()) == doc["pin"], "Unexpected version or public key")
+              lines = base64.b64decode(doc["public"], validate=True).splitlines()
+              require(len(lines) == 2 and lines[0].startswith(b"untrusted comment: "), "Public key envelope")
+              key = base64.b64decode(lines[1], validate=True)
+              require(len(key) == 42 and key[:2] == b"Ed", "Not a Tauri public key")
+              exact(env, GITHUB_REPOSITORY=REPO, GITHUB_REPOSITORY_ID=str(doc["repositoryId"]),
+                    GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
+                    GITHUB_REF_PROTECTED="true", GITHUB_SHA=doc["commit"], GITHUB_WORKFLOW_SHA=doc["commit"],
+                    GITHUB_WORKFLOW_REF=f"{REPO}/{SIGNER}@refs/heads/main",
+                    HOST_KIND="github-hosted", RUNNER_OS="Windows", RUNNER_ARCH="X64",
+                    GITHUB_RUN_NUMBER=str(doc["dispatchNumber"]), OPERATION=doc["operation"],
+                    GITHUB_RUN_ATTEMPT="1")
+              require(re.fullmatch(r"[1-9][0-9]*", env["GITHUB_RUN_ID"]) and
+                      env["GITHUB_RUN_ID"] != str(doc["run"]), "Signing job is distinct from CI")
+              return dict(doc, request=requested, signerRun=env["GITHUB_RUN_ID"])
+
+          def validate_source(auth, pin, config):
+              require(pin.decode("ascii").strip() == auth["pin"], "Main public key pin")
+              profile = parse(config)
+              exact(profile, version=VERSION, identifier="local.analiz.rabot.tauri.preview.ab",
+                    mainBinaryName="analiz-rabot-preview")
+              exact(profile["plugins"]["analiz"], dataModel="parts-only")
+              require(profile["plugins"]["updater"] == {"requireSignedVersion": True, "endpoints": [CHANNEL]},
+                      "Unexpected channel or verification policy")
+
+          def check_run(auth, run, jobs, asset):
+              exact(run, id=auth["run"], run_attempt=auth["attempt"], head_branch="main",
+                    head_sha=auth["commit"], event="push", status="completed", conclusion="success", path=WORKFLOW)
+              for name in ("repository", "head_repository"):
+                  exact(run[name], id=auth["repositoryId"], full_name=REPO)
+              require(jobs["total_count"] == len(jobs["jobs"]) <= 100, "Incomplete lane list")
+              index = unique((entry["name"], entry) for entry in jobs["jobs"])
+              require(SUITES | {GATE} <= index.keys(), "Missing Windows gate or lane")
+              for name in SUITES | {GATE}:
+                  job = index[name]
+                  exact(job, run_id=auth["run"], head_sha=auth["commit"], status="completed", conclusion="success")
+                  if "run_attempt" in job:
+                      exact(job, run_attempt=auth["attempt"])
+              exact(index[GATE], id=auth["gate"])
+              for job, names in (
+                  (GATE, ("Require all verification suites on this revision",
+                          "Require a receipt for each lane on this exact attempt")),
+                  (PREVIEW_JOB, ("Match installed Preview to the original build before upload",
+                                 "Retain only the verified unsigned installer for measurements",
+                                 "Require successful steps and fresh evidence")),
+              ):
+                  for name in names:
+                      matching = [step for step in index[job]["steps"] if step["name"] == name]
+                      require(len(matching) == 1, "Step missing or duplicated")
+                      exact(matching[0], status="completed", conclusion="success")
+              exact(asset, id=auth["artifact"], name="Analiz-Preview-unsigned", expired=False,
+                    size_in_bytes=auth["size"], digest="sha256:" + auth["zip"])
+              exact(asset["workflow_run"], id=auth["run"], head_branch="main", head_sha=auth["commit"],
+                    repository_id=auth["repositoryId"], head_repository_id=auth["repositoryId"])
+              instant = datetime.datetime.fromisoformat
+              require(instant(index[PREVIEW_JOB]["started_at"]) <= instant(asset["created_at"])
+                      <= instant(index[PREVIEW_JOB]["completed_at"]), "Artifact from a different attempt")
+
+          def review_archive(auth, content):
+              require(len(content) == auth["size"] <= MAX and sha(content) == auth["zip"], "Archive digest")
+              with zipfile.ZipFile(io.BytesIO(content)) as zipped:
+                  limits = {"setup.exe": MAX, "SHA256SUMS": 256, "verification.json": 16384}
+                  require(len(zipped.infolist()) == 3 and set(zipped.namelist()) == set(limits), "ZIP inventory")
+                  for item in zipped.infolist():
+                      mode = stat.S_IFMT(item.external_attr >> 16)
+                      require(not item.is_dir() and item.orig_filename == item.filename
+                              and mode in (0, stat.S_IFREG) and not (item.flag_bits & 1)
+                              and item.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                              and 0 < item.file_size <= limits[item.filename], "Unsafe ZIP entry")
+                  # Never extract any member by an archive-supplied path. Never execute the payload.
+                  exe = zipped.read("setup.exe")
+                  require(sha(exe) == auth["setup"], "Installer digest")
+                  checks = zipped.read("SHA256SUMS").decode("ascii")
+                  require(re.fullmatch(auth["setup"] + r"  setup\.exe\r?\n", checks, re.I | re.ASCII),
+                          "Unexpected SHA256SUMS")
+                  proof = parse(zipped.read("verification.json"))
+              exact(proof, repository=REPO, commit=auth["commit"], run=str(auth["run"]),
+                    attempt=str(auth["attempt"]), version=VERSION, model="parts-only",
+                    launches=2, upgradeFrom="2.0.0-preview.5", previewKeyVerified=True,
+                    diagnostic=False, signed=False)
+              require(proof["installerSha256"].lower() == auth["setup"]
+                      and proof["installedAppSha256"].lower() == auth["app"], "Installed proof")
+              samples = proof["nativeTcpSamples"]
+              require(len(samples) == 2, "Expected two launch receipts")
+              for i, sample in enumerate(samples, 1):
+                  exact(sample, launch=i, externalTcpObserved=0)
+                  require(type(sample["samples"]) is int and sample["samples"] >= 8
+                          and type(sample["afterReadyMs"]) is int and sample["afterReadyMs"] >= 16000,
+                          "Insufficient observation")
+              return exe
+
+          def api(relative):
+              # All paths consist of constants, validated integers or a validated commit.
+              reply = subprocess.run(["gh.exe", "api", "--hostname", "github.com",
+                                      "repos/" + REPO + "/" + relative], stdin=subprocess.DEVNULL,
+                                     capture_output=True, timeout=120)
+              require(reply.returncode == 0, "Read-only GitHub API operation failed")
+              return reply.stdout
+
+          def preflight(root):
+              auth = intent(os.environ["APPROVED_RELEASE"].encode("utf8"),
+                            os.environ["REQUEST_SHA256"], os.environ)
+              def source(name):
+                  entry = parse(api("contents/tauri/src-tauri/" + name + "?ref=" + auth["commit"]))
+                  exact(entry, type="file", encoding="base64")
+                  return base64.b64decode(entry["content"])
+              validate_source(auth, source("preview-v2.sha256"), source("tauri.preview.conf.json"))
+              path = "actions/runs/" + str(auth["run"])
+              run = parse(api(path))
+              jobs = parse(api(path + "/attempts/" + str(auth["attempt"]) + "/jobs?per_page=100"))
+              artifact = "actions/artifacts/" + str(auth["artifact"])
+              metadata = parse(api(artifact))
+              check_run(auth, run, jobs, metadata)
+              data = review_archive(auth, api(artifact + "/zip"))
+              require(not os.path.lexists(root), "Stale signing directory")
+              root.mkdir()
+              pinned_cli(root / "cli")
+              with (root / "setup.exe").open("xb") as stream:
+                  stream.write(data)
+              with (root / "accepted.json").open("x", encoding="ascii") as stream:
+                  json.dump(auth, stream, sort_keys=True)
+              print("Reviewed exact unsigned setup", auth["setup"], "version", VERSION, "pin", auth["pin"])
+          import traceback
+          import sys
+          try:
+              path = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / "preview-v2-signer"
+              preflight(path)
+          except BaseException as exc:
+              print("Signer gate stopped:", type(exc).__name__, file=sys.stderr)
+              traceback.print_tb(exc.__traceback__)
+              sys.exit(1)
+      - name: Sign reviewed bytes only
+        id: sign
+        if: success() && inputs.operation == 'sign' && runner.debug != '1'
+        shell: python -I -B -X utf8 {0}
+        env:
+          HOST_KIND: ${{ runner.environment }}
+          OPERATION: ${{ inputs.operation }}
+          REQUEST_SHA256: ${{ inputs.approval_sha256 }}
+          APPROVED_RELEASE: ${{ vars.PREVIEW_V2_RELEASE }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.PREVIEW_V2_TAURI_KEY }}
+        run: |
+          import base64
+
+          import hashlib
+
+          import io
+
+          import os
+
+          from pathlib import Path
+
+          import shutil
+
+          import subprocess
+
+
+
+
+
+          VERSION = "2.0.0-preview.15"
+
+          CLI_VERSION = "2.12.6"
+
+          NATIVE = "cli.win32-x64-msvc.node"
+
+          FILES = {
+              "tauri.js": "d06dd9b4585c22d61af175b5a02fd7c8553ca1ac0bba2c76f25fa6e85054b8ac",
+              "main.js": "49df414a16784e3711d5582d55c5c9e537aceb1108c5ecfc6a17cdc2f5259b4d",
+              "index.js": "caf256905ed2ed5ee75210c13b317fba5237bb3b49acac90c3d755dc307d1979",
+              NATIVE: "e994a12e77784d89dc7c2089e6fbef0b0bccddd4ce93bcd56980b61df49832c7",
+          }
+
+          TARBALLS = {
+              "cli": "/cOeQgqq8PBDPODOjjT0YHs4qxKCHcQMWMiBm4rLM3JNr9mZE+PHNKOK4zAkhIUtYMNL/0fweW48VNvzD1AbqA==",
+              "cli-win32-x64-msvc": "ion7Chbj21ROxMRpjQ7G8rz5sIOaI7IoBQum1oq5sl1V5zGWyc/oYnCrQhVqO2TxK/lBDWxt648BzLi02SY3Xg==",
+          }
+
+          def require(condition, code):
+              if not condition:
+                  raise ValueError(code)
+
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+
+          def file_sha(path):
+              with path.open("rb") as stream:
+                  return hashlib.file_digest(stream, "sha256").hexdigest()
+
+          def verify_cli(folder):
+              require({p.name for p in folder.iterdir()} == set(FILES), "Unexpected CLI inventory")
+              for name, expected in FILES.items():
+                  p = folder / name
+                  require(p.is_file() and p.resolve() == p and p.stat().st_nlink == 1
+                          and file_sha(p) == expected, "CLI pin mismatch")
+
+          def sign_exact(root, expected):
+              """The Tauri process inherits its step environment. No signing material in argv or logs."""
+              import ctypes
+              ctypes.windll.kernel32.SetErrorMode(0x8003)
+              folder = root / "cli"
+              verify_cli(folder)
+              package = root / "setup.exe"
+              signature = root / "setup.exe.sig"
+              require(package.resolve() == package and package.stat().st_nlink == 1
+                      and file_sha(package) == expected and not os.path.lexists(signature), "Unsigned input changed")
+              node = Path(shutil.which("node.exe")).resolve(strict=True)
+              result = subprocess.run([node, folder / "tauri.js", "signer", "sign", "--app-version",
+                                       VERSION, "setup.exe"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, timeout=90, cwd=root,
+                                      creationflags=subprocess.CREATE_NO_WINDOW)
+              require(result.returncode == 0, "Tauri signer failed, code " + str(result.returncode))
+              require(signature.is_file() and signature.resolve() == signature and signature.stat().st_nlink == 1
+                      and 0 < signature.stat().st_size < 2048 and file_sha(package) == expected,
+                      "Detached output missing or original bytes changed")
+
+          import base64
+
+          import io
+
+          import os
+
+          import subprocess
+
+          import datetime
+
+          import json
+
+          import re
+
+          import stat
+
+          import zipfile
+
+          REPO = "v2029944-ui/analiz"
+
+          WORKFLOW = ".github/workflows/tauri-windows.yml"
+
+          SIGNER = ".github/workflows/preview-v2-sign.yml"
+
+          CHANNEL = "https://github.com/v2029944-ui/analiz/releases/download/tauri-preview-updates-v2/tauri-preview.json"
+
+          GATE = "verify-and-build"
+
+          PREVIEW_JOB = "preview-native / installed-preview"
+
+          SUITES = {
+              "quick-checks / renderer", "windows-rust (app)", "windows-rust (storage)",
+              "windows-package (shared)", "windows-package (desktop)", PREVIEW_JOB,
+              "preview-native / coverage (coverage_app)", "preview-native / coverage (coverage_storage)",
+          }
+
+          MAX = 256 * 1024 * 1024
+
+          OLD_PIN = "03d3be0bbfb64dc49abbc4c04c7e54f89d6abfadeb2e381b58559571c37cb8cc"
+
+          def unique(pairs):
+              result = {}
+              for key, value in pairs:
+                  require(key not in result, "Duplicate JSON field")
+                  result[key] = value
+              return result
+
+          def parse(data):
+              return json.loads(data.decode("utf-8-sig"), object_pairs_hook=unique)
+
+          def exact(actual, **expected):
+              for key, value in expected.items():
+                  require(key in actual and type(actual[key]) is type(value) and actual[key] == value,
+                          "Mismatch in " + key)
+
+          def intent(data, requested, env):
+              require(sha(data) == requested, "Different approved request")
+              doc = parse(data)
+              ids = ("repositoryId", "run", "attempt", "gate", "artifact", "size", "dispatchNumber")
+              hashes = ("zip", "setup", "app", "pin")
+              require(set(doc) == set(ids + hashes + ("commit", "version", "public", "operation")),
+                      "Unexpected approval schema")
+              require(doc["operation"] in ("inspect", "sign"), "Unknown operation")
+              for name in ids:
+                  require(type(doc[name]) is int and 0 < doc[name] < 2**63, "Invalid ID or size")
+              for name in hashes:
+                  require(re.fullmatch("[a-f0-9]{64}", doc[name]), "Invalid digest")
+              require(len({doc[k] for k in hashes}) == 4 and doc["size"] <= MAX, "Conflicting release inputs")
+              require(re.fullmatch("[a-f0-9]{40}", doc["commit"]), "Invalid commit")
+              require(doc["version"] == VERSION and doc["pin"] != OLD_PIN and doc["public"].isascii()
+                      and sha(doc["public"].encode()) == doc["pin"], "Unexpected version or public key")
+              lines = base64.b64decode(doc["public"], validate=True).splitlines()
+              require(len(lines) == 2 and lines[0].startswith(b"untrusted comment: "), "Public key envelope")
+              key = base64.b64decode(lines[1], validate=True)
+              require(len(key) == 42 and key[:2] == b"Ed", "Not a Tauri public key")
+              exact(env, GITHUB_REPOSITORY=REPO, GITHUB_REPOSITORY_ID=str(doc["repositoryId"]),
+                    GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
+                    GITHUB_REF_PROTECTED="true", GITHUB_SHA=doc["commit"], GITHUB_WORKFLOW_SHA=doc["commit"],
+                    GITHUB_WORKFLOW_REF=f"{REPO}/{SIGNER}@refs/heads/main",
+                    HOST_KIND="github-hosted", RUNNER_OS="Windows", RUNNER_ARCH="X64",
+                    GITHUB_RUN_NUMBER=str(doc["dispatchNumber"]), OPERATION=doc["operation"],
+                    GITHUB_RUN_ATTEMPT="1")
+              require(re.fullmatch(r"[1-9][0-9]*", env["GITHUB_RUN_ID"]) and
+                      env["GITHUB_RUN_ID"] != str(doc["run"]), "Signing job is distinct from CI")
+              return dict(doc, request=requested, signerRun=env["GITHUB_RUN_ID"])
+          import traceback
+          import sys
+          try:
+              path = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True) / "preview-v2-signer"
+              auth = intent(os.environ["APPROVED_RELEASE"].encode("utf8"),
+                            os.environ["REQUEST_SHA256"], os.environ)
+              require(parse((path / "accepted.json").read_bytes()) == auth, "Staging authorization changed")
+              require(auth["operation"] == "sign", "No signing requested")
+              sign_exact(path, auth["setup"])
+
+          except BaseException as exc:
+              print("Signer gate stopped:", type(exc).__name__, file=sys.stderr)
+              traceback.print_tb(exc.__traceback__)
+              sys.exit(1)
+      - name: Independently verify both signatures, digest, public pin and trusted version
+        if: success() && steps.sign.outcome == 'success'
+        shell: node {0}
+        working-directory: ${{ runner.temp }}/preview-v2-signer
+        run: |
+          'use strict';
+          // Public-only, no network. Strictly verify the release data before allowing an export.
+          const assert = require('node:assert/strict');
+          const crypto = require('node:crypto');
+          const fs = require('node:fs');
+          const hash = input => crypto.createHash('sha256').update(input).digest('hex');
+          function decode(text) {
+            const data = Buffer.from(text, 'base64');
+            if (!text || data.toString('base64') !== text) throw Error('Encoding');
+            return data;
+          }
+          function verify() {
+            const auth = JSON.parse(fs.readFileSync('accepted.json', 'utf8'));
+            const raw = fs.readFileSync('setup.exe');
+            const signature = fs.readFileSync('setup.exe.sig', 'ascii').trim();
+            assert.equal(auth.version, '2.0.0-preview.15');
+            assert.equal(hash(raw), auth.setup);
+            assert.equal(hash(auth.public), auth.pin);
+            const [note, keyText, ...tail] = decode(auth.public).toString().trimEnd().split(/\r?\n/);
+            assert(note.startsWith('untrusted comment: ') && tail.length === 0);
+            const key = decode(keyText);
+            assert(key.length === 42 && key.subarray(0, 2).toString() === 'Ed');
+            const lines = decode(signature).toString().trimEnd().split(/\r?\n/);
+            assert(lines.length === 4 && lines[0].startsWith('untrusted comment: '));
+            const packet = decode(lines[1]), global = decode(lines[3]);
+            assert(packet.length === 74 && global.length === 64 && packet.subarray(0, 2).toString() === 'ED');
+            assert(key.subarray(2, 10).equals(packet.subarray(2, 10)));
+            const publicKey = crypto.createPublicKey({format: 'der', type: 'spki',
+              key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), key.subarray(10)])});
+            const sig = packet.subarray(10);
+            const prefix = 'trusted comment: ';
+            assert(lines[2].startsWith(prefix));
+            const comment = lines[2].slice(prefix.length);
+            assert(crypto.verify(null, crypto.createHash('blake2b512').update(raw).digest(), publicKey, sig));
+            assert(crypto.verify(null, Buffer.concat([sig, Buffer.from(comment)]), publicKey, global));
+            const versions = comment.split('\t').filter(part => part.startsWith('version:'));
+            assert.deepEqual(versions, ['version:' + auth.version]);
+            assert.equal(hash(fs.readFileSync('setup.exe')), auth.setup);
+            // No executable, CLI, log, raw context or arbitrary input may enter this directory.
+            fs.mkdirSync('approved');
+            fs.writeFileSync('approved/setup.exe.sig', signature + '\n', {flag: 'wx'});
+            const proof = {
+              commit: auth.commit, run: auth.run, attempt: auth.attempt, gate: auth.gate,
+              artifact: auth.artifact, zip: auth.zip, setup: auth.setup, app: auth.app,
+              version: auth.version, publicPin: auth.pin, signature: hash(signature + '\n'),
+              request: auth.request, signerRun: auth.signerRun, dispatchNumber: auth.dispatchNumber,
+            };
+            fs.writeFileSync('approved/receipt.json', JSON.stringify(proof) + '\n', {flag: 'wx'});
+          }
+          try { verify(); }
+          catch (error) {
+            // Some assertion errors contain input values. Emit only the safe stack frames.
+            console.error('Detached signature or authorized input rejected');
+            console.error(String(error.stack).split('\n').filter(line => /^\s+at /.test(line)).join('\n'));
+            process.exitCode = 1;
+          }
+      - name: Retain only the public signature and receipt
+        if: success() && steps.sign.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: preview-v2-signature-${{ github.run_id }}
+          if-no-files-found: error
+          retention-days: 2
+          path: |
+            ${{ runner.temp }}/preview-v2-signer/approved/setup.exe.sig
+            ${{ runner.temp }}/preview-v2-signer/approved/receipt.json

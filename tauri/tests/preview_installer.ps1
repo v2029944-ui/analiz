@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or
     $env:GITHUB_ACTIONS -ne 'true' -or !$env:RUNNER_TEMP -or
-    $env:GITHUB_REPOSITORY -ne 'v2029944-ui/analiz' -or $env:ANALIZ_PREVIEW_UPDATER_PUBLIC_KEY) {
+    $env:GITHUB_REPOSITORY -ne 'v2029944-ui/analiz' -or $env:ANALIZ_PREVIEW_V2_UPDATER_PUBLIC_KEY) {
     throw 'A disposable Windows hosted runner and an unsigned Preview are required'
 }
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase

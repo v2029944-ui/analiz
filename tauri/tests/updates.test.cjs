@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const path=require('node:path');
 const {manifest}=require('../release.cjs');
-async function fixture({preview=false,configured=true,available=true,deferred='',storageFailure=false,version='0.2.0',currentVersion='0.1.0',onConfirm}={}){
+async function fixture({preview=false,configured=true,available=true,deferred='',storageFailure=false,version='0.2.0',currentVersion='0.1.0',onConfirm,verifyDownload}={}){
   const ids={},events=[];
   class Node{
     constructor(tag,text){this.tag=tag;this.textContent=text;this.children=[];this.listeners={};}
@@ -13,6 +13,7 @@ async function fixture({preview=false,configured=true,available=true,deferred=''
   let downloads=0,checks=0,closed=0,error=null,approved=false;
   const update={version,body:'Изменения <script>bad()</script>',currentVersion,close:async()=>closed++,downloadAndInstall:async onEvent=>{
     downloads++;if(error)throw error;
+    if(verifyDownload)verifyDownload();
     for(const value of [{event:'Started',data:{contentLength:100}},{event:'Progress',data:{chunkLength:50}},{event:'Finished'}])onEvent(value);
   }};
   const ctx={localStorage:{getItem:k=>{if(storageFailure)throw Error('blocked');return saved.get(k);},setItem:(k,v)=>{if(storageFailure)throw Error('blocked');saved.set(k,v);}},state:{},elem:(tag,text)=>new Node(tag,text),document:{getElementById:id=>ids[id],querySelector:()=>main},confirm:async()=>{if(onConfirm)await onConfirm(ctx);return approved;}};
@@ -121,11 +122,9 @@ test('an active synchronization or pending publication keeps the running version
 });
 
 test('Preview only checks on request and requires confirmation before installation',async()=>{
-  const target=require('../src-tauri/tauri.preview.conf.json').version;
-  assert.equal(target,'2.0.0-preview.14');
   for (const [currentVersion,version] of [
-    ['2.0.0-preview.12','2.0.0-preview.13'],
-    ['2.0.0-preview.13',target],
+    ['2.0.0-preview.15','2.0.0-preview.16'],
+    ['2.0.0-preview.15','2.0.0-preview.17'],
   ]) {
     const f=await fixture({preview:true,version,currentVersion});
     assert.equal(f.counts().checks,0);
@@ -142,18 +141,66 @@ test('Preview only checks on request and requires confirmation before installati
     assert.equal(f.counts().downloads,1);
   }
 });
+test('Preview rotation verifies the signed payload behind the update button',async t=>{
+  const {vectors}=require('./fixtures/preview-rotation.cjs');
+  const {verifyPreviewPayload,verifyPreviewRelease,requirePreviewKey}=require('../preview-release.cjs');
+  const {bridge,next,oldKey,newKey,manual,upgrade,other,mismatch,unbound}=vectors();
+  const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'rotation-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const payload=path.join(dir,'fixture.bin');
+  assert.throws(()=>requirePreviewKey(newKey),/ключ/);
+  fs.writeFileSync(payload,manual.body);
+  const digest=require('node:crypto').createHash('sha256').update(manual.body).digest('hex');
+  assert.throws(()=>verifyPreviewRelease(payload,newKey,manual.signature,manual.document,digest),/ключ/);
+  assert.throws(()=>requirePreviewKey('invalid'),/формат/);
+  assert.throws(()=>verifyPreviewPayload(payload,oldKey,manual.signature,manual.document,bridge),/Подпись/);
+  verifyPreviewPayload(payload,newKey,manual.signature,manual.document,bridge);
+  fs.writeFileSync(payload,upgrade.body);
+  const check=sample=>verifyPreviewPayload(payload,newKey,sample.signature,sample.document,next);
+  for(const invalid of [other,mismatch,unbound])assert.throws(()=>check(invalid),/Подпис/);
+  const changed=structuredClone(upgrade);
+  changed.document.platforms['windows-x86_64'].url=manual.document.platforms['windows-x86_64'].url;
+  assert.throws(()=>check(changed),/Манифест/);
+  assert.throws(()=>check({...upgrade,signature:other.signature}),/Манифест/);
+  assert.throws(()=>check({...upgrade,document:{...upgrade.document,version:bridge}}),/Манифест/);
+  let accepted=0;
+  const ui=await fixture({preview:true,currentVersion:bridge,version:next,
+    verifyDownload(){check(upgrade);accepted++;}});
+  await ui.ids.checkAppUpdate.listeners.click();
+  ui.approve(true);
+  fs.writeFileSync(payload,'changed');
+  await ui.ids.installAppUpdate.listeners.click();
+  assert.equal(accepted,0);
+  assert.match(ui.ids.appUpdateStatus.textContent,/Обновление не установлено.*Подпись/);
+  assert.equal(ui.ids.installAppUpdate.disabled,false);
+  fs.writeFileSync(payload,upgrade.body);
+  await ui.ids.installAppUpdate.listeners.click();
+  assert.equal(accepted,1);
+  assert.match(ui.ids.appUpdateStatus.textContent,/передано установщику/);
+});
+
 test('Preview refuses an unconfigured channel and a release outside Preview',async()=>{
   const empty=await fixture({preview:true,configured:false});
   await empty.ids.checkAppUpdate.listeners.click();
   assert.equal(empty.counts().checks,0);
   assert.equal(empty.ids.installAppUpdate.hidden,true);
-  const wrong=await fixture({preview:true,version:'2.0.0'});
-  await wrong.ids.checkAppUpdate.listeners.click();
-  assert.equal(wrong.ids.installAppUpdate.hidden,true);
-  wrong.approve(true);
-  await wrong.ids.installAppUpdate.listeners.click();
-  assert.equal(wrong.counts().downloads,0);
-  assert.equal(wrong.counts().closed,1);
+  for(const [currentVersion,version] of [
+    ['2.0.0-preview.12','2.0.0-preview.13'],
+    ['2.0.0-preview.13','2.0.0-preview.15'],
+    ['2.0.0-preview.15','2.0.0'],
+    ['2.0.0-preview.15','2.1.0-preview.16'],
+    ['2.0.0-preview.15','2.0.0-preview.15'],
+    ['2.0.0-preview.16','2.0.0-preview.15'],
+    ['2.0.0-preview.15','2.0.0-preview.4294967296']
+  ]) {
+    const wrong=await fixture({preview:true,currentVersion,version});
+    await wrong.ids.checkAppUpdate.listeners.click();
+    assert.equal(wrong.ids.installAppUpdate.hidden,true);
+    wrong.approve(true);
+    await wrong.ids.installAppUpdate.listeners.click();
+    assert.equal(wrong.counts().downloads,0);
+    assert.equal(wrong.counts().closed,1);
+  }
 });
 
 test('the update blocker describes actual operation types without starting an installer',async()=>{
