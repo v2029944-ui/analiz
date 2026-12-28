@@ -105,7 +105,7 @@ jobs:
       - name: Build unsigned Preview installer without diagnostic features
         id: ordinary
         env:
-          ANALIZ_PREVIEW_UPDATER_PUBLIC_KEY: ${{ vars.ANALIZ_PREVIEW_UPDATER_PUBLIC_KEY }}
+          ANALIZ_PREVIEW_V2_UPDATER_PUBLIC_KEY: ${{ vars.ANALIZ_PREVIEW_V2_UPDATER_PUBLIC_KEY }}
         run: |
           # Public verification material only. The private signer stays outside CI.
           node tauri/tests/preview-key.cjs
@@ -122,7 +122,7 @@ jobs:
       - name: Install and restart the ordinary Preview on a disposable profile
         id: restart
         env:
-          PREVIEW_EXPECTED_PUBLIC: ${{ vars.ANALIZ_PREVIEW_UPDATER_PUBLIC_KEY }}
+          PREVIEW_EXPECTED_PUBLIC: ${{ vars.ANALIZ_PREVIEW_V2_UPDATER_PUBLIC_KEY }}
         shell: powershell
         run: |
           ./tauri/tests/preview_installer.ps1

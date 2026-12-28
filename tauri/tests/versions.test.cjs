@@ -35,7 +35,13 @@ test('the Preview upgrade check targets the preceding version and pins its insta
   const script = read('tests/preview_upgrade.py');
   const previous = script.match(/^PREVIOUS = "([^"]+)"/m)?.[1];
   const [,series,number] = version.match(/^(.+-preview\.)(\d+)$/);
-  assert.equal(previous, series + (Number(number) - 1));
+  // Preview 14 was never published. The last public installer is pinned below.
+  const bridge = script.match(/^BRIDGE = "([^"]+)"/m)?.[1];
+  assert.equal(bridge, '2.0.0-preview.15');
+  if(version !== bridge) assert.equal(bridge, series + (Number(number) - 1));
+  assert.match(script, /install\(bridge, dest, os\.environ\["BRIDGE_SETUP_HASH"\]\)/);
+  assert.match(script, /channel_upgrade\(launch\(exe, BRIDGE\), db, version\)/);
+  assert.doesNotMatch(script, /channel_upgrade\(launch\(exe, PREVIOUS\)/);
   assert.match(script, /^PIN = "[a-f0-9]{64}"$/m);
   // Match the published installer, not just a well-formed SHA-256 from an older release.
   assert.equal(previous, '2.0.0-preview.13');

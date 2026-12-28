@@ -43,12 +43,12 @@ test('invalid installer metadata is rejected before constructing a Preview updat
 
 test('signed packaging fails before starting the build when Preview keys are absent', () => {
   const env = {...process.env};
-  delete env.ANALIZ_PREVIEW_UPDATER_PUBLIC_KEY;
+  delete env.ANALIZ_PREVIEW_V2_UPDATER_PUBLIC_KEY;
   delete env.TAURI_SIGNING_PRIVATE_KEY;
   const result = spawnSync(process.execPath, [path.resolve(__dirname, '../preview-release.cjs')], {
     encoding: 'utf8', windowsHide: true, env
   });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /ANALIZ_PREVIEW_UPDATER_PUBLIC_KEY/);
+  assert.match(result.stderr, /ANALIZ_PREVIEW_V2_UPDATER_PUBLIC_KEY/);
   assert.doesNotMatch(result.stdout, /Built application/);
 });
