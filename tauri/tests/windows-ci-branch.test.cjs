@@ -9,6 +9,13 @@ const branch = 'develop/analiz-2';
 const ref = "github.ref == 'refs/heads/" + branch + "'";
 
 test('Windows CI runs on development pushes and cancels superseded runs', () => {
+  // A path-filtered required workflow leaves docs-only PRs waiting forever.
+  const safety = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/pr-safety.yml'), 'utf8');
+  for (const source of [workflow, safety]) {
+    const lines = source.split(/\r?\n/).filter(line => line.trim() && !line.trimStart().startsWith('#'));
+    const pr = lines.indexOf('  pull_request:');
+    assert.ok(pr >= 0 && !/^ {3}/.test(lines[pr + 1]), 'Required PR checks must run without filters');
+  }
   const branches = workflow.match(/^  push:\s+branches: \[([^\]]+)\]/m)?.[1].split(',').map(s => s.trim());
   assert.ok(branches?.includes(branch), 'Missing push trigger for ' + branch);
   assert.ok(workflow.match(/^  cancel-in-progress: (.+)$/m)?.[1].includes(ref), 'Missing concurrency guard');

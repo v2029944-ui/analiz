@@ -3,23 +3,8 @@ name: Tauri 2 Windows (experimental)
 on:
   push:
     branches: [main, work/tauri-dropdown-updates-20261117, develop/analiz-2]
+  # Keep the required gate visible for every PR, including docs-only changes.
   pull_request:
-    paths:
-      - "tauri/**"
-      # Exclude documentation and ignore rules. Versioned release notes stay covered.
-      - "!tauri/README.md"
-      - "!tauri/import-core/*.md"
-      - "!tauri/storage-core/*.md"
-      - "!tauri/release-notes/README.md"
-      - "!tauri/**/.gitignore"
-      - "index.html"
-      - "tests/**"
-      - "tools/qa_rust_coverage.py"
-      - "tools/qa_coverage_rustc.rs"
-      - "docs/ARCHITECTURE.md"
-      - "docs/PREVIEW_CHECKS.md"
-      - ".github/workflows/preview-*.yml"
-      - ".github/workflows/tauri-windows.yml"
   workflow_dispatch:
 
 permissions:
