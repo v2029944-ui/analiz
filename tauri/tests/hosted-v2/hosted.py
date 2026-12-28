@@ -85,8 +85,18 @@ def fresh_profile(ui, root):
     return profile
 
 
+def nsis_app_sha256(data):
+    # Tauri CLI 2.12.6 patches the first bundle marker for NSIS and then
+    # restores target/release. Only predict the packaged bytes in memory.
+    import hashlib
+    marker = b"__TAURI_BUNDLE_TYPE_VAR_UNK"
+    if marker not in data:
+        raise RuntimeError("Missing Tauri bundle marker in the unpatched build")
+    return hashlib.sha256(data.replace(marker, b"__TAURI_BUNDLE_TYPE_VAR_NSS", 1)).hexdigest()
+
+
 def build(app, temp, server, number):
-    from prepare import BRIDGE, NEXT, BASE, digest, insist
+    from prepare import BRIDGE, NEXT, BASE, digest, insist, sha
     version = {15: BRIDGE, 16: NEXT}[number]
     env = dict(os.environ, ANALIZ_PREVIEW_V2_UPDATER_PUBLIC_KEY=server.public)
     subprocess.run(["node", "tests/preview-key.cjs"], env=env, cwd=app, check=True, timeout=30)
@@ -107,7 +117,12 @@ def build(app, temp, server, number):
         shutil.copyfileobj(src, dst)
     insist(digest(packages[0]) == digest(target), "The staged NSIS changed")
     server.bundle(number)
-    return digest(exe)
+    unpatched = digest(exe)
+    expected = nsis_app_sha256(data)
+    insist(unpatched == sha(data) and unpatched != expected, "Changed or unmarked app build")
+    server.proofs[number].update(unpatchedAppSha256=unpatched, nsisAppSha256=expected)
+    print(f"Preview {number} build SHA256 {unpatched} expected NSIS app SHA256 {expected}", flush=True)
+    return expected
 
 
 def run(commit):
