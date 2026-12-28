@@ -435,8 +435,9 @@ def excel_input(native, *, picker):
     Input = windows_input_type()
     user.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(Input), ctypes.c_int]
     user.SendInput.restype = wintypes.UINT
-    if picker:
-        point = json.loads(controls(native.pid, "Get-PreviewPickerPoint"))
+    targets = ("Get-PreviewPickerPoint",) if picker else ("Focus-PreviewPeriod", "Get-PreviewDayPoint")
+    for target in targets:
+        point = json.loads(controls(native.pid, target))
         hwnd, x, y = point["hwnd"], point["x"], point["y"]
         left, top, width, height = [user.GetSystemMetrics(i) for i in (76, 77, 78, 79)]
         assert width > 1 and height > 1 and left <= x < left + width and top <= y < top + height
@@ -448,20 +449,11 @@ def excel_input(native, *, picker):
         user.WindowFromPoint.restype = wintypes.HWND
         user.WindowFromPoint.argtypes = [wintypes.POINT]
         hit = user.WindowFromPoint(wintypes.POINT(x, y))
-        assert hit and (hit == hwnd or user.IsChild(hwnd, hit)), "Picker is covered by another window"
-    else:
-        # The styled select opens on Up. Home then Enter commits День.
-        hwnd = int(controls(native.pid, "Focus-PreviewPeriod"))
-        events = (Input * 6)()
-        for i, key in enumerate((0x26, 0x24, 0x0D)):
-            for release in (0, 1):
-                event = events[2 * i + release]
-                event.type, event.ki.wVk = 1, key
-                event.ki.dwFlags = (0 if key == 0x0D else 1) | (release << 1)
-    assert native.process(hwnd) == native.pid and user.GetForegroundWindow() == hwnd
-    assert user.IsWindowEnabled(hwnd) and user.IsWindowVisible(hwnd)
-    if user.SendInput(len(events), events, ctypes.sizeof(Input)) != len(events):
-        raise ctypes.WinError(ctypes.get_last_error())
+        assert hit and (hit == hwnd or user.IsChild(hwnd, hit)), f"{target} is covered by another window"
+        assert native.process(hwnd) == native.pid and user.GetForegroundWindow() == hwnd
+        assert user.IsWindowEnabled(hwnd) and user.IsWindowVisible(hwnd)
+        if user.SendInput(len(events), events, ctypes.sizeof(Input)) != len(events):
+            raise ctypes.WinError(ctypes.get_last_error())
 
 
 def import_titles(book, expected_book, exe, app_hash, shared, before, action):

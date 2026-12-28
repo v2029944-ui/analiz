@@ -69,9 +69,13 @@ function Get-PreviewPickerPoint {
     Invoke-PreviewButton 'Импорт Excel'
     Invoke-PreviewButton 'Один файл'
     $label = Find-PreviewControl 'Выбрать файл Excel…' ''
-    $bounds = $label.Current.BoundingRectangle
-    if ($label.Current.IsOffscreen -or $bounds.Width -le 0 -or $bounds.Height -le 0) {
-        throw 'The Excel picker is not visible'
+    Get-PreviewPoint $label
+}
+
+function Get-PreviewPoint($Control) {
+    $bounds = $Control.Current.BoundingRectangle
+    if ($Control.Current.IsOffscreen -or $bounds.Width -le 0 -or $bounds.Height -le 0) {
+        throw 'The Preview control is not visible'
     }
     [ordered]@{
         hwnd = $app.MainWindowHandle.ToInt64()
@@ -89,13 +93,36 @@ function Focus-PreviewPeriod {
         if ((Get-Date) -ge $end) { throw 'Period selector did not receive focus' }
         Start-Sleep -Milliseconds 50
     }
-    $app.MainWindowHandle.ToInt64()
+    Get-PreviewPoint $period
+}
+
+function Get-PreviewDayPoint {
+    # An uncommitted week has no A/B choices. Wait for the actual option in this combo.
+    $period = Find-PreviewControl 'Период отчёта' 'ComboBox' -Ready
+    $day = [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, 'День')
+    $end = (Get-Date).AddSeconds(5)
+    do {
+        foreach ($item in $period.FindAll($scope, $day)) {
+            $current = $item.Current
+            if ($current.IsEnabled -and !$current.IsOffscreen -and !$current.BoundingRectangle.IsEmpty) {
+                Get-PreviewPoint $item
+                return
+            }
+        }
+        Start-Sleep -Milliseconds 50
+    } while ((Get-Date) -lt $end)
+    throw 'The Day option did not open under the report period selector'
 }
 
 function Start-PreviewTitleReview {
     # Source choice exists only in the daily layout.
     $source = Find-PreviewControl 'Источник А' 'RadioButton' -Ready
     $source.GetCurrentPattern($select).Select()
+    $end = (Get-Date).AddSeconds(5)
+    while (!$source.GetCurrentPattern($select).Current.IsSelected) {
+        if ((Get-Date) -ge $end) { throw 'Source A was not selected' }
+        Start-Sleep -Milliseconds 50
+    }
     Invoke-PreviewButton 'Проверить Excel'
 }
 
