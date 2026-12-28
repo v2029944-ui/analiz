@@ -157,6 +157,37 @@ def wait_for_renamed_sources(page, before, expected_sources):
     assert actual == expected_sources, (expected_sources, actual)
 
 
+def _source_b_days(snapshot, digest):
+    (source,) = [row[0] for row in snapshot[1] if row[1:3] == (2, SOURCE_B)]
+    return [
+        day for day, part, file_hash, *_ in snapshot[3]
+        if part == source and file_hash == digest
+    ]
+
+
+def _note_source_b_failure(failure, client, generation, file_b):
+    # Observe only. A checkout is not a receipt, and never turns the failure into success.
+    try:
+        detail = client.page.locator("#unifiedImportStatus").text_content(timeout=2000) or ""
+        marker = re.search(
+            r"\[XLSX-[A-Z-]{1,24}\]|Результат записи неизвестен|Запись подтверждена|"
+            r"Не сохранено|Проверьте Excel заново|Данные обновлены|Изменено дней: \d+|"
+            r"Проверка завершена|Повторная проверка файла|Сверяем результат|Сохранение отменено",
+            detail,
+        )
+        failure.add_note("F32 B status: " + (marker[0] if marker else "other"))
+        native = invoke(client.page, "shared_workspace_status")
+        failure.add_note(
+            f"F32 B generation {generation} -> {native['generation']}, "
+            f"available={native['available']}, pending={native['pending']}"
+        )
+        days = _source_b_days(stored_report_parts(client), file_b)
+        matched = len({FIRST_DAY, SECOND_DAY}.intersection(days))
+        failure.add_note(f"F32 B local workbook days: {matched}/2")
+    except Exception as error:
+        failure.add_note("F32 B observation unavailable: " + type(error).__name__)
+
+
 def import_book(
     client,
     path,
@@ -171,6 +202,7 @@ def import_book(
     cancel=False,
     record_publication=None,
     expected_warning=False,
+    file_b=None,
 ):
     page = client.page
     navigate(page, "upload")
@@ -217,6 +249,8 @@ def import_book(
             not in page.locator("#unifiedImportStatus").inner_text()
         )
     except Exception as failure:
+        if source == SOURCE_B:
+            _note_source_b_failure(failure, client, generation, file_b)
         if record_publication:
             try:
                 record_publication(
@@ -245,6 +279,8 @@ def import_book(
     )
     # A successful local import can keep the token. Match the current checkout.
     read_workspace_context(page, native)
+    if source == SOURCE_B:
+        print(f"F32 B status verified, generation {generation} -> {native['generation']}", flush=True)
 
 
 def verify_output(client, directory, organization, note):
@@ -1302,11 +1338,12 @@ def _check_activation(
     return reviewed, backup
 
 
-def _unchanged_daily_parts(snapshot, sources, first, second, amount_a):
+def _unchanged_daily_parts(snapshot, sources, first, second, amount_a, file_b):
     _, stored_sources, _, parts, organizations, rows, quality = snapshot
     a, b = (source["id"] for source in sources)
     names = [(row[0], row[2]) for row in stored_sources]
     assert names == [(a, SOURCE_A), (b, SOURCE_B)], names
+    assert _source_b_days(snapshot, file_b) == [FIRST_DAY, SECOND_DAY]
     daily = [row for row in rows if row[0] in (FIRST_DAY, SECOND_DAY, THIRD_DAY)]
     assert daily == sorted(
         [
@@ -1338,6 +1375,7 @@ def _import_daily_parts(client, first, second, native_select):
     path_b = workbook(
         directory / "f32-b.xlsx", second, [60, 0], control_amounts=[65, 0]
     )
+    file_b = hashlib.sha256(path_b.read_bytes()).digest()
     name_a, _ = (source["name"] for source in source_rows)
     import_book(
         client,
@@ -1378,11 +1416,13 @@ def _import_daily_parts(client, first, second, native_select):
         combined=160,
         changed=2,
         expected_warning=True,
+        file_b=file_b,
     )
     open_summary(page, day_on_select=FIRST_DAY)
     expect_amount(page, "160,00")
     previous = stored_report_parts(client)
-    preserved = _unchanged_daily_parts(previous, renamed, first, second, 100)
+    preserved = _unchanged_daily_parts(previous, renamed, first, second, 100, file_b)
+    print("F32 B: both dates match the original workbook SHA-256, A+B=160", flush=True)
     revision = read_workspace_context(page)["revision"]
     workbook(path_a, first, [130, 0, None])
     for changed in [1, 0]:
@@ -1400,7 +1440,7 @@ def _import_daily_parts(client, first, second, native_select):
         open_summary(page, day_on_select=FIRST_DAY)
         expect_amount(page, "190,00")
         current = stored_report_parts(client)
-        assert _unchanged_daily_parts(current, renamed, first, second, 130) == preserved
+        assert _unchanged_daily_parts(current, renamed, first, second, 130, file_b) == preserved
         revision += changed
         assert read_workspace_context(page)["revision"] == revision
         if not changed:

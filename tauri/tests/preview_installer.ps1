@@ -147,6 +147,7 @@ Write-Host "Preview 5 to $($config.version) upgrade retained a synthetic SQLite 
     upgradeFrom="2.0.0-preview.5"
     previewKeyVerified=$true
     installerSha256=$hash
+    installedAppSha256=$ordinaryHash
     diagnostic=$false
     signed=$false
 } | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $dir 'verification.json')
