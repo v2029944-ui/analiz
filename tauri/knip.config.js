@@ -31,6 +31,7 @@ module.exports = {
     'tests/*.test.cjs',
     'tests/shared_report_paging.js', // Injected by windows_shared_smoke.py.
     'tests/preview-key.cjs', // Called by the native Preview workflow and installer test.
+    'tests/hosted-v2/feed.cjs', // Launched by hosted-v2/stand.py on the disposable runner.
     'check-update-signing.cjs', // Invoked directly by the release workflow.
     'publish.cjs',
   ],
