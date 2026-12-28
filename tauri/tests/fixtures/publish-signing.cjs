@@ -14,11 +14,13 @@ function signingFixture() {
     Buffer.from('Ed'), id, pair.publicKey.export({format: 'der', type: 'spki'}).subarray(-32),
   ]).toString('base64');
 
-  function signedBundle(version, text = `fixture ${version}`) {
+  function signedBundle(version, text = `fixture ${version}`, signedVersion) {
     const bytes = Buffer.from(text);
     const payload = crypto.createHash('blake2b512').update(bytes).digest();
     const signature = crypto.sign(null, payload, pair.privateKey);
-    const trustedComment = `timestamp:0\tfile:${installer}\thashed`;
+    const trustedComment = signedVersion === undefined
+      ? `timestamp:0\tfile:${installer}\thashed`
+      : 'timestamp:0\tfile:setup.exe\tversion:' + signedVersion;
     const globalSignature = crypto.sign(null,
       Buffer.concat([signature, Buffer.from(trustedComment)]), pair.privateKey);
     const envelope = [

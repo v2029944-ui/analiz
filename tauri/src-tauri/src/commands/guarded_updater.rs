@@ -142,7 +142,16 @@ async fn download<R: Runtime>(
         let _ = on_event.send(DownloadEvent::Finished);
         return Ok(bytes);
     }
-    let _ = (app, timeout_ms);
+    let _ = timeout_ms;
+    if app.state::<crate::DataModel>().parts_only()
+        && !crate::runtime_options::preview_asset(
+            &update.current_version,
+            &update.version,
+            update.download_url.as_str(),
+        )
+    {
+        return Err("Неверная версия или адрес установщика Preview.".into());
+    }
     let mut first_chunk = true;
     update
         .download(

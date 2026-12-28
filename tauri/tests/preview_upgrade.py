@@ -25,6 +25,7 @@ LEGACY_PIN = "b2af80495ddd561e7e935d121d549d55befb61deee2016c354e1feb903638463"
 SLASH_BASE = "2.0.0-preview.12"
 SLASH_PIN = "f7a00f4f75a08369145517bf2a0f168829f0d05c571c194f33578b2836854b3a"
 PREVIOUS = "2.0.0-preview.13"
+BRIDGE = "2.0.0-preview.15"
 PIN = "17d84f2db920902f3885e8fe227094aeca625f192dc6fe95e0ddea9ca2c0aa46"
 REPO = "v2029944-ui/analiz"
 FILE = "Analiz-rabot-Preview-Windows-x64-setup.exe"
@@ -154,7 +155,7 @@ def desktop(exe, expected):
 
 def channel_upgrade(process, db, version):
     confirmation = NativeConfirmations(process.pid, db)
-    controls(process.pid, f"Test-PreviewOffer 'Доступна версия {version} (установлена {PREVIOUS}).' $true")
+    controls(process.pid, f"Test-PreviewOffer 'Доступна версия {version} (установлена {BRIDGE}).' $true")
     prompt = f"Скачать и установить версию {version}?"
     hwnd, owner = confirmation.find_dialog(prompt)
     confirmation.answer(hwnd, owner, prompt, 1)
@@ -314,6 +315,8 @@ def main():
     channel = os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.getenv("TEST_CHANNEL") == "1"
     if channel:
         assert os.environ["GITHUB_REF"] == "refs/heads/main"
+        for name in ("BRIDGE_SETUP_HASH", "BRIDGE_APP_HASH", "EXPECTED_APP_HASH"):
+            assert re.fullmatch(r"[a-fA-F0-9]{64}", os.environ[name]), name
     root = Path(os.environ["RUNNER_TEMP"]).resolve()
     version = json.loads(CONFIG.read_text(encoding="utf8"))["version"]
     dest = root / "preview-upgrade"
@@ -349,7 +352,7 @@ def main():
         share(exchange, False)
 
 
-def check_work_labels(root, selection, exe, version):
+def check_work_labels(root, selection, exe, version, predecessor=None):
     """On the disposable runner, open a stale cache against a newer writer.
 
     Keep the main upgrade fixture intact, including its already active share.
@@ -399,7 +402,7 @@ def check_work_labels(root, selection, exe, version):
                     share_root.rename(fixture_root / "used-prior")
                 later.rename(share_root)
         else:
-            predecessor = SLASH_BASE if version == PREVIOUS else PREVIOUS
+            predecessor = predecessor or (SLASH_BASE if version == PREVIOUS else PREVIOUS)
             workspace.with_name("checked-labels-" + predecessor).rename(workspace)
         close(launch(exe, version))
         state = json.loads(selection.read_text("utf8"))
@@ -500,16 +503,16 @@ def import_titles(book, expected_book, exe, app_hash, shared, before, action):
     return after
 
 
-def check_designer(exe, installed, selection):
+def check_designer(exe, installed, selection, expected=None):
     # Use the original personal A/B database with the shared selection parked.
     workspace = selection.parent
     saved = workspace.with_name("before-designer")
     base = workspace.with_name("managed-reports")
-    assert not saved.exists() and not base.exists()
+    assert not saved.exists() and base.exists() == (expected is not None)
     workspace.rename(saved)
     try:
-        first = None
-        for create in (True, False):
+        first = expected
+        for create in ((True, False) if expected is None else (False,)):
             with desktop(exe, installed) as pid:
                 if create:
                     assert not base.exists(), "Opening the A/B database created a designer store"
@@ -530,9 +533,11 @@ def check_designer(exe, installed, selection):
                 else:
                     assert state == first
         print("Ordinary Preview: separate designer, source, report type and personal summary survived reopen", flush=True)
+        return first
     finally:
         if workspace.exists():
-            workspace.rename(workspace.with_name("checked-personal-workspace"))
+            suffix = "-after-button" if expected is not None else ""
+            workspace.rename(workspace.with_name("checked-personal-workspace" + suffix))
         saved.rename(workspace)
 
 
@@ -611,8 +616,32 @@ def upgrade(root, db, revision, exe, dest, version, channel, slash_base, previou
     reserve = root / "analiz-upgrade-fixture/before-upgrade.sqlite3"
     verify(root, db, revision, keep=reserve)
     reserve_hash = digest(reserve)
+    designer = None
+    predecessor = PREVIOUS
     if channel:
-        channel_upgrade(launch(exe, PREVIOUS), db, version)
+        # Preview 13 can only see its original channel. Install the reviewed
+        # bridge manually before exercising any updater UI on the new channel.
+        bridge = root / f"published-{BRIDGE}.exe"
+        assert not bridge.exists()
+        subprocess.run(["curl.exe", "--fail", "--location", "--proto", "=https", "--max-time", "90",
+                        "--output", bridge, f"https://github.com/{REPO}/releases/download/tauri-preview-v{BRIDGE}/{FILE}"],
+                       check=True)
+        install(bridge, dest, os.environ["BRIDGE_SETUP_HASH"])
+        bridge_hash = digest(exe)
+        assert bridge_hash == os.environ["BRIDGE_APP_HASH"].lower() and bridge_hash != original_hash
+        close(launch(exe, BRIDGE))
+        verify(root, db, revision)
+        assert verify_shared(shared, True) == activated and digest(reserve) == reserve_hash
+        print(f"Manual {PREVIOUS} to {BRIDGE}, installed SHA256={bridge_hash}", flush=True)
+        if version != BRIDGE:
+            assert re.fullmatch(r"2\.0\.0-preview\.[1-9]\d*", version) and int(version.split(".")[-1]) > 15
+            check_work_labels(root, shared[0], exe, BRIDGE)
+            designer = check_designer(exe, bridge_hash, shared[0])
+            assert designer is not None and verify_shared(shared, True) == activated
+            predecessor = BRIDGE
+            channel_upgrade(launch(exe, BRIDGE), db, version)
+            assert digest(exe) != bridge_hash
+            print(f"Button update {BRIDGE} to {version}", flush=True)
     else:
         install(root / "preview-unsigned/setup.exe", dest, os.environ["PREVIEW_HASH"])
     installed = digest(exe)
@@ -635,7 +664,7 @@ def upgrade(root, db, revision, exe, dest, version, channel, slash_base, previou
     assert first == activated, "The upgrade replaced the already active shared database"
     close(launch(exe, version))
     assert first == verify_shared(shared, True), "Repeated shared database migration"
-    check_work_labels(root, shared[0], exe, version)
+    check_work_labels(root, shared[0], exe, version, predecessor)
     assert first == verify_shared(shared, True)
     print("Ordinary desktop migrated A/B once, original + backup + 160/60 verified", flush=True)
     if not channel:
@@ -650,7 +679,7 @@ def upgrade(root, db, revision, exe, dest, version, channel, slash_base, previou
     close(launch(exe, version))
     assert verify_shared(shared, True, imported=True) == committed
     check_published_rows(exe, version, shared, committed)
-    check_designer(exe, installed, shared[0])
+    check_designer(exe, installed, shared[0], designer)
     close(launch(exe, version))
     assert verify_shared(shared, True, imported=True) == committed
     assert digest(reserve) == reserve_hash

@@ -7,7 +7,7 @@
 
 ## Самостоятельная версия 2.0 Preview
 
-[Инструкции Preview](PREVIEW.md) · [Изменения и ограничения Preview 14](release-notes/2.0.0-preview.14.md) · [Проверки Windows](https://github.com/v2029944-ui/analiz/actions/workflows/tauri-windows.yml)
+[Инструкции Preview](PREVIEW.md) · [Переход на Preview 15](release-notes/2.0.0-preview.15.md) · [Проверки Windows](https://github.com/v2029944-ui/analiz/actions/workflows/tauri-windows.yml)
 
 [Выпуски Preview для Windows x64](https://github.com/v2029944-ui/analiz/releases). Начиная с Preview 6 откройте «Приложение и обновления» → «Проверить обновления». Программа проверяет подпись Tauri и номер версии. Для ручной установки сделайте резервную копию, закройте приложение и сверьте SHA-256 с файлом `SHA256SUMS`. Подпись Windows Authenticode отсутствует. Используйте тестовый профиль А/Б.
 
@@ -74,7 +74,7 @@ python -m unittest discover -s tauri/tests -p test_workspace_browser.py -v
 
 Команда `build:preview` собирает приложение и установщик NSIS для текущего пользователя Windows. Установщик находится в `tauri/src-tauri/target/release/bundle/nsis/` или в `release/bundle/nsis/` внутри заданного `CARGO_TARGET_DIR`. Команда `build:preview:installer` запускает ту же сборку.
 
-Канал обновлений Preview использует отдельный файл `tauri-preview.json` выпуска `tauri-preview-updates`. Для локальной сборки с подписью обновления выполните `npm --prefix tauri run build:preview:signed` с отдельными ключами `ANALIZ_PREVIEW_UPDATER_PUBLIC_KEY` и `TAURI_SIGNING_PRIVATE_KEY`. Сборщик проверяет подпись установщика перед созданием манифеста. Публикация выполняется отдельно. Без встроенного открытого ключа проверка обновлений выключена. Подпись обновлений Tauri и подпись Windows Authenticode независимы.
+Preview 15 устанавливают вручную поверх Preview 13. Затем обновления доступны через отдельную ленту tauri-preview-updates-v2/tauri-preview.json. Порядок перехода и команда build:preview:signed описаны в [инструкции](PREVIEW.md). Пока открытый ключ не подтверждён, проверка обновлений выключена. Подпись обновлений Tauri и подпись Windows Authenticode независимы.
 
 У Preview отдельный профиль Windows и папка «Документы/Анализ работ 2.0 Preview AB». При первом запуске создаётся пустая личная база A/B (v6). Программа не переносит отчёты из 1.x или первой предварительной сборки и не назначает им источник. Прежние базы остаются в своих папках для работы в 1.x.
 
