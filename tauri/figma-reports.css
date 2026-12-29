@@ -158,14 +158,26 @@
 }
 #refNative #f32ImportSource label:has(:focus-visible) {outline:2px solid var(--accent);outline-offset:2px}
 #refNative #f32ImportSource input:focus-visible {outline-offset:2px}
-#refNative[data-panel="upload"] #reportPeriods {display:flex;flex-direction:column;gap:20px}
+#refNative[data-panel="upload"] #reportPeriods {display:flex;flex-direction:column;gap:20px;container:report-calendar / inline-size}
 #refNative[data-panel="upload"] #reportPeriods .calendar-toolbar {order:-1;margin:0}
-#refNative[data-panel="upload"] #reportPeriods .calendar-year-status {margin:0}
+#refNative[data-panel="upload"] #reportPeriods .calendar-year-status {margin:0;min-width:0;overflow-wrap:anywhere}
+#refNative[data-panel="upload"] #reportPeriods .calendar-year-status[data-scoped="true"] {min-height:2lh}
+@container report-calendar (max-width:960px) {
+  #refNative[data-panel="upload"] #reportPeriods .calendar-year-status {grid-column:1/-1;justify-self:start}
+}
+@container report-calendar (max-width:1280px) {
+  #refNative[data-panel="upload"] #reportPeriods .calendar-year-status[data-scoped="true"] {grid-column:1/-1;justify-self:start}
+}
 #refNative[data-panel="upload"] #reportPeriods .sectionbar {margin:0}
 #refNative[data-panel="upload"] #reportPeriods .sectionbar p {margin:0}
 #refNative[data-panel="upload"] #reportCalendar {grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 #refNative[data-panel="upload"] .calendar-period strong {text-transform:capitalize;font-size:1.0625rem}
-#refNative[data-panel="upload"] #reportCalendar .calendar-period {min-height:108px;gap:6px;padding:16px 20px;text-align:start}
+/* Equal grid rows must fit the wrapped quality note even when the next year is empty. */
+#refNative[data-panel="upload"] #reportCalendar .calendar-period {min-height:160px;gap:4px;padding:14px 18px;text-align:start}
+#refNative[data-panel="upload"] #reportCalendar .calendar-period small {line-height:1.25}
+@container report-calendar (max-width:940px) {
+  #refNative[data-panel="upload"] #reportCalendar .calendar-period {min-height:180px}
+}
 #refNative[data-panel="upload"] #calendarDetails:empty {display:none}
 #refNative[data-panel="upload"] #uploadedReports > summary {
   --figma-report-summary-height:80px;
@@ -226,7 +238,8 @@
   --report-dialog-danger-border:#a76a7b;
   --report-dialog-danger-text:#ffaeb9;
 }
-#refNative .report-deletion-dialog {
+#refNative .report-deletion-dialog,
+#refNative .excel-import-dialog {
   --report-dialog-width:620px;
   --report-dialog-corner:10px;
   --report-dialog-confirm-height:286px;
@@ -241,7 +254,26 @@
 #refNative .report-deletion-dialog[open] {display:flex;flex-direction:column}
 #refNative .report-deletion-dialog[data-kind="confirm"] {min-height:min(var(--report-dialog-confirm-height),calc(100dvh - 2rem))}
 #refNative .report-deletion-dialog[data-kind="result"] {min-height:min(var(--report-dialog-result-height),calc(100dvh - 2rem))}
-.report-deletion-dialog::backdrop {background:var(--overlay,#080b10b8)}
+.report-deletion-dialog::backdrop,
+.excel-import-dialog::backdrop {background:var(--overlay,#080b10b8)}
+#refNative .excel-import-dialog[open] {
+  display:flex;flex-direction:column;gap:var(--figma-gap);overflow:hidden;
+}
+#refNative .excel-import-dialog h2 {font-size:22px;line-height:28px;font-weight:600;margin:0}
+#refNative .excel-import-dialog p {
+  overflow:auto;overflow-wrap:anywhere;white-space:pre-line;
+  margin:0;font-size:var(--figma-body-size);line-height:1.5;
+}
+#refNative .excel-import-dialog .actions {
+  flex:none;display:flex;flex-wrap:wrap;justify-content:flex-end;
+  border-top:1px solid var(--report-dialog-divider,var(--border));
+  margin:0;padding-block-start:var(--figma-gap);gap:var(--figma-gap-sm);
+}
+#refNative .excel-import-dialog button {min-height:var(--figma-control-height);white-space:normal}
+#refNative .excel-import-dialog .primary {
+  color:var(--on-accent);background:var(--accent-fill);border-color:var(--accent-fill);
+}
+#refNative .excel-import-dialog .primary:hover {background:var(--accent-hover)}
 #refNative .report-deletion-dialog h2 {font-size:22px;line-height:28px;font-weight:600;margin:0}
 #refNative .report-deletion-dialog p {font-size:15px;line-height:20px;margin:0;overflow-wrap:anywhere}
 #refNative .report-deletion-dialog .report-deletion-intro {
@@ -340,7 +372,6 @@
   }
   #refNative[data-panel="upload"] #reportPeriods .sectionbar {margin-block-start:10px}
   #refNative[data-panel="upload"] #reportCalendar {margin-block-start:var(--figma-gap-xs)}
-  #refNative[data-panel="upload"] #reportCalendar:has(.calendar-month-action) .calendar-period {min-height:150px}
 }
 #refNative[data-panel="upload"] :is(.quality-stats,.quality-coverage,.quality-data-card) {padding:20px 24px;margin-bottom:24px}
 #refNative[data-panel="upload"] .panel:has(> #qualityHeading) > .extended-filters {

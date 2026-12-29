@@ -177,6 +177,221 @@ test('calendar uses exact scope, coalesces identical pending reads and refreshes
  resolvers.shift()();await flush();
 });
 
+test('calendar warms neighbours serially, joins an unfinished read and evicts years outside the window',async()=>{
+ const time=clock(),calls=[];
+ let complete;
+ const {nodes:n}=mount({nativeReportYear:async({year})=>{
+  calls.push(year);
+  if(calls.length===2)await new Promise(done=>complete=done);
+  return calendar(year);
+ }},time);
+ await n.unifiedUploadCalendar.click();
+ const initial=calls[0],grid=n.reportCalendar,first=grid.children[0];
+ await n.calendarNext.fire('pointerenter');await time.tick(80);
+ assert.deepEqual(calls,[initial,initial+1]);
+ assert.equal(grid.inert,false);assert.equal(grid.children[0],first);
+ await n.calendarNext.click();await time.tick(400);
+ assert.equal(grid.inert,true);assert.equal(grid.children[0],first);
+ assert.equal(calls.length,2);
+ complete();await flush();
+ assert.equal(grid.children[0].dataset.month,(initial+1)+'-01');
+ assert.equal(grid.inert,false);
+ await time.tick(400);
+ assert.deepEqual(calls,[initial,initial+1,initial+2]);
+ await n.calendarPrev.click();
+ assert.equal(grid.children[0].dataset.month,initial+'-01');
+ assert.equal(calls.length,3);
+ await time.tick(400);
+ assert.deepEqual(calls,[initial,initial+1,initial+2,initial-1]);
+ await n.calendarNext.click();await n.calendarNext.click();await flush();
+ assert.deepEqual(calls,[initial,initial+1,initial+2,initial-1,initial+2]);
+});
+
+test('fast calendar arrows retain only the matching year and ignore late replies, even after going back',async()=>{
+ const time=clock(),pending=[];
+ let initial;
+ const {nodes:n}=mount({nativeReportYear:({year},signal)=>{
+  if(!initial){initial=year;return Promise.resolve(calendar(year));}
+  return new Promise(done=>pending.push({year,signal,finish:()=>done(calendar(year))}));
+ }},time);
+ await n.unifiedUploadCalendar.click();
+ const grid=n.reportCalendar;
+ await n.calendarNext.click();await n.calendarNext.click();
+ assert.deepEqual(pending.map(p=>p.year),[initial+1,initial+2]);
+ assert.equal(pending[0].signal.aborted,true);
+ assert.equal(grid.children[0].dataset.month,initial+'-01');
+ assert.equal(n.calendarRange.textContent,initial+' год');
+ pending[1].finish();await flush();pending[0].finish();await flush();
+ assert.equal(grid.children[11].dataset.month,(initial+2)+'-12');
+ assert.equal(n.calendarRange.textContent,(initial+2)+' год');
+ await n.calendarPrev.click();assert.equal(pending.length,3);
+ await n.calendarNext.click();
+ assert.ok(pending[2].signal.aborted);pending[2].finish();await flush();
+ assert.equal(grid.children[0].dataset.month,(initial+2)+'-01');
+ assert.equal(grid.attrs['aria-busy'],'false');
+});
+
+test('calendar never carries a warmed result across a new snapshot, user filter or workspace',async()=>{
+ const time=clock(),calls=[];
+ const {nodes:n,window,snapshot}=mount({nativeReportYear:async({year,data,organizations})=>{
+  calls.push([year,data.source_id,organizations[0]]);
+  return calendar(year);
+ }},time);
+ const api=window.unifiedReports;
+ const w={available:true,mode:'personal',workspace_token:'one',daily_source_filters:true};
+ window.sharedWorkspace={state:w};
+ const scope={revision:1,workspaceToken:'one',data:{source_id:'a'},dataLabel:'A',organizations:['A']};
+ api.refreshCalendarScope(scope);await n.unifiedUploadCalendar.click();
+ const first=calls[0][0];await time.tick(400);
+ assert.deepEqual(calls.map(r=>r[0]),[first,first-1,first+1]);
+ api.refreshCalendarScope({...scope,metric:'count'});
+ await n.calendarNext.click();
+ assert.equal(calls.length,3);
+ snapshot();await flush();await n.calendarPrev.click();await flush();
+ assert.deepEqual(calls.slice(-2),[[first+1,'a','A'],[first,'a','A']]);
+ await time.tick(400);
+ api.refreshCalendarScope({...scope,organizations:['B']});
+ assert.equal(n.reportCalendar.children.length,0);
+ await flush();await n.calendarPrev.click();await flush();
+ assert.deepEqual(calls.slice(-2),[[first,'a','B'],[first-1,'a','B']]);
+ await time.tick(400);
+ api.refreshCalendarScope({...scope,data:{source_id:'b'},organizations:['B']});
+ await flush();await n.calendarNext.click();await flush();
+ assert.deepEqual(calls.slice(-2),[[first-1,'b','B'],[first,'b','B']]);
+ await time.tick(400);const count=calls.length;
+ w.workspace_token='two';
+ api.refreshCalendarScope({...scope,workspaceToken:'two',data:{source_id:'b'},organizations:['B']});
+ await flush();await n.calendarNext.click();await flush();
+ assert.equal(calls.length,count+2);
+});
+
+for(const change of ['workspace','snapshot'])test('a pending calendar change clears the old year when losing its '+change,async()=>{
+ const time=clock(),calls=[];
+ let finish;
+ const {nodes:n,window,snapshot}=mount({nativeReportYear:async({year})=>{
+  calls.push(year);
+  if(calls.length===2)await new Promise(done=>finish=done);
+  return calendar(year);
+ }},time);
+ window.sharedWorkspace={state:{available:true,mode:'shared',workspace_token:'a',generation:10}};
+ await n.unifiedUploadCalendar.click();await n.calendarNext.click();await time.tick(230);
+ const grid=n.reportCalendar,status=n.calendarRange.parentElement.children.at(-1);
+ assert.equal(grid.inert,true);assert.equal(grid.children.length,12);
+ assert.match(status.textContent,/Загружаем/);
+ if(change==='workspace')window.sharedWorkspace.state.workspace_token='b';
+ else{window.unifiedUI.revision=null;snapshot(null);}
+ finish();await flush();
+ assert.equal(grid.children.length,0);assert.equal(grid.inert,false);
+ assert.equal(grid.attrs['aria-busy'],'false');assert.doesNotMatch(status.textContent,/Загружаем|Дневные/);
+ window.unifiedUI.revision=1;
+ await n.unifiedUploadCalendar.click();
+ assert.deepEqual(calls,[calls[0],calls[0]+1,calls[0]+1]);
+ assert.equal(grid.children[0].dataset.month,(calls[0]+1)+'-01');
+});
+
+test('a shared calendar verifies the revision before revealing a cached year',async()=>{
+ const time=clock(),calls=[];
+ let finish;
+ const {nodes:n,window}=mount({
+  nativeReportYear:async({year})=>{calls.push(year);return calendar(year);},
+  nativeRevision:()=>new Promise(done=>finish=done)
+ },time);
+ window.sharedWorkspace={state:{available:true,mode:'shared',workspace_token:'a',generation:10}};
+ await n.unifiedUploadCalendar.click();await time.tick(400);
+ const first=calls[0],grid=n.reportCalendar;
+ await n.calendarNext.click();
+ assert.equal(grid.inert,true);assert.equal(grid.children[0].dataset.month,first+'-01');
+ finish(1);await flush();
+ assert.equal(grid.children[0].dataset.month,(first+1)+'-01');assert.equal(calls.length,3);
+ await n.calendarPrev.click();finish(2);await flush();
+ assert.equal(grid.children.length,0);assert.equal(grid.inert,false);
+ assert.match(n.calendarRange.parentElement.children.at(-1).textContent,/Общая база изменилась/);
+ await n.unifiedUploadCalendar.click();assert.equal(calls.length,4);
+});
+
+test('a shared preload adopted mid-read also checks for external changes before display',async()=>{
+ const time=clock(),calls=[];
+ let resolve,checks=0;
+ const {nodes:n,window}=mount({
+  nativeReportYear:async({year})=>{
+   calls.push(year);
+   if(calls.length===2)await new Promise(done=>resolve=done);
+   return calendar(year);
+  },
+  nativeRevision:async()=>{checks++;return 2;}
+ },time);
+ window.sharedWorkspace={state:{available:true,mode:'shared',workspace_token:'one',generation:5}};
+ await n.unifiedUploadCalendar.click();await time.tick(400);
+ await n.calendarPrev.click();resolve();await flush();
+ assert.equal(checks,1);assert.equal(calls.length,2);
+ assert.equal(n.reportCalendar.children.length,0);
+ assert.match(n.calendarRange.parentElement.children.at(-1).textContent,/Общая база изменилась/);
+});
+
+test('calendar stops warming when hidden, recovers from failed preloads and rejects a wrong year',async()=>{
+ const time=clock(),calls=[];
+ let finish,signal;
+ const {nodes:n,window,view}=mount({nativeReportYear:async({year},s)=>{
+  calls.push(year);
+  if(calls.length===2){signal=s;await new Promise(done=>finish=done);}
+  if(calls.length===3)throw Error('предзагрузка недоступна');
+  const data=calendar(year);
+  if(calls.length===5)data.months[11]=calendar(year-1).months[11];
+  return data;
+ }},time);
+ await n.unifiedUploadCalendar.click();await time.tick(400);
+ await n.unifiedUploadList.click();assert.ok(signal.aborted);
+ finish();await flush();await time.tick(500);
+ assert.equal(calls.length,2);
+ await n.unifiedUploadCalendar.click();await time.tick(400);
+ assert.equal(calls.length,3);assert.equal(n.reportCalendar.children.length,12);
+ assert.doesNotMatch(n.calendarRange.parentElement.children.at(-1).textContent,/недоступна/);
+ await n.calendarPrev.click();await flush();assert.equal(calls.length,4);
+ await n.calendarPrev.click();await flush();
+ assert.equal(n.reportCalendar.children.length,0);
+ assert.match(n.calendarRange.parentElement.children.at(-1).textContent,/Некорректная сводка/);
+ await n.unifiedUploadCalendar.click();assert.equal(n.reportCalendar.children.length,12);
+ await view('groups');await time.tick(500);assert.equal(calls.length,6);
+ await view('upload');window.tauriOperations={saves:1};await time.tick(500);
+ assert.equal(calls.length,6);
+});
+
+test('reopening the same filter cannot rejoin a cancelled calendar read',async()=>{
+ const time=clock(),calls=[];
+ const {nodes:n,window}=mount({nativeReportYear:({year},signal)=>new Promise(done=>{
+  calls.push({signal,finish:()=>done(calendar(year))});
+ })},time);
+ window.sharedWorkspace={state:{available:true,workspace_token:'one',daily_source_filters:true}};
+ const scope={revision:1,workspaceToken:'one',data:{source_id:null},organizations:['A']};
+ const api=window.unifiedReports;
+ api.refreshCalendarScope(scope);
+ const old=n.unifiedUploadCalendar.click();
+ await n.unifiedUploadList.click();
+ api.refreshCalendarScope(null);api.refreshCalendarScope(scope);
+ const current=n.unifiedUploadCalendar.click();
+ assert.equal(calls[0].signal.aborted,true);
+ assert.equal(calls.length,2);
+ calls[0].finish();await old;
+ assert.equal(n.reportCalendar.attrs['aria-busy'],'true');
+ calls[1].finish();await current;
+ assert.equal(n.reportCalendar.children.length,12);
+ assert.equal(n.reportCalendar.inert,false);
+});
+
+test('calendar preloading respects both supported year boundaries',async()=>{
+ const time=clock(),calls=[];
+ let picker;
+ const {nodes:n}=mount({nativeReportYear:async({year})=>{calls.push(year);return calendar(year);}},
+  time,{open:args=>picker=args});
+ await n.unifiedUploadCalendar.click();
+ for(const [y,near,button] of [[1,2,n.calendarPrev],[9998,9997,n.calendarNext]]){
+  await n.referenceReportYear.click();
+  picker.apply(String(y).padStart(4,'0')+'-01-01');await flush();await time.tick(500);
+  assert.deepEqual(calls.slice(-2),[y,near]);assert.equal(button.disabled,true);
+ }
+ assert.equal(calls.length,5);
+});
+
 test('workspace changes and failures never admit a stale quality result and cannot suppress retry',async()=>{
  let resolve,count=0;
  const {nodes:n,window}=mount({unifiedQualityPage:()=>{

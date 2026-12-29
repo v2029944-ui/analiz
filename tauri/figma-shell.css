@@ -156,7 +156,79 @@
     margin-top: calc(var(--figma-section-gap) - var(--figma-screen-gap));
   }
   #refRoot #s1 .data-card { padding: var(--figma-gap) !important }
-  #refRoot #s1 .data-card .card-heading { padding: 0 var(--figma-gap-xs) !important; margin: 0 0 var(--figma-gap-xs) }
+  #refRoot #s1 .data-card .card-heading {
+    padding: 0 var(--figma-gap-xs) !important;
+    margin: 0 0 var(--figma-gap-xs);
+    container: summary-csv / inline-size;
+    gap: 12px;
+  }
+  #refRoot #s1 .data-card .card-heading .btn { margin-inline-start: auto; }
+  #refRoot #s1 .card-heading label:has(#summaryPairedCsv):not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 4px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    font-size: var(--figma-small-size);
+    white-space: normal;
+    cursor: pointer;
+  }
+  #refRoot #s1 .card-heading label:has(#summaryPairedCsv:disabled) { cursor: default; }
+  #refRoot #s1 .card-heading label:has(#summaryPairedCsv:enabled):hover { background: var(--hover); }
+  #refRoot #s1 .card-heading label:has(#summaryPairedCsv:checked):not([hidden]) {
+    background: var(--selected);
+    border-color: var(--accent);
+  }
+  #refRoot #s1 #summaryPairedCsv { margin: 0; flex: none; }
+  #refRoot #s1 #summaryCsvExplanation:not([hidden]) {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    min-width: 0;
+    margin: 0;
+    scroll-margin-block-end: 8px;
+    padding: 8px 12px;
+    border-radius: var(--radius-control);
+    background: color-mix(in srgb, var(--text) 4%, var(--surface));
+    font-size: var(--figma-small-size);
+    line-height: 1.4;
+    font-weight: 400;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--text);
+  }
+  #refRoot #s1 #summaryCsvExplanation > span {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  #refRoot #s1 #summaryCsvExplanation .csv-average {
+    flex: 1 1 17em;
+    padding-inline-start: 16px;
+    border-inline-start: 1px solid var(--desktop-panel-border);
+    font-variant-numeric: tabular-nums;
+  }
+  #refRoot #s1 #summaryCsvExplanation strong { font-weight: 650; }
+  #refRoot #s1 .card-heading:has(#summaryPairedCsv:checked) #summaryCsvExplanation {
+    background: var(--selected);
+  }
+  #refRoot #s1 .card-heading:has(#summaryPairedCsv:checked) #summaryCsvExplanation .csv-average {
+    border-color: var(--accent);
+  }
+  @container summary-csv (max-width: 780px) {
+    #refRoot #s1 #summaryCsvExplanation .csv-scope {
+      flex: 1 1 100%;
+      flex-flow: row wrap;
+      gap: 0 8px;
+    }
+    #refRoot #s1 #summaryCsvExplanation .csv-average {
+      flex-basis: 14em;
+      padding-inline-start: 10px;
+    }
+  }
   #refRoot #s1 .data-card .table-viewport { border: 0; border-radius: var(--radius-control); max-height: none }
   #refRoot #s1 .data-card table { min-width: 0 }
   #refRoot #s1 .data-card :is(th,td) { border: 0; padding-inline: var(--figma-gap-xs) }

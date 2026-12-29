@@ -1083,6 +1083,50 @@ fn pair_labels(path: &Path, first: &str, second: &str, warning: bool, row: usize
 }
 
 #[test]
+fn manual_excel_wide_batch_survives_lost_ack_and_duplicate_save() {
+    use crate::storage::shared_runtime::WorkbookInput;
+
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("shared");
+    fs::create_dir(&folder).unwrap();
+    let (_author, writer) = launch(&temp.path().join("author"));
+    let token = connect(&writer, &folder, true);
+    let (_reader, peer) = launch(&temp.path().join("reader"));
+    connect(&peer, &folder, false);
+    let before = peer.status().unwrap().generation.unwrap();
+    let source = &writer.parts_import_sources(&token).unwrap()[0].id;
+    let options = PartsWorkbook::Wide { options: Default::default() };
+    let flags = PartsImportConfirmation {
+        accept_updated_clients: true,
+        replace_part: true,
+        accept_other_source: true,
+        accept_quality: true,
+    };
+    let path = temp.path().join("book.xlsx");
+    wide_pair_book(&path, "Проверка", false);
+    let file = path.to_str().unwrap();
+    let attempt = "a2".repeat(16);
+    let preview = || writer.preview_parts_import(&token, file, &options, source).unwrap();
+    let review = preview();
+    assert_eq!(review.changed_count, 4);
+    assert!(amounts(&peer).is_empty());
+    let save = || writer.apply_manual_excel(
+        WorkbookInput { workspace: &token, source: file, options: &options, source_id: source },
+        &review.review_token, &flags, None, &attempt,
+    );
+    live::interrupt("lost");
+    assert_eq!(save().unwrap().changed_count, 4);
+    assert!(save().is_err());
+    let proof = writer.manual_excel_outcome(&token, &review.review_token, &attempt).unwrap();
+    assert_eq!(proof["status"], "confirmed");
+    assert_eq!(peer.sync().unwrap().generation, Some(before + 1));
+    assert_eq!(amounts(&peer), [21., 130., 21., 130.]);
+    assert_eq!(amounts(&writer), amounts(&peer));
+    assert_eq!(preview().changed_count, 0);
+    assert_eq!(writer.status().unwrap().generation, Some(before + 1));
+}
+
+#[test]
 fn manual_wide_rejects_control_characters_in_preview_and_rechecks_consent() {
     use crate::storage::shared_runtime::WorkbookInput;
     let root = tempfile::tempdir().unwrap();

@@ -870,22 +870,29 @@ def _check_calendar_loading(ui, report_year):
                 const grid = document.getElementById('reportCalendar');
                 const before = grid.getBoundingClientRect().height;
                 button.click();
+                const shown = parseInt(document.getElementById('referenceReportYear').textContent,10);
                 return {before, during: grid.getBoundingClientRect().height,
                         busy: grid.getAttribute('aria-busy'), cards: grid.children.length,
+                        shown, inert: grid.inert, months: Array.from(grid.children, n => n.dataset.month),
                         focus: document.activeElement.id, width: innerWidth, height: innerHeight};
             }""")
     assert proof["before"] > 0 and abs(proof["during"] - proof["before"]) <= 1, proof
-    assert (proof["busy"], proof["cards"], proof["focus"]) == (
-        "true",
-        0,
-        "calendarNext",
+    assert (proof["cards"], proof["focus"]) == (12, "calendarNext"), proof
+    # On a cold read the previous year remains intact but inert. A ready
+    # neighbour can replace both the year and all its months in the click.
+    assert (proof["busy"], proof["inert"], proof["shown"]) in (
+        ("true", True, year),
+        ("false", False, year + 1),
     ), proof
+    assert proof["months"] == [f'{proof["shown"]:04d}-{m:02d}' for m in range(1, 13)], proof
     expect(grid).to_have_attribute("aria-busy", "false")
+    expect(report_year).to_have_text(f"{year + 1} год")
     expect(grid.locator("button[data-month]").first).to_have_attribute(
         "data-month", f"{year + 1:04d}-01"
     )
     page.locator("#calendarPrev").press("Enter")
     expect(grid).to_have_attribute("aria-busy", "false")
+    expect(report_year).to_have_text(f"{year} год")
     expect(grid.locator("button[data-month]").first).to_have_attribute(
         "data-month", f"{year:04d}-01"
     )

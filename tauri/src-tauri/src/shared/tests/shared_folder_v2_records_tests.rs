@@ -279,6 +279,97 @@ fn records_full_wire_read_api_and_targeted_cascades() {
     }
 }
 
+fn workbook_plan(input: &mut Input, writer: &Client) -> Intent {
+    // Enough value/order fragments to exercise the concurrent Excel path.
+    parts_tests::history(&mut input.db, 1024, false);
+    let plan = input.plan(writer, YES).unwrap().unwrap();
+    assert!(plan.chunks.len() >= workbook_files::MIN_CHUNKS);
+    plan
+}
+
+#[test]
+fn workbook_object_failure_does_not_expose_a_partial_generation() {
+    for role in [b'N', b'P'] {
+        let temp = tempfile::tempdir().unwrap();
+        let (_old, mut input, mut writer, _storage, mut peer) = ready(temp.path());
+        let before = writer.local().unwrap();
+        let plan = workbook_plan(&mut input, &writer);
+        // Derive an address from this exact intent. Use the last object so
+        // that other files have already passed through the workers.
+        let mut last = None;
+        let mut remember = |bytes: Vec<u8>| {
+            let id = hash(&bytes);
+            last = Some(id.clone());
+            Ok(id)
+        };
+        if role == b'N' {
+            let tx = writer.db.unchecked_transaction().unwrap();
+            let mut preview = Apply { db: &tx, store: &writer.store, days: BTreeMap::new() };
+            preview.walk_nodes(0, 0, before.root.as_deref(),
+                Delta::Publish(Batch::Parts(&plan.chunks)), &mut remember).unwrap();
+            tx.rollback().unwrap();
+        } else {
+            parts::publish_checked(&mut remember, &plan.chunks, None).unwrap();
+        }
+        let path = writer.store.object(role, &last.unwrap()).unwrap();
+        {
+            let mut file = fs::File::create_new(&path).unwrap();
+            file.write_all(b"wrong object").unwrap();
+        }
+        let error = writer.submit_with_mode(&plan, SubmitMode::ManualExcel).unwrap_err();
+        assert!(error.contains("damaged immutable object"), "{error}");
+        assert_eq!(fs::read(&path).unwrap(), b"wrong object");
+        let counts = writer.store.take_counts();
+        assert_eq!((counts.journal_commits, counts.root_commits, counts.local_commits), (1, 0, 0));
+        if role == b'N' {
+            assert_eq!(counts.data_files_written, 0);
+        } else {
+            assert!(counts.data_files_written > 0);
+        }
+        assert_eq!(writer.local().unwrap(), before);
+        assert_eq!(writer.store.tip().unwrap(), before);
+        assert_eq!(pending(&writer.db, &writer.store).unwrap().unwrap().id().unwrap(), plan.id().unwrap());
+        assert_eq!(peer.sync().unwrap(), before);
+        compare(&writer.db, &peer.db);
+    }
+}
+
+#[test]
+fn workbook_publication_recovers_once_and_keeps_the_verified_rows() {
+    for fault in [Fault::BeforePointer, Fault::LostAck] {
+        let temp = tempfile::tempdir().unwrap();
+        let (_old, mut input, mut writer, _storage, mut peer) = ready(temp.path());
+        let before = writer.local().unwrap();
+        let plan = workbook_plan(&mut input, &writer);
+        writer.store.fault.set(fault);
+        assert!(writer.submit_with_mode(&plan, SubmitMode::ManualExcel).is_err());
+        let counts = writer.store.take_counts();
+        assert_eq!(counts.journal_commits, 1);
+        assert_eq!(counts.root_commits, usize::from(fault == Fault::LostAck));
+        assert!(counts.data_files_written > 0);
+        assert_eq!(counts.data_files_read, counts.data_files_written);
+        assert_eq!(counts.data_read, counts.data_written);
+        assert_eq!(writer.local().unwrap(), before);
+        if fault == Fault::BeforePointer {
+            assert_eq!(peer.sync().unwrap(), before);
+        }
+        let committed = writer.retry().unwrap();
+        assert_eq!(committed.number, before.number + 1);
+        assert_eq!(committed.operation, plan.id().unwrap());
+        assert_eq!(writer.store.take_counts().data_files_written, 0);
+        assert!(pending(&writer.db, &writer.store).unwrap().is_none());
+        assert_eq!(peer.sync().unwrap(), committed);
+        compare(&input.db, &writer.db);
+        compare(&input.db, &peer.db);
+        compare_index(&writer.db, &peer.db);
+        drop((peer, _storage));
+        let (_, mut reopened) = profile(temp.path(), "r", false);
+        assert_eq!(reopened.sync().unwrap(), committed);
+        assert_eq!(reopened.store.take_counts().data_read, 0);
+        compare(&input.db, &reopened.db);
+    }
+}
+
 #[test]
 fn records_fault_replay_lagged_reader_and_stale_writer() {
     let temp=tempfile::tempdir().unwrap();

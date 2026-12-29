@@ -27,15 +27,32 @@ function printList(labels){
  return labels.slice(0,limit).join(', ')+(rest>0?' и ещё '+rest:'');
 }
 
+// A missing selection needs a change in the common filters, not another read.
+class FilterChoice extends Error{
+ constructor(field,reason,steps){
+  super(reason);
+  this.field=field;
+  this.steps=steps;
+ }
+}
+function missingOrganizations(){
+ return new FilterChoice('orgs','Не выбрано ни одного подразделения',
+  'Для графика отметьте хотя бы одно подразделение. Нажмите «Применить» в списке, затем «Применить» в общих фильтрах.');
+}
+
 async function capture(scope,ranges,settings){
  const {source,type,revision,organizations}=scope;
- if(!organizations.length)throw Error('Выберите подразделения в общих фильтрах.');
+ if(!organizations.length)throw missingOrganizations();
  const step=source==='daily'?settings.step:type;
  const byWork=settings.kind==='works';
  const selected=byWork||settings.composition==='selected';
  const explicit=!scope.allNames&&scope.selectedKeys.length>0;
  if(selected&&!explicit&&!(scope.excludedGroupKeys?.length&&!byWork)){
-  throw Error('Отметьте работы или группы в общих фильтрах.');
+  const reason=scope.excludedGroupKeys?.length?'В фильтре «Работы» заданы только исключения':
+   scope.allNames?'Сейчас выбраны все работы':'Не выбрано ни одной работы или группы';
+  throw new FilterChoice('works',reason,byWork?
+   'Для графика отметьте хотя бы одну работу или группу. У каждой будет две линии — по одной за каждый период.':
+   'Для расчёта по отмеченным работам выберите хотя бы одну работу или группу. Линии покажут итоги по подразделениям.');
  }
  const keys=new Set(scope.selectedKeys);
  const filtered=A.topLevelWorkRows(scope.nameRows.filter(row=>keys.has(row.key)));
@@ -43,9 +60,11 @@ async function capture(scope,ranges,settings){
   selectedKeys:selected?filtered.map(row=>row.key):[],
   selectedNames:selected?filtered.map(row=>row.name):[],
   excludedGroupKeys:selected?[...(scope.excludedGroupKeys||[])]:[]};
- if(selected&&explicit&&!filtered.length)throw Error('Выбранные работы изменились. Примените фильтры повторно.');
+ if(selected&&explicit&&!filtered.length)throw new FilterChoice('works','Выбранных работ больше нет в списке',
+  'Откройте фильтр «Работы» и заново отметьте хотя бы одну работу или группу.');
  if(new Set(workScope.selectedNames).size!==workScope.selectedNames.length){
-  throw Error('Совпадают названия выбранных работ и групп. Уточните выбор в общих фильтрах.');
+  throw new FilterChoice('works','У выбранных работ или групп совпадают названия',
+   'В фильтре «Работы» оставьте по одной позиции с каждым названием.');
  }
  const selectedObjects=selected?filtered.map(row=>({key:row.key,label:A.itemLabel(row,true)})):[];
  const objects=byWork?selectedObjects:
@@ -187,7 +206,7 @@ async function load(snapshot,signal){
  return {snapshot,points,summaries};
 }
 
-let controls,host,result,notice,output,toggle,settings,chart,table,pointRows,trigger,retry,scopeLabel;
+let controls,host,result,notice,guide,output,toggle,settings,chart,table,pointRows,trigger,retry,scopeLabel;
 let kind,composition,metric,step,run=null,renderedScope=null;
 const button=(text,action)=>{
  const node=UI.el('button',text);
@@ -236,20 +255,49 @@ function clear(){
 }
 function clearOutput(){
  renderedScope=null;
- const focused=output.contains(document.activeElement);
+ const focused=output.contains(document.activeElement)||guide.contains(document.activeElement);
  window.sqlRowScroll?.reset(pointRows);
  chart.replaceChildren();pointRows.replaceChildren();result.replaceChildren();
  scopeLabel.textContent='';notice.textContent='';retry.hidden=true;
+ guide.hidden=true;guide.replaceChildren();
  output.hidden=true;output.inert=false;
  if(focused)toggle.focus();
+}
+function guideSelection(issue,scope){
+ const works=issue.field==='works',orgs=issue.field==='orgs';
+ const description=UI.el('div');
+ description.setAttribute('role','status');
+ description.append(UI.el('h3',issue.message),UI.el('p',issue.steps));
+ if(works)description.append(UI.el('p',scope.allNames?
+  'В списке нажмите «Снять выбор», отметьте нужные строки и нажмите «Готово». Затем в общих фильтрах нажмите «Применить».':
+  'Нажмите «Готово» в списке, затем «Применить» в общих фильтрах.'));
+ const actions=UI.el('div',null,'detail-empty-actions');
+ const choose=button(works?'Выбрать работы и группы':orgs?'Выбрать подразделения':'Открыть фильтры',()=>{
+  window.referenceFilters.openFilters();
+  if(works||orgs)UI.$(works?'referenceWorks':'referenceOrgs').click();
+ });
+ choose.className='button detail-primary';
+ actions.append(choose);
+ if(works&&scope.allNames&&!scope.excludedGroupKeys?.length){
+  const byOrg=button('Показать все работы по подразделениям',()=>{
+   // Only change the local series settings. Preserve the shared filters and dates.
+   const target=kind.group.querySelector('button[value="organizations"]');
+   composition.group.querySelector('select').value='all';
+   target.focus();
+   if(kind.value==='organizations')trigger();else target.click();
+  });
+  byOrg.className='button secondary';
+  actions.append(byOrg);
+ }
+ guide.replaceChildren(description,actions);guide.hidden=false;
 }
 function update(scope){
  if(!controls)return;
  controls.hidden=UI.$('comparisonMode').value!=='periods';
  settings.hidden=!active();host.hidden=!active();
+ composition.group.hidden=kind.value!=='organizations';
  if(!active()||!scope){clear();return;}
  step.group.hidden=scope.source!=='daily';
- composition.group.hidden=kind.value!=='organizations';
 }
 function mount(parent,settingsHost,onChange){
  trigger=onChange;
@@ -287,8 +335,9 @@ function mount(parent,settingsHost,onChange){
  }
  output.append(views,chart,table,result);show(false);
  notice=UI.el('p',null,'muted');notice.setAttribute('role','status');
+ guide=UI.el('section',null,'detail-empty period-dynamics-guide');guide.hidden=true;
  retry=button('Повторить загрузку',()=>trigger());retry.className='button secondary';retry.hidden=true;
- host.append(scopeLabel,notice,retry,output);parent.append(host);
+ host.append(scopeLabel,notice,guide,retry,output);parent.append(host);
 }
 function periodText(point){
  return point.start?rangeLabel(point.actualStart,point.end)+' · '+point.days+' дн.':'—';
@@ -372,7 +421,17 @@ function render(model,current){
 async function refresh(scope,ranges){
  update(scope);
  if(!active())return;
- if(!scope){notice.textContent='Выберите интервалы в общих фильтрах.';return;}
+ if(!UI.snapshot||UI.snapshot.reports===0){clear();return;}
+ if(!scope){
+  // The overview cannot publish a scope with zero departments. Read the applied
+  // filters only for this hint, never for calculations or a pending draft.
+  const applied=window.referenceFilters?.readyScope;
+  if(!applied)return;
+  guideSelection(!applied.organizations.length?missingOrganizations():
+   new FilterChoice('dates','Проверьте периоды сравнения',
+    'Для графика нужны период анализа и базовый период. Проверьте даты в общих фильтрах и нажмите «Применить».'));
+  return;
+ }
  if(!A.sameDataContext(renderedScope,scope))clear();
  else run?.abort();
  const control=new AbortController();run=control;
@@ -408,8 +467,12 @@ async function refresh(scope,ranges){
  }catch(error){
   if(current()){
    clearOutput();
-   notice.textContent='Не удалось построить сравнение. '+(window.analizUserError?.(error)||error.message||String(error));
-   retry.hidden=false;control.abort();
+   if(error instanceof FilterChoice)guideSelection(error,scope);
+   else{
+    notice.textContent='Не удалось построить сравнение. '+(window.analizUserError?.(error)||error.message||String(error));
+    retry.hidden=false;
+   }
+   control.abort();
   }
  }finally{if(run===control){host.setAttribute('aria-busy','false');window.referenceDetail?.comparisonPending?.(false);}}
 }

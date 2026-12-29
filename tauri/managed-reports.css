@@ -7,11 +7,8 @@
 #refRoot #reportChoices:has(#managedViews:not([hidden])) {overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 #refRoot #reportChoices:has(#managedViews:not([hidden])) #reportPresets {max-height:none;overflow:visible}
 #refRoot #managedViews {border-top:1px solid var(--border);margin-top:4px;padding-top:4px}
-#refRoot #managedViews .md-variants button {padding-inline-start:25px;position:relative}
-#refRoot #managedViews [data-view-id]::after {content:'＋';float:right}
-#refRoot #managedViews [aria-expanded=true]::after {content:'−'}
-#refRoot #managedViews :is(.md-parent,[aria-current]) {font-weight:650;color:var(--accent)}
-#refRoot #managedViews [aria-current]::before {content:'✓';position:absolute;left:6px}
+#refRoot #reportPicker #managedViews .btn {border-color:transparent;min-height:var(--figma-control-height,36px)}
+#refRoot #managedViews .md-parent {color:var(--accent)}
 #refRoot #managedViews #mdOpen {background:var(--workspace-tint,var(--surface));font-weight:600;margin-top:4px}
 #refRoot #managedViews .md-note {overflow-wrap:anywhere;line-height:1.45}
 #refRoot :is(#reportDesigner,#managedSummary) {
@@ -137,7 +134,7 @@
 }
 @media(forced-colors:active) {
   #refRoot #mdChart .md-bar {forced-color-adjust:none;background:Highlight}
-  #refRoot #managedViews [aria-current] {border-color:Highlight}
+  #refRoot #reportPicker #managedViews .btn[aria-current] {border-color:Highlight}
   #refRoot :is(#reportDesigner,#managedSummary) :focus-visible {outline-color:Highlight}
 }
 @media print {#refRoot :is(#reportDesigner,#managedSummary) {display:none!important}}

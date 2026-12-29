@@ -459,7 +459,7 @@ def excel_input(native, *, picker):
             raise ctypes.WinError(ctypes.get_last_error())
 
 
-def import_titles(book, expected_book, exe, app_hash, shared, before, action):
+def import_titles(book, expected_book, exe, app_hash, shared, before, action, *, published_bridge=False):
     assert action in ("reject", "cancel", "save") and digest(book) == expected_book
     (local,) = shared[0].parent.glob("shared-cache/*/local-parts-v9/reports.sqlite3")
     with desktop(exe, app_hash) as pid:
@@ -475,7 +475,30 @@ def import_titles(book, expected_book, exe, app_hash, shared, before, action):
         print(f"Ordinary Preview: daily review, source A ({action})", flush=True)
         if action == "reject":
             controls(pid, "Test-PreviewRejectedTitle")
+        elif not published_bridge:
+            controls(pid, "Invoke-PreviewButton 'Сохранить в общую базу'")
+            compatibility = (
+                "Test-PreviewImportDialog 'Совместимость общей базы' "
+                "'После записи Preview 13 и более ранние версии могут не открыть общую базу.' "
+                "'Все компьютеры обновлены'"
+            )
+            controls(pid, compatibility)
+            assert verify_shared(shared, True) == before, "Write before compatibility consent"
+            if action == "cancel":
+                controls(pid, compatibility + " 'cancel'")
+                controls(pid, "$null = Find-PreviewControl 'Сохранение отменено' ''")
+            else:
+                controls(pid, compatibility + " 'accept'")
+                save = (
+                    "Test-PreviewImportDialog 'Подтверждение импорта' "
+                    "'Повторно проверить Excel и сохранить 4 отчёта' 'Проверить и сохранить'"
+                )
+                controls(pid, save)
+                assert verify_shared(shared, True) == before, "Write before final confirmation"
+                controls(pid, save + " 'accept'")
+                controls(pid, "$null = Find-PreviewControl 'Отчёты сохранены' ''")
         else:
+            # The already-published Preview 15 still uses Windows task dialogs.
             controls(pid, "Invoke-PreviewButton 'Сохранить в общую базу'")
             prompt = "После записи Preview 13 и более ранние версии могут не открыть общую базу."
             hwnd, owner = native.find_dialog(prompt)
@@ -669,13 +692,14 @@ def upgrade(root, db, revision, exe, dest, version, channel, slash_base, previou
     print("Ordinary desktop migrated A/B once, original + backup + 160/60 verified", flush=True)
     if not channel:
         repeat_installed(exe, version, shared, first)
-    import_titles(book, book_hash, exe, installed, shared, first, "cancel")
+    published_bridge = channel and version == BRIDGE
+    import_titles(book, book_hash, exe, installed, shared, first, "cancel", published_bridge=published_bridge)
     close(launch(exe, version))
     assert verify_shared(shared, True) == first
     if not channel:
         exchange = root / "analiz-upgrade-fixture"
         frozen = reserve_desktop_fixture(exchange, shared, first.head)
-    committed = import_titles(book, book_hash, exe, installed, shared, first, "save")
+    committed = import_titles(book, book_hash, exe, installed, shared, first, "save", published_bridge=published_bridge)
     close(launch(exe, version))
     assert verify_shared(shared, True, imported=True) == committed
     check_published_rows(exe, version, shared, committed)

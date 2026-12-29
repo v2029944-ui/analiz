@@ -661,7 +661,7 @@
  color:var(--accent);
  margin-block-start:auto;
 }
-#refNative #reportPeriods .calendar-year-status:empty {display:none}
+#refNative #reportPeriods .calendar-year-status {min-height:1lh}
 @media (max-width:740px) {
  #refNative #reportPeriods .calendar-year-status {grid-column:1/-1}
 }

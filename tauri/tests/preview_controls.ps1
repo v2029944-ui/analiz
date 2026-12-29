@@ -46,6 +46,35 @@ function Invoke-PreviewButton([string]$Name) {
     }
 }
 
+function Test-PreviewImportDialog([string]$Title, [string]$Text, [string]$Action, [string]$Choice = '') {
+    # Locate only the active dialog in this installed test client's WebView.
+    $submit = Find-PreviewControl $Action 'Button' -Ready
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $dialog = $walker.GetParent($submit)
+    while ($dialog -and $dialog.Current.Name -cne $Title) {
+        if ($dialog.Current.ControlType -in @([System.Windows.Automation.ControlType]::Document,
+                                            [System.Windows.Automation.ControlType]::Window)) { break }
+        $dialog = $walker.GetParent($dialog)
+    }
+    if (!$dialog -or $dialog.Current.Name -cne $Title -or $submit.Current.IsOffscreen) {
+        throw "Expected a visible Excel confirmation: $Title"
+    }
+    $nodes = $dialog.FindAll($scope, [System.Windows.Automation.Condition]::TrueCondition)
+    $content = ($nodes | ForEach-Object { $_.Current.Name }) -join ' '
+    if (!$content.Contains($Text)) { throw "Expected Excel confirmation text: $Text" }
+    $cancel = @($nodes | Where-Object {
+        $_.Current.Name -ceq 'Отмена' -and $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button
+    })
+    if ($cancel.Count -ne 1 -or !$cancel[0].Current.IsEnabled -or $cancel[0].Current.IsOffscreen) {
+        throw 'Missing Excel cancellation control'
+    }
+    if (!$Choice) { return }
+    if ($Choice -eq 'cancel') { $button = $cancel[0] }
+    elseif ($Choice -eq 'accept') { $button = $submit }
+    else { throw 'Unknown confirmation choice' }
+    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
 function Test-PreviewRejectedTitle {
     $end = (Get-Date).AddSeconds(60)
     $text = [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)

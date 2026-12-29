@@ -115,24 +115,43 @@ def _check_csv(page, root, scope):
     assert default.read_bytes() == legacy.read_bytes() == _legacy_bytes(rows)
 
 
+def check_csv_preview(page, *, both, known="5,00", paired="10,00"):
+    explanation = page.locator("#summaryCsvExplanation")
+    expect(explanation).to_be_visible()
+    expect(explanation).to_contain_text("Только для следующего CSV")
+    expect(explanation).to_contain_text("Сводка не изменится")
+    footer = "Среднее в строке «Итого» — "
+    rows = [footer + known + " " + KNOWN]
+    if both:
+        rows = [
+            footer + paired + " По строкам с суммой и количеством",
+            "Отдельная строка — " + known + " " + KNOWN,
+        ]
+    expect(explanation.locator(".csv-average")).to_have_text(rows)
+
+
 def _check_keyboard(page):
     button = page.locator("#s1 .data-card .card-heading button")
     choice = page.locator("#summaryPairedCsv")
-    explanation = page.locator("#summaryCsvExplanation")
+    expect(choice).to_have_accessible_name("Добавить второй расчёт среднего")
+    table = page.locator("#s1 .data-card table")
+    original = table.inner_text()
     expect(button).to_be_enabled()
     expect(choice).not_to_be_checked()
-    expect(explanation).to_contain_text("прежний CSV")
+    check_csv_preview(page, both=False)
     button.press("Tab")
     expect(choice).to_be_focused()
     choice.press("Space")
     expect(choice).to_be_checked()
-    expect(explanation).to_contain_text("Два средних для одной выгрузки")
+    check_csv_preview(page, both=True)
+    expect(choice).to_be_focused()
+    assert table.inner_text() == original
     choice.press("Shift+Tab")
     expect(button).to_be_focused()
     button.press("Tab")
     choice.press("Space")
     expect(choice).not_to_be_checked()
-    expect(explanation).to_contain_text("прежний CSV")
+    check_csv_preview(page, both=False)
     # Sorting replaces the header nodes. Focus must follow the same column.
     sort = page.locator("#summaryResults .division-sort:visible").first
     sort.press("Enter")

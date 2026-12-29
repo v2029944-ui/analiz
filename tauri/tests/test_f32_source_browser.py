@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+from parts_import_dialog import answer_parts_import
 
 root = Path(__file__).resolve().parents[2]
 
@@ -235,8 +236,8 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     page.locator("#saveImport").click()
     expect(page.locator("#replaceExisting")).to_be_focused()
     page.locator("#replaceExisting").check()
-    page.evaluate("partsFixture.confirm=false")
     page.locator("#saveImport").click()
+    answer_parts_import(page, accept=False)
     expect(page.locator("#unifiedImportStatus")).to_have_text("Сохранение отменено.")
     assert not page.evaluate(
         "partsFixture.calls.some(([name])=>name==='native_parts_import_apply')"
@@ -244,8 +245,8 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     expect(page.locator("#importReviewHeading")).to_be_focused()
     expect(page.locator("#f32ImportOtherSource")).not_to_be_checked()
     page.locator("#f32ImportOtherSource").check()
-    page.evaluate("partsFixture.confirm=true")
     page.locator("#saveImport").click()
+    answer_parts_import(page, accept=True)
     page.wait_for_function(
         "partsFixture.calls.some(([name])=>name==='native_parts_import_apply')"
     )
@@ -320,20 +321,16 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     save.click()
     expect(page.locator("#unifiedImportStatus")).to_have_text("Сохранение отменено.")
     assert page.evaluate("partsFixture.backupPickers") == 1
-    page.evaluate(
-        "partsFixture.backupDestination='/fixture/before.sqlite3';partsFixture.confirm=false"
-    )
+    page.evaluate("partsFixture.backupDestination='/fixture/before.sqlite3'")
     save.click()
+    confirmation = answer_parts_import(page, accept=False)
     expect(page.locator("#unifiedImportStatus")).to_have_text("Сохранение отменено.")
-    assert "записана и проверена копия /fixture/before.sqlite3" in page.evaluate(
-        "partsFixture.confirmText"
-    )
+    assert "записана и проверена копия /fixture/before.sqlite3" in confirmation
 
     page.get_by_role("radio", name="Без копии", exact=False).check()
-    page.evaluate("partsFixture.confirm=false")
     save.click()
+    confirmation = answer_parts_import(page, accept=False)
     expect(page.locator("#unifiedImportStatus")).to_have_text("Сохранение отменено.")
-    confirmation = page.evaluate("partsFixture.confirmText")
     assert "Восстановление прежнего отчёта не гарантировано." in confirmation
     assert (
         "прежний итог — (известная сумма: 160,00, данные неполные), "
@@ -346,8 +343,8 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
         )
         == 1
     )
-    page.evaluate("partsFixture.confirm=true")
     save.click()
+    answer_parts_import(page, accept=True)
     page.wait_for_function(
         "partsFixture.calls.filter(([name])=>name==='native_parts_import_apply').length===2"
     )
@@ -442,7 +439,9 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     retry_page.locator("#f32ImportOtherSource").check()
     write = retry_page.locator("#saveImport")
     write.click()
+    answer_parts_import(retry_page, accept=True)
     write.dispatch_event("click")
+    expect(write).to_have_text("Сохраняем отчёты…")
     expect(activity).to_contain_text("Импортируем отчёты Excel")
     expect(activity).to_be_in_viewport()
     expect(inline).to_have_count(0)
@@ -484,21 +483,18 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
         local.get_by_role("heading", name="Замена отчёта без источника за 06.01.2024")
     ).to_be_visible()
     local.get_by_role("radio", name="Без копии", exact=False).check()
-    local.evaluate("partsFixture.confirm=false")
     local.locator("#saveImport").click()
+    confirmation = answer_parts_import(local, accept=False)
     expect(local.locator("#unifiedImportStatus")).to_have_text("Сохранение отменено.")
-    assert "в личную базу" in local.evaluate("partsFixture.confirmText")
-    assert "Восстановление прежнего отчёта не гарантировано." in local.evaluate(
-        "partsFixture.confirmText"
-    )
+    assert "в личную базу" in confirmation
+    assert "Восстановление прежнего отчёта не гарантировано." in confirmation
     assert not local.evaluate(
         "partsFixture.calls.some(([cmd])=>cmd==='native_parts_import_apply')"
     )
     local.get_by_role("radio", name="С проверенной копией").check()
-    local.evaluate(
-        "partsFixture.backupDestination='/fixture/before.sqlite3';partsFixture.confirm=true"
-    )
+    local.evaluate("partsFixture.backupDestination='/fixture/before.sqlite3'")
     local.locator("#saveImport").click()
+    answer_parts_import(local, accept=True)
     local.wait_for_function(
         "partsFixture.calls.some(([cmd])=>cmd==='native_parts_import_apply')"
     )
