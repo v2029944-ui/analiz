@@ -799,6 +799,13 @@ test('summary uses all known amounts and counts only in the overall average',asy
   current.available_total={amount,count,average:null,summary_average:amount===0?0:null};
   await f.window.referenceResults.refresh(f.scope);
   assert.equal(card.querySelector('.metric-value').textContent,text);
+  const note=f.s1.querySelector('#summaryCsvExplanation'),check=f.s1.querySelector('#summaryPairedCsv');
+  const csvValue=text==='—'?'пустая ячейка':text;
+  assert.equal(note.querySelector('.csv-average strong').textContent,'Среднее в строке «Итого» — '+csvValue);
+  check.checked=true;await check.fire('change');
+  assert.deepEqual(note.querySelectorAll('.csv-average strong').map(item=>item.textContent),
+   ['Среднее в строке «Итого» — пустая ячейка','Отдельная строка — '+csvValue]);
+  assert.doesNotMatch(note.textContent,/NaN|Infinity|совпадают/);
   if(text==='—')assert.equal(f.s1.querySelector('tfoot tr').children[4].textContent,'—');
  }
  assert.equal(f.s1.querySelector('tbody tr').children[3].textContent,'—');
@@ -826,6 +833,17 @@ test('summary card separates the paired change from all known values for unequal
    assert.ok(change.textContent.includes('▲')&&change.textContent.includes('+'+percent+',0%'));
   }
   assert.equal(f.s1.querySelector('tbody tr').children[4].textContent,paired+',00');
+  const note=f.s1.querySelector('#summaryCsvExplanation'),check=f.s1.querySelector('#summaryPairedCsv');
+  const rows=()=>note.querySelectorAll('.csv-average').map(item=>item.textContent);
+  assert.equal(check.checked,false);
+  assert.deepEqual(rows(),['Среднее в строке «Итого» — '+known+',00 Известная сумма / всё количество']);
+  const table=f.s1.querySelector('table').textContent;
+  check.checked=true;await check.fire('change');
+  assert.deepEqual(rows(),['Среднее в строке «Итого» — '+paired+',00 По строкам с суммой и количеством',
+   'Отдельная строка — '+known+',00 Известная сумма / всё количество']);
+  assert.doesNotMatch(note.textContent,/совпадают/);
+  assert.equal(f.s1.querySelector('table').textContent,table);
+  assert.equal(f.exports.length,0);
  }
 });
 
@@ -971,8 +989,14 @@ test('summary CSV paired averages require an explicit selection for each save',a
   option.checked=true;f.api.chooseCsvPath=async()=>null;await save.click();
   assert.equal(f.exports.length,3);assert.equal(option.checked,false);
   const pending=deferred();f.api.chooseCsvPath=()=>pending.promise;
-  option.checked=true;const saving=save.click();
-  await results.refresh(null);pending.resolve('stale.csv');await saving;
+  option.checked=true;await option.fire('change');const saving=save.click();
+  const note=f.s1.querySelector('#summaryCsvExplanation');
+  assert.ok(option.disabled&&option.checked);
+  assert.match(note.textContent,/Отдельная строка/);
+  await results.refresh(null);
+  assert.ok(note.hidden&&!option.checked);
+  assert.equal(note.textContent,'');
+  pending.resolve('stale.csv');await saving;
   assert.equal(f.exports.length,3);assert.equal(option.disabled,true);
  }
 });
@@ -1005,21 +1029,45 @@ test('summary CSV explains each one-time choice and resets it on picker and writ
  const save=f.s1.querySelector('.data-card button'),check=f.s1.querySelector('#summaryPairedCsv');
  const note=f.s1.querySelector('#summaryCsvExplanation');
  for(const node of [save,check])assert.equal(node.getAttribute('aria-describedby'),note.id);
- assert.equal(note.hidden,false);assert.match(note.textContent,/прежний CSV.*пары.*всё количество.*одну выгрузку/);
+ assert.equal(note.getAttribute('aria-live'),'polite');assert.equal(note.getAttribute('aria-atomic'),'true');
+ assert.equal(note.hidden,false);assert.match(note.textContent,/Только для следующего CSV.*Сводка не изменится.*Итого» — 10,00.*всё количество/);
+ const initial=note.textContent;
  const names=[];
  for(const fail of ['picker','write']){
   check.checked=true;await check.fire('change');
-  assert.match(note.textContent,/Два средних.*одной выгрузки.*строках и итоге.*отдельно/);
+  assert.match(note.textContent,/Оба значения совпадают.*Итого» — 10,00.*с суммой и количеством.*Отдельная строка — 10,00.*всё количество/);
   f.api.chooseCsvPath=async name=>{assert.equal(check.disabled,true);names.push(name);if(fail==='picker')throw Error('picker');return name;};
   f.api.referenceSummaryCsv=async()=>{throw Error('write');};
   await save.click();
   assert.equal(check.checked,false);assert.equal(check.disabled,false);
-  assert.match(note.textContent,/прежний CSV/);
+  assert.equal(note.textContent,initial);
   f.api.chooseCsvPath=async name=>{names.push(name);return null;};
   await save.click();
  }
  assert.deepEqual(names.map(n=>n.includes('paired')),[true,false,true,false]);
  await results.refresh(null);assert.equal(note.hidden,true);
+});
+
+test('CSV preview distinguishes rounding, hides stale numbers and follows table visibility',async()=>{
+ const f=fixture(),results=f.window.referenceResults;
+ const current={...f.full,available_total:{count:4,amount:40,average:10.001,summary_average:10,partial_average_quantity:2}};
+ f.api.nativeAnalysisCompare=async()=>({summary:{before:f.full,after:current},divisions:[],top_count:[],top_amount:[]});
+ results.init();await results.refresh(f.scope);
+ const check=f.s1.querySelector('#summaryPairedCsv'),note=f.s1.querySelector('#summaryCsvExplanation');
+ check.checked=true;await check.fire('change');
+ assert.match(note.textContent,/После округления значения совпадают/);
+ assert.doesNotMatch(note.textContent,/Оба значения совпадают/);
+ const loading=deferred(),read=f.api.nativeAnalysisCompare;
+ f.api.nativeAnalysisCompare=()=>loading.promise;
+ const refresh=results.refresh(f.scope);
+ assert.equal(check.checked,false);assert.equal(check.disabled,true);
+ assert.equal(note.textContent,'');assert.equal(note.hidden,true);
+ loading.reject(Error('failed'));await refresh;
+ assert.equal(note.hidden,true);assert.equal(check.disabled,true);
+ f.api.nativeAnalysisCompare=read;
+ f.window.reportPicker={active:{blocks:[{id:'table',visible:false}]}};
+ await results.refresh(f.scope);
+ assert.ok(check.parentElement.hidden&&note.hidden&&f.s1.querySelector('.data-card button').hidden);
 });
 
 test('metric-only changes use the successful display snapshot, including selected work, but not other workspaces or stale data',async()=>{

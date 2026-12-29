@@ -486,6 +486,24 @@ def _check_k20_csv_choice(page):
     # are checked separately by the installed client's real Rust writer.
     button = page.locator("#s1 .data-card .card-heading button")
     choice = page.locator("#summaryPairedCsv")
+    label = page.locator("#s1 label:has(#summaryPairedCsv)")
+    page.set_viewport_size({"width": 720, "height": 640})
+    label.evaluate("el => el.scrollIntoView({block:'end', behavior:'instant'})")
+    label.click()
+    expect(choice).to_be_checked()
+    preview_k20.check_csv_preview(page, both=True)
+    expect(choice).to_be_focused()
+    expect(choice).to_be_in_viewport(ratio=1)
+    expect(page.locator("#summaryCsvExplanation")).to_be_in_viewport(ratio=1)
+    rows = page.locator("#summaryCsvExplanation .csv-average").evaluate_all(
+        "items => items.map(item => item.getBoundingClientRect().toJSON())"
+    )
+    assert len(rows) == 2 and rows[0]["right"] < rows[1]["left"], rows
+    label.click()
+    expect(choice).not_to_be_checked()
+    preview_k20.check_csv_preview(page, both=False)
+    assert not page.evaluate("dailyFixture.saves.length")
+    page.set_viewport_size({"width": 1320, "height": 900})
     button.press("Tab")
     expect(choice).to_be_focused()
     choice.press("Space")
@@ -501,7 +519,7 @@ def _check_k20_csv_choice(page):
         expect(button).to_be_enabled()
         expect(button).to_be_focused()
         expect(choice).not_to_be_checked()
-        expect(page.locator("#summaryCsvExplanation")).to_contain_text("прежний CSV")
+        preview_k20.check_csv_preview(page, both=False)
     choices = page.evaluate("""() => dailyFixture.calls
         .filter(c => c.name === 'native_daily_summary_csv')
         .map(({args}) => [args.pairedAverages ?? null, args.request.scope.current.from])""")
@@ -532,18 +550,20 @@ def _check_summary_exports(page, metric):
     assert RENAMED in page.evaluate("dailyFixture.prints.at(-1).text")
     _check_summary_print_date(page)
     choice = page.locator("#summaryPairedCsv")
-    explanation = page.locator("#summaryCsvExplanation")
-    expect(explanation).to_contain_text("прежний CSV")
+    preview_k20.check_csv_preview(page, both=False, known="30,00")
     summary_csv.focus()
     summary_csv.press("Tab")
     expect(choice).to_be_focused()
     choice.press("Space")
-    expect(explanation).to_contain_text("Два средних для одной выгрузки")
+    preview_k20.check_csv_preview(page, both=True, known="30,00", paired="60,00")
     choice.press("Shift+Tab")
     expect(summary_csv).to_be_focused()
     page.evaluate("dailyFixture.holdPicker=true")
     summary_csv.press("Enter")
     page.wait_for_function("dailyFixture.picker!==null")
+    expect(choice).to_be_disabled()
+    expect(choice).to_be_checked()
+    preview_k20.check_csv_preview(page, both=True, known="30,00", paired="60,00")
     page.evaluate("dailyFixture.revision++; unifiedUI.refreshWorkspace()")
     page.wait_for_function(
         "referenceFilters.scope.revision===8 && document.querySelector('#s1 .metric-value').textContent==='60,00'"
@@ -552,7 +572,7 @@ def _check_summary_exports(page, metric):
     expect(summary_csv).to_be_enabled()
     expect(summary_csv).to_be_focused()
     expect(choice).not_to_be_checked()
-    expect(explanation).to_contain_text("прежний CSV")
+    preview_k20.check_csv_preview(page, both=False, known="30,00")
     assert (
         page.evaluate(
             "dailyFixture.calls.filter(c=>c.name==='native_daily_summary_csv').length"
@@ -561,10 +581,14 @@ def _check_summary_exports(page, metric):
     )
     saves = page.evaluate("dailyFixture.saves.length")
     page.evaluate("dailyFixture.cancelPicker=true")
+    choice.check()
+    preview_k20.check_csv_preview(page, both=True, known="30,00", paired="60,00")
     summary_csv.click()
     page.wait_for_function("n=>dailyFixture.saves.length===n+1", arg=saves)
     expect(summary_csv).to_be_enabled()
     expect(summary_csv).to_be_focused()
+    expect(choice).not_to_be_checked()
+    preview_k20.check_csv_preview(page, both=False, known="30,00")
     assert (
         page.evaluate(
             "dailyFixture.calls.filter(c=>c.name==='native_daily_summary_csv').length"

@@ -363,10 +363,11 @@
   function init() {
     const root = byId('refRoot'), tools = byId('toolsPage');
     window.sqlRowScroll.observeTables(root);
-    // A short tab, or an empty calendar while its SQL request is pending,
-    // otherwise shortens the document and clamps the user's scroll position.
+    // Keep enough page height for the current scroll position when a tab,
+    // comparison view or calendar temporarily hides the previous result.
     tools.addEventListener('click', event => {
-      if (!event.target.closest('.tool-tabs button, #unifiedUploadNav button, #calendarPrev, #calendarNext, #referenceReportYear, #reportCalendar button, #calendarDetails button')) return;
+      if (!event.target.closest('.tool-tabs button, #comparison .detail-settings .period-dynamics-switch button, ' +
+        '#unifiedUploadNav button, #calendarPrev, #calendarNext, #referenceReportYear, #reportCalendar button, #calendarDetails button')) return;
       const rect = tools.getBoundingClientRect();
       const scale = rect.height / tools.offsetHeight;
       if (scale > 0) tools.style.minBlockSize = Math.ceil(Math.max(0, innerHeight - rect.top) / scale) + 'px';

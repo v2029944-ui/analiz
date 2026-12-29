@@ -14,7 +14,7 @@ thread_local! {
 }
 
 #[cfg(test)]
-pub(super) fn interrupt(point: &'static str) {
+pub(in crate::storage) fn interrupt(point: &'static str) {
     BREAK.set(point);
 }
 
@@ -38,6 +38,7 @@ const SEAL: &str = "activation";
 const BACKUP: &str = "preview8-original.snapshot";
 const DATA: &str = "store";
 const CACHE: &str = "local-parts-v9";
+pub(in crate::storage) const EMPTY_BOUND_FOLDER: &str = "Общая папка пуста. Если вы очистили её намеренно, нажмите «Выбрать другую общую папку», выберите эту же папку и подтвердите сброс привязки. Если файлы пропали случайно, восстановите их из резервной копии.";
 pub(in crate::storage) const LABEL_ERROR: &str = "Не удалось открыть общую базу А/Б. Проверьте формат названий и данных источников. Не удаляйте исходную базу и копии. После проверки названий повторите подключение.";
 pub(in crate::storage) const LEGACY_READER_ERROR: &str = "Автоматический переход общей базы приостановлен. Старые версии могут не прочитать названия работ в отчётах или справочнике. Исходная база сохранена. Согласуйте переход всех компьютеров на совместимую версию.";
 const RECOVER: &str = "Переход общей базы А/Б не подтверждён. Проверьте связь, права на папку и свободное место. Закройте старые клиенты и повторите подключение. Не удаляйте оригинал, резервную копию или файлы перехода.";
@@ -223,7 +224,7 @@ fn seed(stage: &Path, cache: &Path, db: Connection, old: u64,
     )?
         .ok_or("не удалось сформировать начальное поколение")?;
     progress(StartupPhase::Publish);
-    let initial = client.submit_with_progress(&plan, Some(&counter(progress, StartupPhase::SavedParts)))?;
+    let initial = client.submit_with_mode(&plan, SubmitMode::Startup(&counter(progress, StartupPhase::SavedParts)))?;
     check(initial.number == 2 && initial.root.is_some(), "неполное начальное поколение")?;
     progress(StartupPhase::Verify);
     let fresh = tempfile::tempdir_in(cache).map_err(err)?;
@@ -250,14 +251,80 @@ fn empty(cache: &Path) -> Result<(TempDir, Connection)> {
     Ok((temp, db))
 }
 
-fn transition(folder: &Path, cache: &Path, create: bool,
+fn check_empty_target(folder: &Path, stage: Option<&Path>) -> Result<()> {
+    for item in fs::read_dir(folder).map_err(err)? {
+        let entry = item.map_err(err)?;
+        check(entry.file_name() == ".analiz-publication.lock"
+            || stage.is_some_and(|ours| entry.path() == ours),
+            "Папка изменилась. Для создания базы выберите пустую папку.")?;
+    }
+    Ok(())
+}
+
+// A local receipt bridges the one-way activation rename and the later
+// workspace save. It authorizes neither an automatic reset nor another share.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Recreation {
+    previous: String,
+    lock_created: Option<std::time::SystemTime>,
+    initial: Option<Hash>,
+}
+
+impl Recreation {
+    const FILE: &'static str = "recreate-v9.pending";
+
+    fn save(&self, cache: &Path) -> Result<()> {
+        let mut file = NamedTempFile::new_in(cache).map_err(err)?;
+        file.write_all(&seal(b'R', self)?).map_err(err)?;
+        file.as_file().sync_all().map_err(err)?;
+        files::publish_file(file, &cache.join(Self::FILE))?;
+        files::sync_directory(cache)
+    }
+
+    fn read(cache: &Path) -> Option<Self> {
+        if directory(cache).ok()?.as_path() != cache { return None; }
+        unseal(b'R', &bytes(&cache.join(Self::FILE)).ok()?).ok()
+    }
+
+    fn owns_lock(&self, metadata: &fs::Metadata, pin: Option<&str>) -> bool {
+        metadata.len() == 0 && self.lock_created.is_some()
+            && metadata.created().ok() == self.lock_created
+            && pin.is_none_or(|old| old == self.previous)
+    }
+}
+
+// The lock is never removed. Only this profile's interrupted operation may
+// reuse it, after another native prompt and a full recheck under the lock.
+pub(in crate::storage) fn creation_target(folder: &Path, cache: &Path, pin: Option<&str>) -> Result<bool> {
+    let mut items = fs::read_dir(folder).map_err(err)?;
+    let Some(first) = items.next() else { return Ok(true); };
+    if first.map_err(err)?.file_name() != ".analiz-publication.lock" || items.next().is_some() {
+        return Ok(false);
+    }
+    let Some(receipt) = Recreation::read(cache) else { return Ok(false); };
+    let guard = read_guard(folder)?;
+    let metadata = guard.metadata().map_err(err)?;
+    Ok(receipt.owns_lock(&metadata, pin))
+}
+
+pub(in crate::storage) fn resumed_pin(folder: &Path, cache: &Path, previous: &str) -> Option<String> {
+    let receipt = Recreation::read(cache)?;
+    if receipt.previous != previous { return None; }
+    let initial = receipt.initial.filter(|id| valid_hash(id))?;
+    let pin = format!("p9:{initial}");
+    // A freshly seeded A/B share starts at generation 2. Verify the exact
+    // commit and its ancestry again when mounting, never just its generation.
+    current(folder, 2, &pin).ok()?;
+    Some(pin)
+}
+
+fn transition(folder: &Path, cache: &Path, create: bool, recreation: Option<Recreation>,
               progress: Progress<'_>, before: impl FnOnce() -> Result<()>) -> Result<()> {
     let (old, parts) = head_with_format(folder)?;
     if create {
         check(old == 0 && !parts, "выберите пустую папку")?;
-        for item in fs::read_dir(folder).map_err(err)? {
-            check(item.map_err(err)?.file_name() == ".analiz-publication.lock", "выберите пустую папку")?;
-        }
+        check_empty_target(folder, None)?;
     } else {
         check(parts && old >= 2, "для перехода нужна проверенная общая база А/Б")?;
         before()?;
@@ -295,6 +362,13 @@ fn transition(folder: &Path, cache: &Path, create: bool,
     #[cfg(test)]
     stop("ready")?;
     progress(StartupPhase::Activate);
+    if let Some(mut receipt) = recreation {
+        receipt.initial = Some(binding.initial.id()?);
+        receipt.save(cache)?;
+    }
+    if create {
+        check_empty_target(folder, Some(&staged))?;
+    }
     move_once(&staged, &folder.join(ENTRY))?;
     // No cleanup after an uncertain rename, especially no fallback to old.
     let _ = stage.keep();
@@ -422,8 +496,18 @@ pub(super) fn lock_existing(folder: &Path, mut sleep: impl FnMut(std::time::Dura
     }
 }
 
+fn bound_guard(folder: &Path) -> Result<File> {
+    read_guard(folder).map_err(|error| {
+        if fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none()) {
+            EMPTY_BOUND_FOLDER.to_owned()
+        } else {
+            error
+        }
+    })
+}
+
 pub(in crate::storage) fn current(folder: &Path, previous: u64, digest: &str) -> Result<u64> {
-    let _guard = read_guard(folder)?;
+    let _guard = bound_guard(folder)?;
     let active = Open::load(folder, previous, Some(digest))?;
     active.binding.number(&active.tip)
 }
@@ -432,7 +516,7 @@ pub(in crate::storage) fn current(folder: &Path, previous: u64, digest: &str) ->
 pub(in crate::storage) fn current_for_checkout(
     folder: &Path, previous: u64, digest: &str, checkout: &Checkout,
 ) -> Result<(u64, bool)> {
-    let _guard = read_guard(folder)?;
+    let _guard = bound_guard(folder)?;
     let (active, binding) = Open::with_report_binding(folder, previous, Some(digest))?;
     let replaced = !checkout.storage.matches_report_binding(binding);
     Ok((active.binding.number(&active.tip)?, replaced))
@@ -441,6 +525,50 @@ pub(in crate::storage) fn current_for_checkout(
 fn profile(cache: &Path) -> u64 {
     let digest = Sha256::digest(cache.as_os_str().as_encoded_bytes());
     u64::from_le_bytes(digest[..8].try_into().unwrap()).max(1)
+}
+
+pub(in crate::storage) enum OpenMode<'a> {
+    Connect,
+    Create,
+    Recreate(&'a str),
+    Resume(&'a str),
+}
+
+pub(in crate::storage) fn has_local_copy(cache: &Path) -> Result<bool> {
+    match fs::symlink_metadata(cache.join(CACHE)) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(err(e)),
+    }
+}
+
+// There is no server when the user has emptied the share. Check the original
+// private journal without migrating, repairing or creating a database.
+pub(in crate::storage) fn check_recreation(folder: &Path, cache: &Path, pin: &str) -> Result<()> {
+    use rusqlite::OpenFlags;
+    check(directory(cache)? == cache, "Путь локальной копии изменился.")?;
+    separate(folder, cache)?;
+    crate::storage::check_local_cache(cache)?;
+    let local = fixed_dir(cache, CACHE)?;
+    let path = Storage::new(local)?.db_path();
+    let _file = open_verified_file(&path, true)?;
+    let db = Connection::open_with_flags(&path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW).map_err(err)?;
+    let tx = db.unchecked_transaction().map_err(err)?;
+    let (clean, raw): (bool, Vec<u8>) = tx.query_row(
+        "SELECT pending IS NULL, marker FROM state WHERE singleton=1 AND length(marker)<=?1",
+        [LIMIT], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).map_err(err)?;
+    check(clean, "Есть неподтверждённая запись. Сброс привязки запрещён.")?;
+    // Store::marker_role for the desktop record format. There is deliberately
+    // no remote Store to open or initialize while a choice is being reviewed.
+    let stamp: Marker = unseal(b'Q', &raw)?;
+    let last = stamp.version.ok_or("Не найдена подтверждённая версия локальной базы.")?;
+    last.validate(stamp.identity)?;
+    records::check_base(&tx)?;
+    check(stamp.profile == profile(cache) && pin == format!("p9:{}", last.id()?)
+        && stamp.revision == Some(crate::storage::read_model::revision(&tx)?),
+        "Локальная копия изменилась. Сброс привязки запрещён.")
 }
 
 fn committed(client: &mut Client, tip: &Commit) -> Result<Commit> {
@@ -485,21 +613,65 @@ fn private_config(db: &Connection) -> Result<()> {
 pub(in crate::storage) const REBUILD: &str = "Не удалось проверить локальную копию А/Б. Выберите эту общую папку повторно для восстановления.";
 
 fn mount(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
-         create: bool, progress: Progress<'_>, before: impl FnOnce() -> Result<()>) -> Result<Checkout> {
+         mode: OpenMode<'_>, progress: Progress<'_>, before: impl FnOnce() -> Result<()>) -> Result<Checkout> {
+    let create = matches!(mode, OpenMode::Create | OpenMode::Recreate(_));
+    let replacing = matches!(mode, OpenMode::Recreate(_) | OpenMode::Resume(_));
+    let mut retry = false;
+    if create {
+        check(directory(folder)? == folder && directory(cache)? == cache, "Путь к папке изменился.")?;
+        retry = fs::read_dir(folder).map_err(err)?.next().is_some();
+        if retry {
+            let OpenMode::Recreate(pin) = mode else { return Err("Выберите пустую папку.".into()); };
+            check(creation_target(folder, cache, Some(pin))?, "Выберите пустую папку.")?;
+        }
+        check(previous == 0 && digest.is_none(), "Обычное подключение не разрешает сброс.")?;
+        check(replacing || !has_local_copy(cache)?, "Для этой папки уже есть локальная копия.")?;
+    }
     let folder = directory(folder)?;
     let cache = directory(cache)?;
     separate(&folder, &cache)?;
     crate::storage::check_local_cache(&cache)?;
+    let bound = digest.is_some_and(|s| s.starts_with("p9:"));
     if !create && !folder.join(ENTRY).try_exists().map_err(err)? {
+        if bound && fs::read_dir(&folder).is_ok_and(|mut entries| entries.next().is_none()) {
+            return Err(EMPTY_BOUND_FOLDER.into());
+        }
         check(!folder.join(FLOOR).try_exists().map_err(err)?, "пропала действующая общая база")?;
         check(head_with_format(&folder)?.1, "для подключения нужна база А/Б")?;
     }
+    // Verify the private journal and reserve the previous binding before
+    // writing anything in the selected share, including its publication lock.
+    let previous_copy = if let OpenMode::Recreate(pin) | OpenMode::Resume(pin) = mode {
+        check_recreation(&folder, &cache, pin)?;
+        let saved = tempfile::Builder::new().prefix("preserved-ab-").tempdir_in(&cache).map_err(err)?;
+        let mut original = open_regular(&cache.join("workspace.json"))?;
+        crate::storage::file_publish::write_new_file_before(
+            &saved.path().join("workspace.json"),
+            |file| std::io::copy(&mut original, file).map(|_| ()).map_err(err),
+            || {},
+        )?;
+        Some(saved)
+    } else {
+        None
+    };
     let _guard = if create { lock_publication(&folder)? } else { read_guard(&folder)? };
-    let bound = digest.is_some_and(|s| s.starts_with("p9:"));
     if !folder.join(ENTRY).try_exists().map_err(err)? {
         check(!bound && !folder.join(FLOOR).try_exists().map_err(err)?,
             "активная общая база недоступна, возврат к прежней версии запрещён")?;
-        transition(&folder, &cache, create, progress, before)?;
+        let recreation = if let OpenMode::Recreate(pin) = mode {
+            let metadata = _guard.metadata().map_err(err)?;
+            check(metadata.len() == 0 && (!retry || Recreation::read(&cache)
+                .is_some_and(|r| r.owns_lock(&metadata, Some(pin)))),
+                "Файл блокировки изменился. Повторите выбор папки.")?;
+            let receipt = Recreation {
+                previous: pin.to_owned(), lock_created: metadata.created().ok(), initial: None,
+            };
+            receipt.save(&cache)?;
+            Some(receipt)
+        } else {
+            None
+        };
+        transition(&folder, &cache, create, recreation, progress, before)?;
     } else {
         check(!create, "в этой папке уже есть общая база")?;
     }
@@ -509,8 +681,8 @@ fn mount(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
     let open = Open::load(&folder, previous, digest)?;
     let target = cache.join(CACHE);
     let profile = profile(&cache);
-    if !target.try_exists().map_err(err)? {
-        check(!bound, REBUILD)?;
+    if replacing || !target.try_exists().map_err(err)? {
+        check(!bound || matches!(mode, OpenMode::Resume(_)), REBUILD)?;
         progress(StartupPhase::LocalCopy);
         let temp = tempfile::tempdir_in(&cache).map_err(err)?;
         let store = records::store(&open.store.folder, open.store.identity)?;
@@ -523,6 +695,12 @@ fn mount(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
                   "не совпали данные проверенной копии")?;
         }
         drop(receiver);
+        if let Some(saved) = previous_copy {
+            // Never place a user's database inside a disposable TempDir.
+            // Retire it only after verifying the replacement projection.
+            let saved = saved.keep();
+            move_once(&target, &saved.join("original"))?;
+        }
         move_once(temp.path(), &target)?;
         let _ = temp.keep();
     }
@@ -549,9 +727,10 @@ fn mount(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
 }
 
 pub(in crate::storage) fn open(folder: &Path, cache: &Path, previous: u64, digest: Option<&str>,
-    create: bool, progress: Progress<'_>, before: impl FnOnce() -> Result<()>) -> Result<Checkout> {
-    mount(folder, cache, previous, digest, create, progress, before)
+    mode: OpenMode<'_>, progress: Progress<'_>, before: impl FnOnce() -> Result<()>) -> Result<Checkout> {
+    mount(folder, cache, previous, digest, mode, progress, before)
         .map_err(|e| match e.as_str() {
+            EMPTY_BOUND_FOLDER => e,
             "legacy-reader" => LEGACY_READER_ERROR.to_owned(),
             "unsafe label" | "invalid business label" | "private value" | "local source path"
             | "work-length" | "work-control" | "work-empty" =>
@@ -657,7 +836,7 @@ pub(in crate::storage) fn publish(candidate: &Checkout, previous: u64, saved: &s
             // Keep the same publication lock. Never resubmit after a lost acknowledgement.
             let operation = intent.id()?;
             phase.set(ExcelPhase::Submitting);
-            let next = match writer.submit(&intent) {
+            let next = match writer.submit_with_mode(&intent, SubmitMode::ManualExcel) {
                 Ok(next) => next,
                 Err(error) => {
                     let tip = writer.store.tip()?;
@@ -786,6 +965,25 @@ pub(in crate::storage) fn recover(folder: &Path, cache: &Path, previous: u64, pi
     move_once(staging.path(), &local)?;
     let _ = staging.keep();
     Ok(())
+}
+
+#[test]
+fn creation_does_not_activate_over_an_unrelated_file_added_while_seeding() {
+    let root = tempfile::tempdir().unwrap();
+    let shared = tempfile::tempdir_in(root.path()).unwrap();
+    let local = tempfile::tempdir_in(root.path()).unwrap();
+    let folder = directory(shared.path()).unwrap();
+    let cache = directory(local.path()).unwrap();
+    let other = folder.join("unrelated.txt");
+    let result = open(&folder, &cache, 0, None, OpenMode::Create, &|phase| {
+        if matches!(phase, StartupPhase::Activate) {
+            fs::write(&other, b"keep").unwrap();
+        }
+    }, || panic!("no migration"));
+    assert!(result.is_err());
+    assert_eq!(fs::read(other).unwrap(), b"keep");
+    assert!(!folder.join(ENTRY).exists());
+    assert!(!cache.join(CACHE).exists());
 }
 
 #[test]

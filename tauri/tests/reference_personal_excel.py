@@ -7,6 +7,7 @@ from xml.sax.saxutils import escape
 from zipfile import ZipFile
 
 from playwright.sync_api import expect
+from parts_import_dialog import answer_parts_import
 
 DAY = "2024-01-06"
 PROMPT = "Применить проверенный Excel в диагностической личной v6?"
@@ -187,10 +188,8 @@ def check_personal_excel(page, profile, database, confirmations, sources, orgs):
         return next(name for _, source_id, name in sources if source_id == source)
 
     def save(name, changed, *, accept=True):
-        prompt = "Повторно проверить Excel и сохранить"
         page.locator("#saveImport").click()
-        dialog, owner = confirmations.find_dialog(prompt)
-        confirmations.answer(dialog, owner, prompt, 1 if accept else 2)
+        answer_parts_import(page, accept=accept)
         expected = (
             f"Источник «{name}». Изменено дней: {changed}."
             if accept

@@ -924,6 +924,7 @@ function setBoundsPending(busy){
  },200);
  one('[data-apply-filters]').disabled=true;
  const retry=one('[data-retry-periods]');retry.hidden=!boundsFailed;retry.disabled=busy;
+ if(boundsFailed)window.referenceDetail?.refreshComparisonCaption?.();
  for(const id of [...detailPanels,'analyticsDetails','changeDetails']){
   const node=document.getElementById(id);if(node)node.inert=busy;
  }
@@ -1219,6 +1220,13 @@ function refresh(){syncFields?.();return draftStart?stage():publish();}
 window.referenceFilters=Object.freeze({init,refresh,capturePreset,releasePreset,openPreset,
  sourceName:id=>sources.find(source=>source.id===id)?.name,openFilters,closeFilters,atSide,setMetric,setOrganizations,setWorks,openImportedPeriod,syncDetails,
  get scope(){return scope;},
+ get periodLoadFailed(){return boundsFailed&&!boundsPending;},
+ // A new source or department can invalidate the old selection before its
+ // calendar arrives. Only offer edits for the current, usable snapshot.
+ get readyScope(){
+  return !boundsPending&&!boundsFailed&&snapshot===UI.snapshot&&scope?.revision===UI.revision&&
+   scope?.workspaceToken===workspaceToken()?scope:null;
+ },
  get activeData(){return boundsPending&&scopedWorkspace()?scopedData(sourceId):scope?.data;}
 });
 })();

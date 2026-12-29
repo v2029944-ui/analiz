@@ -403,9 +403,6 @@ async function refreshSummary(s,ticket,ready){
   const rows=organizations.map(org=>({...org,observed:observed(org)}));
   const after=result.summary.after,available=observed(after);
   captions(s,['#s1']);shownSummaryRevision=s.revision;summaryData={scope:s,result,organizations:rows,observed:available,comparable};
-  const csv=$('#s1 .data-card button');
-  csv.disabled=csvJob?.tab==='s1';
-  if(pairedCsv)pairedCsv.disabled=csv.disabled;
   summaryCards(available,result,comparable.length,s.organizations.length);notice('#s1',s,comparable,result.summary);if(screen==='s2'&&changeData)notice('#s2',s,changeData.comparable,result.summary);if(visibleBlock('changes'))summaryLeaders(result,s.metric);
   if(s.data?.source_id&&after.available_reports===0){
    $('#s1 .quality-notice').hidden=false;
@@ -422,6 +419,10 @@ async function refreshSummary(s,ticket,ready){
   problem.append(summaryRetry(s,ticket));}}
  finally{if(ticket===generation&&scope===s&&checkContext()){
   if(!summaryData)clearDivisionChart();
+  const csv=$('#s1 .data-card button');
+  csv.disabled=!summaryData||csvJob?.tab==='s1';
+  if(pairedCsv)pairedCsv.disabled=csv.disabled;
+  describeCsv();
   setBusy('#s1',false);
  }}
 }
@@ -708,6 +709,7 @@ async function saveCsv(anchor,title,s,tab,resultCurrent,write){
    if(scope===s&&generation===mine)checkContext();
    anchor.disabled=tab==='s1'?!summaryData:!changeData?.total;
    if(tab==='s1'&&pairedCsv){
+    pairedCsv.checked=false;
     pairedCsv.disabled=anchor.disabled;
     describeCsv();
    }
@@ -725,20 +727,35 @@ function exportChanges(anchor){
 }
 function describeCsv(){
  if(!csvExplanation)return;
- const paired=pairedCsv.checked;
- const selection=paired?'Два средних для одной выгрузки.':'Выбран прежний CSV.';
- const explanation=paired
-  ?'В строках и итоге учитываются только строки с суммой и количеством. Известная сумма / всё количество показана отдельно.'
-  :'В строках учитываются только пары суммы и количества, в итоге известная сумма делится на всё количество. Флажок разделит показатели на одну выгрузку.';
- csvExplanation.textContent=selection+' '+explanation;
+ csvExplanation.hidden=!summaryData||pairedCsv.parentElement.hidden;
+ if(csvExplanation.hidden){csvExplanation.replaceChildren();return;}
+ // The CSV footer uses the observed period totals, independent of the table sort.
+ const values=summaryData.observed,known=summaryAverage(values),paired=values?.average;
+ const both=pairedCsv.checked;
+ const row=(label,value,basis)=>{
+  const item=el('span',null,'csv-average');
+  item.append(el('strong',label+' — '+(Number.isFinite(value)?fmt(value,'average'):'пустая ячейка')),' ',el('span',basis));
+  return item;
+ };
+ const scopeNote=el('span',null,'csv-scope');
+ scopeNote.append(el('strong','Только для следующего CSV'),' ',el('span','Сводка не изменится.'));
+ const ratio='Известная сумма / всё количество';
+ const preview=[scopeNote,' ',row('Среднее в строке «Итого»',both?paired:known,
+  both?'По строкам с суммой и количеством':ratio)];
+ if(both){
+  preview.push(' ',row('Отдельная строка',known,ratio));
+  if(Number.isFinite(known)&&Number.isFinite(paired)&&fmt(known)===fmt(paired)){
+   scopeNote.append(' ',el('span',known===paired?'Оба значения совпадают.':'После округления значения совпадают.'));
+  }
+ }
+ csvExplanation.replaceChildren(...preview);
 }
 function exportSummary(){
  const data=summaryData,s=scope,anchor=$('#s1 .data-card button');
  if(!data||data.scope!==s||csvJob)return;
  const organizations=data.csvOrganizations,request=summaryRequest(s);
- // This is a one-save opt-in. Never persist or reuse the selection.
+ // Freeze the preview while the picker is open. saveCsv resets it even on cancel or error.
  const paired=pairedCsv?.checked===true;
- if(pairedCsv)pairedCsv.checked=false;
  return saveCsv(anchor,paired?'svodka-paired':'svodka',s,'s1',()=>summaryData===data&&data.csvOrganizations===organizations,
   (path,signal)=>{
    if(s.data){
@@ -980,11 +997,15 @@ function init(){if(initialized)return;initialized=true;
   label.hidden=true;
   pairedCsv=el('input');pairedCsv.type='checkbox';pairedCsv.id='summaryPairedCsv';
   pairedCsv.checked=false;pairedCsv.disabled=true;
-  label.append(pairedCsv,' Два средних в CSV');
+  label.append(pairedCsv,' Добавить второй расчёт среднего');
   csvExplanation=el('p');csvExplanation.id='summaryCsvExplanation';csvExplanation.hidden=true;
   csvExplanation.setAttribute('aria-live','polite');
+  csvExplanation.setAttribute('aria-atomic','true');
   for(const control of [summaryExport,pairedCsv])control.setAttribute('aria-describedby',csvExplanation.id);
-  pairedCsv.addEventListener('change',describeCsv);
+  pairedCsv.addEventListener('change',()=>{
+   describeCsv();
+   if(pairedCsv.checked&&!csvExplanation.hidden)csvExplanation.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+  });
   summaryExport.parentElement.append(label,csvExplanation);
  }
  for(const control of all('#s1 [data-leader-direction]'))control.addEventListener('click',()=>{
@@ -1050,7 +1071,7 @@ function invalidateScope(value,reuse=false){
  summaryCsv.hidden=!showOutputs||!visibleBlock('table');
  if(pairedCsv){
   pairedCsv.checked=false;pairedCsv.disabled=true;
-  pairedCsv.parentElement.hidden=csvExplanation.hidden=!showOutputs;
+  pairedCsv.parentElement.hidden=summaryCsv.hidden;
   describeCsv();
  }
  if(changesCsv.parentElement?.matches?.('.table-footer > div'))changesCsv.parentElement.hidden=!showOutputs;

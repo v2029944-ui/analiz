@@ -657,6 +657,105 @@ pub(super) fn after_open() {
     }
 }
 
+fn incremental_client(root: &Path) -> (crate::storage::AppRestoreLock, Runtime) {
+    let personal = root.join("personal");
+    let lease = crate::storage::AppRestoreLock::acquire_parts_only(&personal).unwrap();
+    let runtime = Runtime::with_incremental(personal, root.join("local"), &lease).unwrap();
+    (lease, runtime)
+}
+
+fn emptied_team(root: &Path, app: &Runtime) -> PathBuf {
+    let team = root.join("team");
+    fs::create_dir(&team).unwrap();
+    app.grant_folder(team.clone(), true).unwrap();
+    assert!(app.connect(&team).unwrap().available);
+    fs::rename(&team, root.join("old-team")).unwrap();
+    fs::create_dir(&team).unwrap();
+    assert!(app.confirm_empty_folder(&team, |_| true).unwrap());
+    team
+}
+
+#[test]
+fn recreate_reselect_after_a_concurrent_writer_keeps_the_new_chain() {
+    let root = tempfile::tempdir().unwrap();
+    let (_lease, app) = incremental_client(root.path());
+    let team = emptied_team(root.path(), &app);
+    let path = team.clone();
+    AFTER_OPEN.set(Some(Box::new(move || {
+        let peer = tempfile::tempdir().unwrap();
+        let (_peer_lease, writer) = incremental_client(peer.path());
+        let joined = connect(&writer, &path);
+        let source = writer.parts_import_sources(&joined.workspace_token).unwrap()[0].id.clone();
+        writer.rename_parts_source(&joined.workspace_token, joined.generation.unwrap(),
+            &source, "Новая запись").unwrap();
+    })));
+    assert!(app.connect(&team).err().unwrap().contains("обновилась"));
+    assert!(AFTER_OPEN.take().is_none());
+    assert!(!app.status().unwrap().available);
+    let joined = connect(&app, &team);
+    assert!(joined.available && !joined.pending);
+    assert_eq!(app.parts_import_sources(&joined.workspace_token).unwrap()[0].name, "Новая запись");
+}
+
+#[test]
+fn recreate_interruption_after_activation_never_accepts_a_different_share() {
+    let root = tempfile::tempdir().unwrap();
+    let team = {
+        let (_lease, app) = incremental_client(root.path());
+        let team = emptied_team(root.path(), &app);
+        live::interrupt("renamed");
+        assert!(app.connect(&team).err().unwrap().contains("renamed"));
+        team
+    };
+    let saved = root.path().join("approved-team");
+    fs::rename(&team, &saved).unwrap();
+    fs::create_dir(&team).unwrap();
+    {
+        let (_lease, peer) = incremental_client(&root.path().join("other"));
+        peer.grant_folder(team.clone(), true).unwrap();
+        peer.connect(&team).unwrap();
+    }
+    {
+        let (_lease, app) = incremental_client(root.path());
+        app.grant(team.clone()).unwrap();
+        assert!(app.connect(&team).is_err());
+        assert!(!app.status().unwrap().available);
+        fs::rename(&team, root.path().join("unrelated-team")).unwrap();
+        fs::rename(saved, &team).unwrap();
+        assert!(connect(&app, &team).available);
+    }
+    let (_lease, again) = incremental_client(root.path());
+    assert!(again.status().unwrap().available);
+}
+
+#[test]
+fn recreate_before_activation_requires_fresh_consent_and_no_unrelated_files() {
+    let root = tempfile::tempdir().unwrap();
+    let (_lease, app) = incremental_client(root.path());
+    let team = emptied_team(root.path(), &app);
+    live::interrupt("space");
+    assert!(app.connect(&team).err().unwrap().contains("Недостаточно"));
+    assert!(app.connect(&team).is_err());
+    assert_eq!(fs::read_dir(&team).unwrap().count(), 1);
+    assert!(app.is_creation_target(&team).unwrap());
+    let lock = team.join(".analiz-publication.lock");
+    let original_lock = root.path().join("original-lock");
+    fs::rename(&lock, &original_lock).unwrap();
+    fs::write(&lock, b"unrelated").unwrap();
+    assert!(!app.is_creation_target(&team).unwrap());
+    assert!(app.confirm_empty_folder(&team, |_| panic!("unrelated lock")).is_err());
+    assert_eq!(fs::read(&lock).unwrap(), b"unrelated");
+    fs::rename(&lock, root.path().join("unrelated-lock")).unwrap();
+    fs::rename(&original_lock, &lock).unwrap();
+    fs::write(team.join("other"), b"data").unwrap();
+    assert!(app.confirm_empty_folder(&team, |_| panic!("unrelated file")).is_err());
+    fs::rename(team.join("other"), root.path().join("saved")).unwrap();
+    assert!(!app.confirm_empty_folder(&team, |_| false).unwrap());
+    assert!(app.connect(&team).is_err());
+    assert!(app.confirm_empty_folder(&team, |_| true).unwrap());
+    assert!(app.connect(&team).unwrap().available);
+}
+
 fn race_parts_checkout(reconnect: bool) {
     let team = tempfile::tempdir().unwrap();
     let profiles = tempfile::tempdir().unwrap();

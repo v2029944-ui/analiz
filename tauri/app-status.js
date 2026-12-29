@@ -79,6 +79,13 @@
     regularityPanel:['regularityResults','Рассчитываем частоту…'],
     changes:['changesResults','Загружаем историю соседних периодов…']
   };
+  // Both period views announce these reads in the date row. A separate
+  // activity row would move the buttons while a graph or table is loading.
+  const comparisonReads=new Set([
+    'unified_comparison_window','native_analysis_compare','native_composition_page',
+    'native_daily_analysis_compare','native_daily_analysis_compare_window',
+    'native_analysis_work_timelines','native_analysis_organization_trends','native_daily_analysis_trends'
+  ]);
   const readStages=[
     ['native_analysis_index_type','Подготавливаем отчёты для анализа…'],
     ['native_analysis_index_page','Подготавливаем отчёты для анализа…'],
@@ -184,7 +191,11 @@
     mirrorActivity(commands,reports);
     const stage=readStages.find(([command])=>commands.includes(command));
     const preparing=stage&&stage[0]!=='unified_name_options';
-    const busy=reads>0||saves>0||Boolean(report)||workspaceCommands.length>0;
+    // The calendar announces its own foreground load in the year toolbar.
+    // Its neighbouring reads must not insert a second row above the calendar.
+    const calendarOnly=reads>0&&reads===commands.length&&$('reportCalendar')&&
+      commands.every(name=>name==='native_report_year'||(name==='native_read_revision'&&isBusy('reportCalendar')));
+    const busy=(reads>0&&!calendarOnly)||saves>0||Boolean(report)||workspaceCommands.length>0;
     if(busy && !wasBusy)activityOpener=document.activeElement;
     if(!busy){
       if(showTimer!==null)clearTimeout(showTimer);
@@ -206,8 +217,10 @@
     }
     if(activity){
       activity.classList.toggle('app-activity-read',busy&&!saves&&!preparing);
-      const localComparison=reports.has('comparisonTable')&&$('comparisonUpdateStatus')&&
-        !saves&&!workspaceCommands.length&&commands.every(name=>name.includes('comparison')||name.includes('dynamics'));
+      const status=activePanel()==='comparison'&&$('comparisonUpdateStatus');
+      const localComparison=status&&(status.dataset.pending==='true'||reports.has('comparisonTable'))&&
+        !saves&&!workspaceCommands.length&&reads===commands.length&&
+        [...reports.keys()].every(id=>id==='comparisonTable')&&commands.every(name=>comparisonReads.has(name));
       displayActivity(!busy||activityDismissed||!visible||Boolean(localComparison),
         busy?operationLabel(commands,saves,stage,report):'');
     }

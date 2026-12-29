@@ -48,8 +48,11 @@
     const selected = window.unifiedUI.scope;
     const analytics = window.unifiedAnalytics;
     const displayed = key === 'chartPanel' ? analytics?.displayedChartScope : key === 'overviewPanel' ? analytics?.displayedOverviewScope : null;
-    const scope = displayed || selected;
     const shared = window.referenceFilters?.scope || selected;
+    // Empty departments prevent the overview from publishing a scope. The applied
+    // dates still belong in the comparison caption, never in a pending request.
+    const applied = key === 'comparison' && !selected ? window.referenceFilters?.readyScope : null;
+    const scope = displayed || selected || (applied?.from && applied.to && !applied.organizations.length ? applied : null);
     const separatePeriod = scope && shared && (scope.from !== shared.from || scope.to !== shared.to ||
       scope.source !== shared.source || scope.displayType !== shared.displayType);
     const showDate = value => value.split('-').reverse().join('.');
@@ -60,8 +63,11 @@
       if(filters&&filters.nextElementSibling!==line)filters.after(line);
     }
     const [period, base] = line.children;
+    const unavailable = key === 'comparison' && !applied
+      ? (window.referenceFilters?.periodLoadFailed ? 'Не удалось загрузить периоды. В общих фильтрах нажмите «Повторить загрузку периодов».' : '')
+      : 'Нет выбранного периода';
     period.textContent = scope ? (separatePeriod ? 'Период раздела ' : 'Общий период ') + interval(scope.from, end(scope.to)) +
-      (scope.dataLabel ? ' · Данные: '+scope.dataLabel : '') : 'Нет выбранного периода';
+      (scope.dataLabel ? ' · Данные: '+scope.dataLabel : '') : unavailable;
     base.hidden = !(scope?.baseFrom && scope.baseTo && ['structurePanel','comparison','regularityPanel','overviewPanel'].includes(key));
     const before = key === 'comparison' && $('comparisonMode').value === 'periods' ? comparisonBase(scope) : null;
     if (key === 'comparison' && !before) base.hidden = true;
@@ -453,6 +459,7 @@
   function comparisonPending(pending) {
     const status=$('comparisonUpdateStatus');
     if(!status)return;
+    status.dataset.pending=String(pending);
     if(!pending){
       clearTimeout(comparisonNoticeTimer);
       comparisonNoticeTimer=null;
@@ -517,7 +524,7 @@
     } else if(key==='comparison') {
       const extras=$('comparisonMetrics').closest('fieldset');
       extras.classList.add('detail-comparison-options');
-      settings.append(panel.querySelector('.section-filter-row'),$('periodComparisonFilters'),$('orgComparisonFilters'),extras);
+      settings.append(panel.querySelector('.section-filter-row'),$('periodComparisonFilters'),$('orgComparisonFilters'));
       const summary=node('section','','detail-comparison-totals');
       summary.id='referenceComparisonTotals';
       summary.hidden=true;
@@ -526,6 +533,8 @@
       box.after(summary,preview);
       preview.after($('comparisonCharts'),$('comparisonTable'));
       window.periodDynamics?.mount(panel,settings,()=>window.unifiedExtended.openComparison());
+      // The view switch precedes both sets of options, also in keyboard order.
+      settings.append(extras);
     } else {
       const lead=panel.querySelector(':scope > p.muted'), fields=panel.querySelector('.extended-filters');
       const guide=panel.querySelector(':scope > .quick-help');
@@ -640,6 +649,7 @@
       chartButtons();
     },
     refreshChartCaption() { if (active === 'chartPanel') scopeLine(active); },
+    refreshComparisonCaption() { if (active === 'comparison') scopeLine(active); },
     refreshOverviewCaption() { if (active === 'overviewPanel') scopeLine(active); },
     get active() { return active; }});
 })();

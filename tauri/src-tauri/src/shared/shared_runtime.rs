@@ -147,6 +147,16 @@ impl Selection {
     }
 }
 
+// Only the native picker can issue a one-use grant for an empty, previously
+// bound folder. A background sync, a path from JS or a fresh-create grant
+// must never authorize replacing that folder's local checkout.
+#[derive(Clone, PartialEq, Eq)]
+enum FolderGrant {
+    Open,
+    Create,
+    Recreate { token: String, generation: u64, digest: String },
+}
+
 struct Pending {
     candidate: Option<Checkout>,
     publication: Option<Publication>,
@@ -179,7 +189,7 @@ struct State {
     error: Option<String>,
     retention_warning: Option<String>,
     token: String,
-    grants: Vec<(PathBuf, bool)>,
+    grants: Vec<(PathBuf, FolderGrant)>,
     last_read_check: Option<Instant>,
     startup: Option<SharedStartupTimings>,
 }
@@ -377,10 +387,13 @@ impl Runtime {
             .folder
             .as_ref()
             .ok_or("Общая папка не выбрана.")?;
-        let key = format!("{:x}", Sha256::digest(folder.to_string_lossy().as_bytes()));
-        let dir = self.root.join("shared-cache").join(key);
+        let dir = self.folder_cache(folder);
         fs::create_dir_all(&dir).map_err(err)?;
         Ok(dir)
+    }
+    fn folder_cache(&self, folder: &Path) -> PathBuf {
+        let key = format!("{:x}", Sha256::digest(folder.to_string_lossy().as_bytes()));
+        self.root.join("shared-cache").join(key)
     }
     fn pending_location(cache: &Path) -> Result<Option<PathBuf>, String> {
         let pending = cache.join(PENDING_DIRECTORY);
@@ -428,13 +441,7 @@ impl Runtime {
             Ok(())
         };
         if let Some(folder) = &selection.folder {
-            let key = format!("{:x}", Sha256::digest(folder.to_string_lossy().as_bytes()));
-            write(
-                self.root
-                    .join("shared-cache")
-                    .join(key)
-                    .join("workspace.json"),
-            )?;
+            write(self.folder_cache(folder).join("workspace.json"))?;
         }
         write(self.root.join("shared-workspace.json"))
     }
@@ -513,14 +520,14 @@ impl Runtime {
         Ok(checked_at)
     }
 
-    fn open_checked(&self, selection: &mut Selection, cache: &Path, create: bool,
+    fn open_checked(&self, selection: &mut Selection, cache: &Path, mode: live::OpenMode<'_>,
                     progress: &dyn Fn(super::StartupPhase))
         -> Result<(Checkout, Instant), String>
     {
         let folder = selection.folder.as_deref().ok_or("Папка не выбрана.")?;
         if self.incremental {
             let checkout = live::open(folder, cache, selection.highest_generation,
-                selection.highest_digest.as_deref(), create, progress,
+                selection.highest_digest.as_deref(), mode, progress,
                 || Self::check_trust(selection).map(|_| ()))?;
             let generation = checkout.snapshot.generation();
             let id = checkout.snapshot.verified_digest().ok_or("Не проверено поколение.")?;
@@ -552,7 +559,7 @@ impl Runtime {
         if !self.incremental { Self::check_trust(&state.selection)?; }
         let cache = self.cache_dir(state)?;
         let checkout_started = Instant::now();
-        let (mut checkout, checked_at) = self.open_checked(&mut state.selection, &cache, false, progress)
+        let (mut checkout, checked_at) = self.open_checked(&mut state.selection, &cache, live::OpenMode::Connect, progress)
             .inspect_err(|error| Self::reject_checkout(state, error.clone()))?;
         let checkout_elapsed = checked_at.duration_since(checkout_started);
         let verification_elapsed = checkout_started.duration_since(before_checkout) + checked_at.elapsed();
@@ -768,8 +775,93 @@ impl Runtime {
             return Err("Создать общую базу A/B можно только в пустой папке.".into());
         }
         state.grants.retain(|(path, _)| path != &folder);
-        state.grants.push((folder, create_parts));
+        state.grants.push((folder, if create_parts { FolderGrant::Create } else { FolderGrant::Open }));
         Ok(())
+    }
+
+    fn read_selection(cache: &Path) -> Result<Option<Selection>, String> {
+        let file = cache.join("workspace.json");
+        match fs::symlink_metadata(&file) {
+            Ok(_) => serde_json::from_reader(std::io::BufReader::new(shared_folder::open_regular(&file)?))
+                .map(Some).map_err(err),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(err(e)),
+        }
+    }
+
+    pub fn is_creation_target(&self, folder: &Path) -> Result<bool, String> {
+        let path = fs::canonicalize(folder).map_err(err)?;
+        live::creation_target(&path, &self.folder_cache(&path), None)
+    }
+
+    fn empty_folder_grant(&self, state: &State, folder: &Path) -> Result<FolderGrant, String> {
+        if !state.parts_only || state.isolated.is_some() || state.pending.is_some() {
+            return Err("Создание общей базы сейчас недоступно.".into());
+        }
+        if fs::canonicalize(folder).map_err(err)? != folder {
+            return Err("Папка изменилась. Для создания базы выберите пустую папку.".into());
+        }
+        let cache = self.folder_cache(folder);
+        if Self::pending_location(&cache)?.is_some() {
+            return Err(PENDING_STATUS.into());
+        }
+        let current = state.selection.folder.as_deref() == Some(folder);
+        let Some(saved) = Self::read_selection(&cache)? else {
+            if current || live::has_local_copy(&cache)? || fs::read_dir(folder).map_err(err)?.next().is_some() {
+                return Err("Не удалось подтвердить привязку прежней базы. Выберите другую пустую папку.".into());
+            }
+            return Ok(FolderGrant::Create);
+        };
+        if !self.incremental || !saved.incremental() || !saved.parts_checkout
+            || saved.folder.as_deref() != Some(folder) || saved.highest_generation == 0
+            || (current && (saved.highest_generation != state.selection.highest_generation
+                || saved.highest_digest != state.selection.highest_digest))
+        {
+            return Err("Привязка общей папки изменилась. Выберите другую пустую папку.".into());
+        }
+        let digest = saved.highest_digest.ok_or("Нет отметки поколения.")?;
+        if !live::creation_target(folder, &cache, Some(&digest))? {
+            return Err("Папка изменилась. Для создания базы выберите пустую папку.".into());
+        }
+        Ok(FolderGrant::Recreate {
+            token: state.token.clone(), generation: saved.highest_generation, digest,
+        })
+    }
+
+    /// The dialog runs outside the workspace lock. Keep the existing binding
+    /// until the user confirms and the native connect consumes this exact grant.
+    pub fn confirm_empty_folder(
+        &self, folder: &Path, confirm: impl FnOnce(&str) -> bool,
+    ) -> Result<bool, String> {
+        let path = fs::canonicalize(folder).map_err(err)?;
+        let grant = {
+            let mut state = self.state.write().map_err(err)?;
+            state.grants.retain(|(existing, _)| existing != &path);
+            let grant = self.empty_folder_grant(&state, &path)?;
+            if let FolderGrant::Recreate { digest, .. } = &grant {
+                live::check_recreation(&path, &self.folder_cache(&path), digest)?;
+            }
+            grant
+        };
+        let prompt = match &grant {
+            FolderGrant::Recreate { generation, .. } => format!(
+                "Папка «{}» пуста. Раньше здесь была общая база А/Б, версия {generation}.\n\nСбросить прежнюю привязку на этом компьютере и создать новую пустую базу? Старая локальная копия сохранится отдельно. Личная база и резервные копии сохранятся.\n\nЕсли файлы пропали случайно, отмените действие и восстановите папку из резервной копии.",
+                folder.display()
+            ),
+            _ => format!("Создать общую базу A/B в пустой папке «{}»?\n\nДля работы с ней на всех компьютерах нужна поддержка A/B. Личные отчёты останутся в личной базе.", folder.display()),
+        };
+        if !confirm(&prompt) {
+            return Ok(false);
+        }
+        let mut state = self.state.write().map_err(err)?;
+        if fs::canonicalize(folder).map_err(err)? != path
+            || self.empty_folder_grant(&state, &path)? != grant
+        {
+            return Err("Состояние подключения изменилось. Повторите выбор.".into());
+        }
+        state.grants.retain(|(existing, _)| existing != &path);
+        state.grants.push((path, grant));
+        Ok(true)
     }
     pub fn connect(&self, folder: &Path) -> Result<WorkspaceStatus, String> {
         self.connect_with_recovery(folder, |_| false)
@@ -796,18 +888,31 @@ impl Runtime {
             })?;
             return Ok(Self::snapshot(&state));
         }
-        let key = format!("{:x}", Sha256::digest(folder.to_string_lossy().as_bytes()));
-        let cache = self.root.join("shared-cache").join(key);
-        let saved: Option<Selection> = match fs::read(cache.join("workspace.json")) {
-            Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(err)?),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(err(e)),
+        let cache = self.folder_cache(&folder);
+        let choice = state.grants[grant].1.clone();
+        let create = choice != FolderGrant::Open;
+        let mut mode = match &choice {
+            FolderGrant::Open => live::OpenMode::Connect,
+            FolderGrant::Create => live::OpenMode::Create,
+            FolderGrant::Recreate { digest, .. } => {
+                state.grants.remove(grant);
+                if self.empty_folder_grant(&state, &folder)? != choice {
+                    return Err("Состояние подключения изменилось. Повторите выбор.".into());
+                }
+                self.sessions.lock().map_err(err)?.stop()?;
+                if state.selection.folder.as_ref() == Some(&folder) {
+                    state.checkout = None;
+                    Self::reject_checkout(&mut state, live::EMPTY_BOUND_FOLDER.into());
+                }
+                live::OpenMode::Recreate(digest)
+            }
         };
-        let create = state.grants[grant].1;
+        let recreate = matches!(choice, FolderGrant::Recreate { .. });
+        let saved = if recreate { None } else { Self::read_selection(&cache)? };
         if create && self.incremental && (saved.is_some() || Self::pending_location(&cache)?.is_some()) {
             return Err("Для создания базы нужна ранее не использованная папка.".into());
         }
-        if create && !self.incremental {
+        if choice == FolderGrant::Create && !self.incremental {
             state.grants.remove(grant);
             if saved.is_some() || Self::pending_location(&cache)?.is_some() {
                 return Err("Эта папка уже использовалась. Для новой базы A/B выберите другую пустую папку.".into());
@@ -862,7 +967,27 @@ impl Runtime {
             Self::select_pending(&mut state, selection, pending);
             return Ok(Self::snapshot(&state));
         }
-        let (mut checkout, checked_at) = match self.open_checked(&mut selection, &cache, create, &|_| {}) {
+        // Only an explicit re-selection may finish an already confirmed
+        // recreation. Sync and startup always enforce the last saved anchor.
+        let old_pin = selection.highest_digest.clone();
+        if !create && self.incremental && selection.incremental() {
+            if let Some(old) = old_pin.as_deref() {
+                if let Some(pin) = live::resumed_pin(&folder, &cache, old) {
+                    self.sessions.lock().map_err(err)?.stop()?;
+                    if state.selection.folder.as_ref() == Some(&folder) {
+                        state.checkout = None;
+                        Self::reject_checkout(&mut state, "Повторное подключение к общей базе.".into());
+                    }
+                    if live::check_recreation(&folder, &cache, old).is_ok() {
+                        mode = live::OpenMode::Resume(old);
+                    }
+                    selection.highest_generation = 2;
+                    selection.highest_digest = Some(pin);
+                    selection.config = None;
+                }
+            }
+        }
+        let (mut checkout, checked_at) = match self.open_checked(&mut selection, &cache, mode, &|_| {}) {
             Ok(opened) => opened,
             Err(error) => {
                 let current = state.selection.folder.as_ref() == Some(&folder);
@@ -876,7 +1001,7 @@ impl Runtime {
                 if !confirm(&error) { return Err(error); }
                 state = self.state.write().map_err(err)?;
                 Self::checked_workspace(&state, Some(&token_before))?;
-                if state.pending.is_some() || state.grants.get(grant) != Some(&(folder.clone(), false))
+                if state.pending.is_some() || state.grants.get(grant) != Some(&(folder.clone(), FolderGrant::Open))
                     || Self::pending_location(&cache)?.is_some() {
                     return Err("Состояние подключения изменилось. Повторите выбор.".into());
                 }
@@ -887,15 +1012,15 @@ impl Runtime {
                 }
                 live::recover(&folder, &cache, selection.highest_generation,
                     selection.highest_digest.as_deref().ok_or("Нет контрольной записи.")?)?;
-                self.open_checked(&mut selection, &cache, false, &|_| {})?
+                self.open_checked(&mut selection, &cache, live::OpenMode::Connect, &|_| {})?
             }
         };
-        if create { self.sessions.lock().map_err(err)?.stop()?; }
+        if create && !recreate { self.sessions.lock().map_err(err)?.stop()?; }
         if let Some(config) = &selection.config {
             checkout.storage.install_local_config(config)?;
         }
         self.save_selection(&selection)?;
-        state.grants.remove(grant);
+        state.grants.retain(|(path, _)| path != &folder);
         state.selection = selection;
         state.retention_warning = None;
         self.update_import_workspace(&checkout.storage)?;
@@ -1498,6 +1623,8 @@ impl Runtime {
                 self.publish_candidate_with_reserve(&mut state, candidate,
                     Some(PendingReserve::Replacement(reserve)),
                     ChangeReview { remove: true, replace: true, ..Default::default() })?;
+                let active = state.selection.folder.clone();
+                state.grants.retain(|(path, _)| Some(path) != active.as_ref());
                 state.token = token();
                 return Ok(Self::snapshot(&state));
             }

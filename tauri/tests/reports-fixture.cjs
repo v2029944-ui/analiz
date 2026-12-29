@@ -35,7 +35,17 @@ function mount(overrides={},timers={setTimeout,clearTimeout},referenceCalendar){
  let snapshotHook;const viewHooks=new Map();const UI={api,$:id=>nodes[id],el:(tag,text,cls)=>{const e=new E(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;},tableHelp:(section,_table,headers,help)=>{section.headerHints=headers.filter((_,i)=>help[i]);},revision:1,snapshot:{org_names:['A','B','C','D']},fmt:v=>v??'—',onSnapshot:fn=>snapshotHook=fn,onView:(name,fn)=>viewHooks.set(name,fn),refresh:async()=>{UI.revision++;snapshotHook(UI.snapshot);}};
  const window={sqlRowScroll:require('./scroll-window-fixture.cjs'),unifiedUI:UI,confirm:()=>true,referenceCalendar};const document={createElement:t=>new E(t),getElementById:id=>nodes[id],head:new E('head')};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../analysis-summary.js'),'utf8'),{window});
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../unified-confirmation.js'),'utf8'),{window});
- vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../unified-reports.js'),'utf8'),{window,document,console,AbortController,...timers});window.unifiedReports.init(window.showDesktopConfirmation);return {nodes,UI,window,document,startFolder:async()=>{
+ const showConfirmation=async options=>{
+  const result=window.showDesktopConfirmation(options);
+  if(options.dialog.id==='excelImportDialog'&&UI.answerExcel){
+   try{
+    const answer=await UI.answerExcel(nodes.excelImportDialogText.textContent);
+    await options.choices.find(([,value])=>value===(answer===true))[0].click();
+   }catch(error){options.dialog.close();throw error;}
+  }
+  return result;
+ };
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../unified-reports.js'),'utf8'),{window,document,console,AbortController,...timers});window.unifiedReports.init(showConfirmation);return {nodes,UI,window,document,startFolder:async()=>{
   window.desktopAPI=api;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../native-folder-status.js'),'utf8'),{window,document});
   await window.nativeFolderReady;

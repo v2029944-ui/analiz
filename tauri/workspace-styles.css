@@ -282,13 +282,16 @@
     --focus: #8fded9;
     --workspace-tint: #1b414b;
     --border: #2a394e;
-    background: #132235;
+    --rail-surface: #132235;
+    background: var(--rail-surface);
     border-color: var(--border);
+    /* The flyout and the keyboard tooltip inherit the rail's light text. */
+    & #reportPicker { --surface: var(--rail-surface); --workspace-rule: var(--border); }
     & .brand-mark { background: #5cd9cb; color: #10212b; }
     & .workspace-link[aria-current="page"] { background: var(--workspace-tint); color: var(--accent); }
   }
   #refRoot[data-theme="dark"][data-design="neon"][data-palette="neon"]:not([data-filter-placement="side"]) #sharedHeader #desktopNavigation {
-    background: #131d2b;
+    --rail-surface: #131d2b;
   }
   #refRoot[data-design="glass"]:not([data-filter-placement="side"]) #sharedHeader #desktopNavigation {
     & .workspace-link { border-radius: 25px; }

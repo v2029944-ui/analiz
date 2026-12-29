@@ -4,7 +4,7 @@
 
 ## Самостоятельная версия 2.0 Preview
 
-[Инструкции Preview](tauri/PREVIEW.md) · [Переход на Preview 15](tauri/release-notes/2.0.0-preview.15.md) · [Проверки Windows](https://github.com/v2029944-ui/analiz/actions/workflows/tauri-windows.yml)
+[Инструкции Preview](tauri/PREVIEW.md) · [Что изменилось в Preview 16](tauri/release-notes/2.0.0-preview.16.md) · [Переход на Preview 15](tauri/release-notes/2.0.0-preview.15.md) · [Проверки Windows](https://github.com/v2029944-ui/analiz/actions/workflows/tauri-windows.yml)
 
 [Выпуски Preview для Windows x64](https://github.com/v2029944-ui/analiz/releases). Начиная с Preview 6 откройте «Приложение и обновления» → «Проверить обновления». Программа проверяет подпись Tauri и номер версии. Для ручной установки сделайте резервную копию, закройте приложение и сверьте SHA-256 с файлом `SHA256SUMS`. Подпись Windows Authenticode отсутствует. Используйте тестовый профиль А/Б.
 

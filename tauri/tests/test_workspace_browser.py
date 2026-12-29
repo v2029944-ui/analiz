@@ -129,6 +129,60 @@ class Workspace(unittest.TestCase):
 
         self.page.route("**/" + target, inject)
 
+    def test_report_picker_distinguishes_current_variant_and_commands(self):
+        self.open()
+        page = self.page
+        toggle = page.locator("#reportToggle")
+        selected = page.locator("#reportSelectedName")
+        group = page.locator("#reportType")
+        current = page.locator("#reportChoices [aria-current=true]")
+        expect(selected).to_be_visible()
+        expect(selected).to_have_text("Стандартная")
+        toggle.press("Enter")
+        expect(selected).to_be_hidden()
+        expect(page.locator("#reportSelectedType")).to_be_hidden()
+        expect(toggle).to_have_accessible_name("Отчёт · Выполненные работы · Стандартная")
+        expect(current).to_have_count(1)
+        expect(current).to_have_text("Стандартная")
+        self.assertGreater(current.bounding_box()["x"], group.bounding_box()["x"])
+        self.assertTrue(current.evaluate("""el => {
+            const style = getComputedStyle(el);
+            const divider = getComputedStyle(document.querySelector('#reportCreate'), '::before');
+            return style.backgroundColor !== getComputedStyle(el.nextElementSibling).backgroundColor &&
+                getComputedStyle(el, '::after').content !== 'none' &&
+                parseFloat(divider.borderTopWidth) > 0;
+        }"""))
+        group.press("ArrowDown")
+        expect(current).to_be_focused()
+        page.keyboard.press("End")
+        expect(page.locator("#reportCustomize")).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(toggle).to_be_focused()
+        expect(selected).to_be_visible()
+
+    def test_report_flyout_uses_the_neon_rail_surface(self):
+        self.open()
+        page = self.page
+        page.set_viewport_size({"width": 1280, "height": 680})
+        page.evaluate("""() => {
+            for (const node of [document.documentElement, refRoot])
+                Object.assign(node.dataset, {theme:'light', palette:'neon', design:'neon'});
+        }""")
+        page.locator("#reportToggle").click()
+        flyout = page.locator("#reportChoices:popover-open")
+        expect(flyout).to_be_visible()
+        self.assertTrue(flyout.evaluate("""el => {
+            const rail = getComputedStyle(document.querySelector('#desktopNavigation'));
+            const sample = document.createElement('span');
+            sample.style.backgroundColor = 'var(--surface)';
+            el.append(sample);
+            const matches = getComputedStyle(sample).backgroundColor === rail.backgroundColor;
+            sample.remove();
+            return matches;
+        }"""))
+        page.locator('[data-preset-id="chart"]').click()
+        expect(page.locator("#reportSelectedName")).to_have_text("Сначала график")
+
     def test_report_choice_ignores_late_success_and_error(self):
         page = self.page
         self.before_start("""{

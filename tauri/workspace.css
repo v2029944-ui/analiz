@@ -316,27 +316,6 @@
     min-height: 36px;
     border-radius: var(--radius-control);
   }
-  #refRoot #s1 .data-card .card-heading {
-    flex-wrap: wrap;
-    gap: 12px;
-  }
-  #refRoot #s1 .data-card .card-heading .btn { margin-inline-start: auto; }
-  #refRoot #s1 .card-heading label:has(#summaryPairedCsv):not([hidden]) {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-  #refRoot #s1 #summaryPairedCsv { margin: 0; }
-  #refRoot #s1 #summaryCsvExplanation {
-    flex: 1 0 100%;
-    margin: 0;
-    font-size: var(--figma-label-size);
-    line-height: 1.4;
-    font-weight: 400;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    color: var(--text);
-  }
   #refRoot #s1 :is(.data-card .card-heading .btn,[data-print-report]):enabled:hover { background: var(--hover); }
   #refRoot #s1 :is(.data-card .card-heading .btn,[data-print-report]) svg { order: -1; width: 16px; }
   #refRoot[data-theme] #reportShell > .report-filter { border-color: var(--desktop-panel-border); border-radius: min(12px, var(--workspace-radius)); }

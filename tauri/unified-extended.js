@@ -850,7 +850,11 @@ function resetLocalPeriod(name){
  resetScope(scope);
 }
 function resetScope(next){
- if(!next){scope=null;clearExtended();return;}
+ if(!next){
+  scope=null;clearExtended();
+  if(window.periodDynamics?.active())return window.periodDynamics.refresh(null);
+  return;
+ }
  scope=copyScope(next);
  scope.workspaceToken??=window.sharedWorkspace?.state?.workspace_token;
  const refreshingComparison=referencePanel('comparison')&&activeView==='dashboard'&&$('advancedAnalytics').open;

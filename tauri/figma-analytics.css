@@ -189,6 +189,14 @@
 #refNative[data-panel] .detail-comparison-totals th:not(:first-child) {text-align:right}
 #refNative[data-panel] #comparison:has(#referenceComparisonTotals:not([hidden])) #kpis {display:none}
 #refNative[data-panel] #comparison .detail-comparison-options {flex:1 1 19rem;max-width:28rem;margin:0}
+/* Both period views start their own settings on a new line. Only the
+   shared controls determine where the view switch wraps. */
+#refNative[data-panel] #comparison .detail-settings:has(> .period-dynamics-switch:not([hidden])) {align-content:flex-start}
+#refNative[data-panel] #comparison .period-dynamics-switch:not([hidden]) ~ .detail-comparison-options {
+  flex-basis:100%;max-width:none;
+}
+#refNative #comparison .detail-comparison-options #comparisonMetrics {max-width:28rem}
+#refRoot #toolsPage #refNative #comparison .detail-settings > .period-dynamics-switch > button {font-weight:600}
 #refNative[data-panel] #comparison[data-empty] .detail-comparison-options,
 #refNative[data-panel] #usualPanel[data-empty] .extended-filters > fieldset:has(#usualMetrics),
 #refNative[data-panel] #usualPanel[data-empty] > #usualCoverage,
@@ -523,6 +531,13 @@
  display:grid;grid-template-columns:minmax(0,1fr);gap:var(--figma-gap-sm);min-width:0;max-width:100%
 }
 #refNative #comparison .period-dynamics > p:empty {display:none}
+#refNative #comparison .period-dynamics-guide {min-height:0}
+#refNative #comparison .period-dynamics-guide [role=status] {
+ display:grid;gap:var(--figma-gap-xs);overflow-wrap:anywhere;text-wrap:pretty;
+}
+#refNative #comparison .period-dynamics-guide button {
+ max-width:100%;white-space:normal;overflow-wrap:anywhere;
+}
 /* Keep both row identifiers visible when comparing the last columns. */
 @media screen {
   #refNative #comparison .period-dynamics-points .table {

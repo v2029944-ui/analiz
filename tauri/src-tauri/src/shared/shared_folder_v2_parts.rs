@@ -424,12 +424,12 @@ pub(super) fn stage(db: &Connection, store: &Store, k: u64, old: Option<&str>,
     Ok(next)
 }
 
-pub(super) fn publish_checked(store: &Store, changes: &[Change],
+pub(super) fn publish_checked(put: &mut dyn FnMut(Vec<u8>) -> Result<Hash>, changes: &[Change],
                               progress: Option<&dyn Fn(usize, usize)>) -> Result<()> {
     if let Some(notify) = progress { notify(0, changes.len()); }
     for (index, Change(k,value)) in changes.iter().enumerate() {
         if let Some(item) = value {
-            store.put(b'P', &encode(b'P', &(*k,item))?)?;
+            put(encode(b'P', &(*k,item))?)?;
         }
         if let Some(notify) = progress { notify(index + 1, changes.len()); }
     }

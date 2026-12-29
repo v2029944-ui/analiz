@@ -192,11 +192,71 @@ class PeriodDynamics(PreparedDesktop):
     def test_organization_picker_text_contrast(self):
         check_organization_contrast(self.page, common_filters(self.page), self.output)
 
+    def test_calendar_swaps_a_whole_year_without_blank_cards_or_a_second_read(self):
+        page = self.page
+        page.evaluate("""() => {
+            const invoke = __TAURI__.core.invoke.bind(__TAURI__.core);
+            window.yearReads = [];
+            __TAURI__.core.invoke = async (command, args) => {
+                if (command !== 'native_report_year') return invoke(command, args);
+                const {year} = args.request;
+                yearReads.push(year);
+                if (year === yearReads[0] - 1)
+                    await new Promise(resolve => window.finishPrevious = resolve);
+                if (year !== yearReads[0]) return reportCalendar(year);
+                const point = {available_reports:1, available_total:{count:1,amount:421}};
+                return reportCalendar(year, {annual:point,months:{
+                    '01':{status:'complete',loaded:1,reports:1,sources:['day'],point}
+                }});
+            };
+        }""")
+        page.locator("#refImport").click()
+        page.locator("#unifiedUploadCalendar").click()
+        grid = page.locator("#reportCalendar")
+        heading = page.locator("#referenceReportYear")
+        status = page.locator(".calendar-year-status")
+        back, forward = page.locator("#calendarPrev"), page.locator("#calendarNext")
+        expect(status).to_contain_text("421,00")
+        year = page.evaluate("yearReads[0]")
+        page.wait_for_function("typeof window.finishPrevious === 'function'")
+        expect(grid).to_have_attribute("aria-busy", "false")
+        expect(heading).to_have_text(f"{year} год")
+        before = grid.bounding_box()
+        position = back.bounding_box()["y"]
+        back.press("Enter")
+        expect(status).to_contain_text(f"Загружаем {year - 1} год")
+        expect(heading).to_have_text(f"{year} год")
+        expect(grid).to_have_attribute("aria-busy", "true")
+        self.assertTrue(grid.evaluate("el => el.inert"))
+        self.assertEqual(
+            grid.locator("button").evaluate_all("nodes => nodes.map(n => n.dataset.month)"),
+            [f"{year}-{m:02d}" for m in range(1, 13)],
+        )
+        expect(back).to_be_focused()
+        self.assertAlmostEqual(back.bounding_box()["y"], position, delta=1)
+        page.evaluate("finishPrevious()")
+        expect(heading).to_have_text(f"{year - 1} год")
+        expect(grid).to_have_attribute("aria-busy", "false")
+        self.assertFalse(grid.evaluate("el => el.inert"))
+        expect(grid.locator("button").first).to_have_attribute("data-month", f"{year - 1}-01")
+        expect(status).not_to_contain_text("421,00")
+        for axis in ("y", "height"):
+            self.assertAlmostEqual(grid.bounding_box()[axis], before[axis], delta=1)
+        # The initial year is still cached. Return in the same event turn.
+        rendered = forward.evaluate("""el => {
+            el.click();
+            return Array.from(document.querySelectorAll('#reportCalendar button'), n => n.dataset.month);
+        }""")
+        self.assertEqual(rendered, [f"{year}-{m:02d}" for m in range(1, 13)])
+        expect(status).to_contain_text("421,00")
+        self.assertEqual(page.evaluate("yearReads.filter(y => y===yearReads[0])"), [year])
+        self.assertEqual(page.evaluate("yearReads.filter(y => y===yearReads[0]-1)"), [year - 1])
+
     def test_report_and_group_tabs_keep_the_rendered_page_on_return(self):
         page = self.page
         page.evaluate("""() => {
             const invoke = window.__TAURI__.core.invoke.bind(window.__TAURI__.core);
-            window.tabReads = {groups: 0, calendar: 0, quality: 0};
+            window.tabReads = {groups: 0, calendar: [], quality: 0};
             window.__TAURI__.core.invoke = async (command, args) => {
                 if (command === 'unified_management_page') {
                     const groups = args.kind === 'groups' || args.kind === 'group_tree';
@@ -205,7 +265,7 @@ class PeriodDynamics(PreparedDesktop):
                                   : {rows:[],total:0,grouped:0};
                 }
                 if (command === 'native_report_year') {
-                    ++tabReads.calendar;
+                    tabReads.calendar.push(args.request.year);
                     return reportCalendar(args.request.year);
                 }
                 if (command === 'unified_quality_page') {
@@ -243,9 +303,12 @@ class PeriodDynamics(PreparedDesktop):
         expect(page.locator("#qualitySummary")).to_contain_text(
             "Замечаний по выбранным условиям нет"
         )
-        self.assertEqual(
-            page.evaluate("tabReads"), {"groups": 1, "calendar": 1, "quality": 1}
-        )
+        reads = page.evaluate("tabReads")
+        years = reads.pop("calendar")
+        self.assertEqual(reads, {"groups": 1, "quality": 1})
+        # Only adjacent, distinct preloads are allowed in addition to this year.
+        self.assertEqual(len(years), len(set(years)))
+        self.assertTrue(set(years).issubset({years[0] - 1, years[0], years[0] + 1}))
 
     def test_period_comparison_keeps_results_visible_while_reopening(self):
         self.view.click()
@@ -868,6 +931,68 @@ class PeriodDynamics(PreparedDesktop):
                 self.assertGreaterEqual(positions["room"], -1, positions)
                 self.assertLess(positions["right"], positions["width"] * 0.7, positions)
 
+    def test_comparison_switch_stays_under_the_pointer_in_both_modes(self):
+        switch = self.panel.get_by_role("group", name="Представление сравнения периодов")
+        buttons = (self.totals, self.view)
+        metrics = self.panel.locator("#comparisonMetrics")
+        settings = self.panel.locator(".period-dynamics-settings")
+        expect(metrics).to_be_visible()
+        for width in (1440, 1920, 720):
+            with self.subTest(width=width):
+                self.page.set_viewport_size({"width": width, "height": 900})
+                switch.evaluate("n => n.scrollIntoView({block:'center', behavior:'instant'})")
+                before = [button.bounding_box() for button in buttons]
+                observations = []
+                for target, shown, hidden in (
+                    (self.view, settings, metrics),
+                    (self.totals, metrics, settings),
+                ):
+                    target.click()
+                    expect(target).to_be_focused()
+                    expect(target).to_have_attribute("aria-pressed", "true")
+                    expect(shown).to_be_visible()
+                    expect(hidden).to_be_hidden()
+                    observations.append([button.bounding_box() for button in buttons])
+                for after in observations:
+                    for original, current in zip(before, after, strict=True):
+                        for edge in ("x", "y", "width", "height"):
+                            self.assertAlmostEqual(
+                                original[edge], current[edge], delta=1, msg=(edge, before, after)
+                            )
+
+    def test_comparison_keeps_scroll_and_local_status_while_the_graph_is_loading(self):
+        page = self.page
+        expect(self.panel.locator("#comparisonTable table").first).to_be_visible()
+        # Enter through the compact tabs, then use the rail in a taller window.
+        page.set_viewport_size({"width": 720, "height": 650})
+        page.locator('#analyticsTabs [data-section="comparison"]').click()
+        page.set_viewport_size({"width": 1440, "height": 1060})
+        page.locator('[data-page="comparison"][data-section="comparison"]:visible').first.click()
+        page.evaluate("""() => {
+            const invoke = __TAURI__.core.invoke.bind(__TAURI__.core);
+            __TAURI__.core.invoke = async (command, args) => {
+                if (command === 'native_analysis_work_timelines' && !window.finishTimeline)
+                    await new Promise(resolve => window.finishTimeline = resolve);
+                return invoke(command, args);
+            };
+        }""")
+        expect(self.view).to_be_in_viewport()
+        position = self.view.bounding_box()
+        scroll = page.evaluate("scrollY")
+        self.view.press("Enter")
+        page.wait_for_function("typeof finishTimeline === 'function'")
+        status = page.locator("#comparisonUpdateStatus")
+        expect(status).to_have_text("Обновление сравнения…")
+        expect(page.locator("#appActivity")).to_be_hidden()
+        expect(self.view).to_be_focused()
+        self.assertAlmostEqual(page.evaluate("scrollY"), scroll, delta=1)
+        for edge in ("x", "y"):
+            self.assertAlmostEqual(self.view.bounding_box()[edge], position[edge], delta=1)
+        page.evaluate("finishTimeline()")
+        expect(self.dynamic.locator("svg .chart-series").first).to_be_visible()
+        expect(status).to_be_empty()
+        self.assertAlmostEqual(self.view.bounding_box()["y"], position["y"], delta=1)
+
     def test_dynamics_view_switch_keeps_the_same_gap_above_lines_and_points(self):
         self.view.click()
         switch = self.dynamic.get_by_role("group", name="Отображение динамики")
@@ -884,6 +1009,119 @@ class PeriodDynamics(PreparedDesktop):
                     box = switch.bounding_box()
                     gap = content.bounding_box()["y"] - box["y"] - box["height"]
                     self.assertAlmostEqual(gap, 12, delta=1)
+
+    def test_dynamics_opens_work_picker_but_waits_for_applied_filters(self):
+        self.page.evaluate("() => referenceFilters.setWorks(true, [])")
+        self.view.click()
+        guide = self.dynamic.locator(".period-dynamics-guide")
+        status = guide.get_by_role("status")
+        expect(status).to_contain_text("Сейчас выбраны все работы")
+        expect(status).to_contain_text("отметьте хотя бы одну работу или группу")
+        expect(status).to_contain_text("две линии — по одной за каждый период")
+        expect(status).to_contain_text("«Снять выбор», отметьте нужные строки")
+        expect(status).to_contain_text("«Готово». Затем в общих фильтрах нажмите «Применить»")
+        expect(self.dynamic.get_by_role("button", name="Повторить загрузку")).to_be_hidden()
+        for width in (720, 1440):
+            self.page.set_viewport_size({"width": width, "height": 900})
+            self.assertTrue(guide.evaluate("""el => [el, ...el.querySelectorAll('button, p, h3')]
+                .every(n => n.scrollWidth <= n.clientWidth + 1 && n.scrollHeight <= n.clientHeight + 1)"""))
+
+        guide.get_by_role("button", name="Выбрать работы и группы").press("Enter")
+        sheet = self.page.locator("#sheet")
+        sheet.get_by_role("button", name="Снять выбор", exact=True).click()
+        sheet.get_by_role("checkbox", name="Альфа", exact=True).check()
+        sheet.get_by_role("button", name="Готово", exact=True).click()
+        expect(guide).to_be_visible()
+        self.assertTrue(self.page.evaluate("referenceFilters.scope.allNames"))
+        grids = "fixture.calls.filter(c => c.command === 'native_dynamics_grid').length"
+        self.assertEqual(self.page.evaluate(grids), 0)
+        apply_filter_edits(self.page, required=True)
+        expect(self.dynamic.locator(".chart-legend [data-period-role]")).to_have_text(
+            ["Альфа · Базовый", "Альфа · Анализируемый"]
+        )
+        self.assertEqual(self.page.evaluate(grids), 1)
+        expect(guide).to_be_hidden()
+
+    def test_dynamics_all_works_shortcut_changes_only_local_lines_and_composition(self):
+        self.page.evaluate("() => referenceFilters.setWorks(true, [])")
+        self.view.click()
+        before = self.page.evaluate("referenceFilters.scope")
+        by_org = self.dynamic.get_by_role("button", name="Показать все работы по подразделениям")
+        legend = self.dynamic.locator(".chart-legend [data-period-role]")
+        by_org.press("Enter")
+        expect(legend).to_have_count(6)
+        composition = self.panel.get_by_label("Состав показателя", exact=True)
+        composition.select_option("selected")
+        expect(self.dynamic.get_by_role("status")).to_contain_text("по отмеченным работам")
+        by_org.click()
+        expect(composition).to_have_value("all")
+        expect(legend).to_have_count(6)
+        self.assertEqual(self.page.evaluate("referenceFilters.scope"), before)
+
+    def test_dynamics_does_not_offer_all_works_for_empty_selection_or_exclusions(self):
+        self.page.evaluate("() => referenceFilters.setWorks(false, [])")
+        self.view.click()
+        note = self.dynamic.get_by_role("status")
+        by_org = self.dynamic.get_by_role("button", name="Показать все работы по подразделениям")
+        expect(note).to_contain_text("Не выбрано ни одной работы или группы")
+        expect(note).not_to_contain_text("Снять выбор")
+        expect(by_org).to_be_hidden()
+        self.page.evaluate("() => referenceFilters.setWorks(true, [], false, false, ['group:g'])")
+        expect(note).to_contain_text("только исключения")
+        expect(note).to_contain_text("Снять выбор")
+        expect(by_org).to_be_hidden()
+
+    def test_dynamics_empty_departments_keep_dates_and_open_department_picker(self):
+        self.view.click()
+        legend = self.dynamic.locator(".chart-legend [data-period-role]")
+        expect(legend).to_have_count(8)
+        self.page.evaluate("() => referenceFilters.setOrganizations([])")
+        expect(self.dynamic.get_by_role("status")).to_contain_text("хотя бы одно подразделение")
+        expect(legend).to_have_count(0)
+        dates = self.panel.locator(".detail-date-scope")
+        expect(dates).to_contain_text("01.02.2024 — 04.02.2024")
+        expect(dates).to_contain_text("01.01.2024 — 04.01.2024")
+        lines = self.panel.get_by_role("group", name="Линии", exact=True)
+        composition = self.panel.get_by_label("Состав показателя", exact=True)
+        lines.get_by_role("button", name="Подразделения", exact=True).click()
+        expect(composition).to_be_visible()
+        lines.get_by_role("button", name="Работы и группы", exact=True).click()
+        expect(composition).to_be_hidden()
+        self.dynamic.get_by_role("button", name="Выбрать подразделения").click()
+        sheet = self.page.locator("#sheet")
+        sheet.get_by_role("checkbox", name="Север", exact=True).check()
+        sheet.get_by_role("button", name="Применить", exact=True).click()
+        self.assertEqual(self.page.evaluate("referenceFilters.scope.organizations"), [])
+        apply_filter_edits(self.page, required=True)
+        expect(legend).to_have_count(8)
+        self.assertEqual(self.page.evaluate("referenceFilters.scope.organizations"), ["Север"])
+        expect(self.dynamic.locator(".period-dynamics-guide")).to_be_hidden()
+
+    def test_dynamics_does_not_guide_to_stale_filters_during_failed_period_read(self):
+        self.view.click()
+        self.page.evaluate("() => referenceFilters.setOrganizations([])")
+        guide = self.dynamic.locator(".period-dynamics-guide")
+        expect(guide).to_contain_text("Не выбрано ни одного подразделения")
+        self.page.evaluate("""() => {
+            const workspace = window.sharedWorkspace;
+            window.sharedWorkspace = {...workspace, state:{...workspace.state, daily_source_filters:true}};
+            const invoke = __TAURI__.core.invoke.bind(__TAURI__.core);
+            __TAURI__.core.invoke = async (command, args) => {
+                if (command !== 'native_daily_bounds') return invoke(command, args);
+                await new Promise(resolve => window.endBounds = resolve);
+                throw Error('Ошибка чтения периодов');
+            };
+            window.changeScope = referenceFilters.setOrganizations(['Север']);
+        }""")
+        self.page.wait_for_function("typeof window.endBounds === 'function'")
+        expect(guide).to_be_hidden()
+        dates = self.panel.locator(".detail-date-scope")
+        expect(dates).not_to_contain_text("Нет выбранного периода")
+        self.page.evaluate("async () => { endBounds(); await changeScope; }")
+        expect(guide).to_be_hidden()
+        expect(dates).to_contain_text("Не удалось загрузить периоды")
+        expect(dates).to_contain_text("«Повторить загрузку периодов»")
+        expect(common_filters(self.page).locator("[data-retry-periods]")).to_be_enabled()
 
     def test_dynamics_group_captions_share_a_baseline(self):
         self.view.click()
@@ -1290,6 +1528,7 @@ class PeriodDynamics(PreparedDesktop):
         expect(self.dynamic.get_by_role("status")).to_contain_text(
             "Источник временно недоступен"
         )
+        expect(self.dynamic.locator(".period-dynamics-guide")).to_be_hidden()
         expect(self.dynamic.get_by_role("button", name="Печать итогов")).to_be_hidden()
         self.page.evaluate("fixture.fail=null")
         self.dynamic.get_by_role("button", name="Повторить загрузку").click()

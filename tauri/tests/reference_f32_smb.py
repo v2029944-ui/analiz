@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from playwright.sync_api import expect
+from parts_import_dialog import answer_parts_import
 from reference_data_smoke import choose_calendar_date
 from reference_print_periods import _check_button, _csv_rows, _number
 from shared_period_controls import (
@@ -231,12 +232,19 @@ def import_book(
         if replace:
             page.locator("#replaceExisting").check()
     save = page.locator("#saveImport")
-    prompt = "Повторно проверить Excel и сохранить"
+
+    def answer(accept):
+        if source is None:
+            confirm(client, save, "Повторно проверить Excel и сохранить", accept=accept)
+        else:
+            save.click()
+            answer_parts_import(page, accept=accept)
+
     if cancel:
-        confirm(client, save, prompt, accept=False)
+        answer(False)
         wait_for_text(page, "#unifiedImportStatus", "Сохранение отменено")
         assert client.state() == before, "Cancelled Excel save changed the checkout"
-    confirm(client, save, prompt)
+    answer(True)
     text = (
         "Сохранено отчётов: 1"
         if source is None

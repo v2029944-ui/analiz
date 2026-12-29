@@ -57,6 +57,25 @@ test('activity does not read layout to anchor an inactive history panel',async()
  ui.pending[0].resolve([]);await read;
  assert.equal(reads,0);
 });
+test('year preload stays accounted for without moving the header or concealing other operations',async()=>{
+ const ui=setup();ui.ids.reportCalendar={getAttribute:()=> 'true'};
+ ui.loadBridge();ui.loadStatus();
+ const api=ui.window.desktopAPI,calendar=api.nativeReportYear({year:2024});
+ ui.runTimers();
+ assert.equal(ui.window.tauriOperations.reads,1);
+ assert.equal(ui.ids.appActivity.hidden,true);
+ const read=api.nativeReportPage(1,{});
+ ui.runTimers();assert.equal(ui.ids.appActivity.hidden,false);
+ ui.pending[1].resolve([]);await read;
+ assert.equal(ui.ids.appActivity.hidden,true);
+ const save=api.nativeSetRuleChecked('Отчёт.xlsx',{type:'day',start:'2024-01-01'},1,'C:/Reports','test-signature');
+ ui.runTimers();assert.equal(ui.ids.appActivity.hidden,false);
+ ui.pending[2].resolve({});await save;
+ assert.equal(ui.ids.appActivity.hidden,true);
+ ui.pending[0].resolve({});await calendar;
+ assert.equal(ui.window.tauriOperations.reads,0);
+});
+
 test('bridge activity remains visible until concurrent reads and writes settle, including rejection',async()=>{
  const ui=setup();ui.loadBridge();ui.loadStatus();ui.version.resolve('1.6.2');
  assert.equal(ui.ids.appActivity.hidden,true);
@@ -199,6 +218,41 @@ test('the active report describes the work and stays busy after IPC until render
  ui.ids.regularityResults.setAttribute('aria-busy','false');
  ui.notifyDom();
  assert.equal(ui.ids.appActivity.hidden,true);
+});
+
+test('only the active comparison uses its inline status for slow totals and period graphs',()=>{
+ const ui=setup();
+ for(const id of ['refNative','comparisonTable','comparisonUpdateStatus','s1','refRoot'])ui.ids[id]=ui.document.createElement('div');
+ const status=ui.ids.comparisonUpdateStatus;
+ ui.ids.refNative.dataset.panel='comparison';
+ status.dataset.pending='true';
+ ui.loadStatus();
+ function activity(commands,saves=0){
+  ui.window.dispatchEvent({type:'tauri-operation-change',detail:{reads:commands.length-saves,saves,activeCommands:commands}});
+  ui.runTimers();
+  return !ui.ids.appActivity.hidden;
+ }
+ const graph=['native_analysis_work_timelines','unified_comparison_window','native_analysis_compare'];
+ assert.equal(activity(graph),false);
+ assert.equal(ui.main.attributes['aria-busy'],'true');
+ assert.equal(activity(['native_daily_analysis_compare','native_daily_analysis_compare_window','native_daily_analysis_trends']),false);
+ assert.equal(activity(['native_analysis_organization_trends']),false);
+ assert.equal(activity(['native_composition_page']),false);
+ assert.equal(activity([...graph,'native_report_page']),true);
+ assert.equal(activity([...graph,'export_csv'],1),true);
+ assert.match(ui.ids.appActivityText.textContent,/CSV/);
+ assert.equal(activity(graph,1),true);
+ ui.ids.refRoot.hasAttribute=()=>true;
+ ui.ids.s1.setAttribute('aria-busy','true');
+ assert.equal(activity(graph),true);
+ ui.ids.s1.setAttribute('aria-busy','false');
+ assert.equal(activity(graph),false);
+ status.dataset.pending='false';
+ assert.equal(activity(graph),true);
+ status.dataset.pending='true';
+ ui.ids.refNative.dataset.panel='chartPanel';
+ assert.equal(activity(graph),true);
+ assert.equal(activity([]),false);
 });
 
 test('a short write never flashes and a long transfer survives a failed overlapping preview',async()=>{

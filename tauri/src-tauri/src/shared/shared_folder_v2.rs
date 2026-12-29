@@ -10,6 +10,8 @@ use parts::{author, records};
 mod migration;
 #[path = "shared_live.rs"]
 pub(in crate::storage) mod live;
+#[path = "shared_workbook_files.rs"]
+mod workbook_files;
 #[path = "shared_runtime_v2.rs"]
 pub(in crate::storage) mod mounted;
 #[cfg(test)]
@@ -780,6 +782,14 @@ impl Apply<'_> {
     }
 
     fn walk(&mut self, d: u8, prefix: u64, old: Option<&str>, delta: Delta<'_>) -> Result<Option<Hash>> {
+        let store = self.store;
+        self.walk_nodes(d, prefix, old, delta, &mut |bytes| store.put(b'N', &bytes))
+    }
+
+    fn walk_nodes(
+        &mut self, d: u8, prefix: u64, old: Option<&str>, delta: Delta<'_>,
+        put: &mut dyn FnMut(Vec<u8>) -> Result<Hash>,
+    ) -> Result<Option<Hash>> {
         if let Delta::Receive(next) = &delta {
             if old == *next {
                 return Ok(old.map(str::to_owned));
@@ -797,8 +807,8 @@ impl Apply<'_> {
         let id = match delta {
             Delta::Publish(mut edits) => {
                 while let Some((key, group, rest)) = edits.split(56 - 8 * d) {
-                    let next = self.walk(d + 1, prefix << 8 | u64::from(key),
-                        links.get(&key).map(String::as_str), Delta::Publish(group))?;
+                    let next = self.walk_nodes(d + 1, prefix << 8 | u64::from(key),
+                        links.get(&key).map(String::as_str), Delta::Publish(group), put)?;
                     if let Some(next) = next {
                         links.insert(key, next);
                     } else {
@@ -813,7 +823,7 @@ impl Apply<'_> {
                     if old == Some(hash(&bytes).as_str()) {
                         return Ok(old.map(str::to_owned));
                     }
-                    Some(self.store.put(b'N', &bytes)?)
+                    Some(put(bytes)?)
                 }
             }
             Delta::Receive(next) => {
@@ -827,9 +837,9 @@ impl Apply<'_> {
                 let keys: BTreeSet<_> = links.keys().chain(new.keys()).copied().collect();
                 for key in keys {
                     if links.get(&key) != new.get(&key) {
-                        self.walk(d + 1, prefix << 8 | u64::from(key),
+                        self.walk_nodes(d + 1, prefix << 8 | u64::from(key),
                             links.get(&key).map(String::as_str),
-                            Delta::Receive(new.get(&key).map(String::as_str)))?;
+                            Delta::Receive(new.get(&key).map(String::as_str)), put)?;
                     }
                 }
                 links = new;
@@ -938,6 +948,12 @@ fn activate(tx: Transaction<'_>, store: &Store, profile: u64, next: Commit) -> R
     store.counters.borrow_mut().local_commits += 1;
     store.stop(Fault::AfterLocalCommit)?;
     Ok(next)
+}
+
+enum SubmitMode<'a> {
+    Serial,
+    ManualExcel,
+    Startup(&'a dyn Fn(usize, usize)),
 }
 
 impl Client {
@@ -1086,10 +1102,10 @@ impl Client {
     }
 
     fn submit(&mut self, intent: &Intent) -> Result<Commit> {
-        self.submit_with_progress(intent, None)
+        self.submit_with_mode(intent, SubmitMode::Serial)
     }
 
-    fn submit_with_progress(&mut self, intent: &Intent, progress: Option<&dyn Fn(usize, usize)>)
+    fn submit_with_mode(&mut self, intent: &Intent, mode: SubmitMode<'_>)
         -> Result<Commit>
     {
         if self.store.durable {
@@ -1119,7 +1135,7 @@ impl Client {
         self.store.counters.borrow_mut().journal_commits += 1;
         self.store.counters.borrow_mut().local_writes += bytes.len() as u64;
         self.store.stop(Fault::AfterIntent)?;
-        self.publish_with_progress(&base, intent, progress)
+        self.publish_with_mode(&base, intent, mode)
     }
 
     #[cfg(test)]
@@ -1139,12 +1155,20 @@ impl Client {
     }
 
     fn publish(&mut self, base: &Commit, intent: &Intent) -> Result<Commit> {
-        self.publish_with_progress(base, intent, None)
+        self.publish_with_mode(base, intent, SubmitMode::Serial)
     }
 
-    fn publish_with_progress(&mut self, base: &Commit, intent: &Intent,
-                             progress: Option<&dyn Fn(usize, usize)>) -> Result<Commit> {
+    fn publish_with_mode(&mut self, base: &Commit, intent: &Intent,
+                         mode: SubmitMode<'_>) -> Result<Commit> {
         let store = &self.store;
+        // Only the reviewed desktop Excel path can overlap file I/O. Startup,
+        // recovery, ordinary edits and small changes keep their serial path.
+        let parallel = matches!(mode, SubmitMode::ManualExcel)
+            && store.records && intent.chunks.len() >= workbook_files::MIN_CHUNKS;
+        let progress = match mode {
+            SubmitMode::Startup(callback) => Some(callback),
+            _ => None,
+        };
         let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
         if store.records {
             check(marker(&tx,store,self.profile)?.version.as_ref()==Some(base),"changed local parent")?;
@@ -1155,7 +1179,9 @@ impl Client {
         } else {
             Batch::Pilot(&intent.edits)
         };
-        let root = apply.walk(0, 0, base.root.as_deref(), Delta::Publish(changes))?;
+        let root = store.put_objects(b'N', parallel, |put| {
+            apply.walk_nodes(0, 0, base.root.as_deref(), Delta::Publish(changes), put)
+        })?;
         if store.typed {
             parts::complete(&tx, store, root.as_deref())?;
         }
@@ -1164,7 +1190,9 @@ impl Client {
                 author::check_root(&tx,store,self.profile,intent,root.as_deref())?;
             }
             // Only validated payloads can escape the private transaction.
-            parts::publish_checked(store, &intent.chunks, progress)?;
+            store.put_objects(b'P', parallel, |put| {
+                parts::publish_checked(put, &intent.chunks, progress)
+            })?;
         }
         check(store.tip()? == *base, "stale before publication")?;
         store.writable()?;

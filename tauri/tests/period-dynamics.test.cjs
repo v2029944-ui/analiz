@@ -78,6 +78,39 @@ function workApi(lookup,amounts=[]) {
  return {api,calls};
 }
 
+test('dynamics identifies which shared selection to edit before requesting the calendar',async()=>{
+ let calls=0;
+ const feature=fixture({nativeDynamicsGrid(){calls++;throw Error('Unexpected grid read');}});
+ const byOrg={kind:'organizations',composition:'selected'};
+ for(const [s,settings,field,reason,action] of [
+  [scope([],{allNames:true}),{},'works',/выбраны все работы/,/хотя бы одну работу или группу.*две линии/],
+  [scope([]),{},'works',/Не выбрано ни одной работы/,/отметьте хотя бы одну работу или группу/],
+  [scope([],{allNames:true}),byOrg,'works',/выбраны все работы/,/по отмеченным работам/],
+  [scope([],{allNames:true,excludedGroupKeys:['group:g']}),{},'works',/исключения/,/хотя бы одну работу или группу/],
+  [scope(undefined,{organizations:[]}),{},'orgs',/подразделения/,/хотя бы одно подразделение.*Применить/],
+  [scope(undefined,{nameRows:[]}),{},'works',/больше нет в списке/,/заново отметьте/],
+  [scope([items[0],{...items[1],name:items[0].name}]),{},'works',/совпадают названия/,/по одной позиции/]
+ ]){
+  await assert.rejects(capture(feature,defaultRanges,settings,s),error=>{
+   assert.equal(error.field,field);
+   assert.match(error.message,reason);assert.match(error.steps,action);
+   return true;
+  });
+ }
+ assert.equal(calls,0);
+});
+
+test('organization lines accept all works or exclusions without changing the applied filter',async()=>{
+ const feature=fixture(),s=scope([],{allNames:true,excludedGroupKeys:['group:g']});
+ const before=copy(s);
+ const selected=await capture(feature,defaultRanges,{kind:'organizations',composition:'selected'},s);
+ assert.deepEqual(copy(selected.selection),{excludeGroups:['group:g']});
+ const all=await capture(feature,defaultRanges,{kind:'organizations',composition:'all'},s);
+ assert.deepEqual(copy(all.selection),[]);
+ assert.deepEqual(copy(all.objects.map(o=>o.key)),orgs);
+ assert.deepEqual(copy(s),before);
+});
+
 test('independent pairs keep missing first and middle dates, observed zero and position outside the shorter side',async()=>{
  const after=[1,2,3,4,5].map(day=>bucket('2024-02-0'+day,{amount:day*11}));
  const {api,calls}=workApi(from=>from==='2024-01-01'?[

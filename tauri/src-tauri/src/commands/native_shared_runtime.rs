@@ -105,15 +105,14 @@ pub async fn shared_workspace_choose_folder(
         };
         let folder = folder.into_path().map_err(|e| e.to_string())?;
         if runtime.status()?.parts_only == Some(true)
-            && std::fs::read_dir(&folder).map_err(|e| e.to_string())?.next().is_none()
+            && runtime.is_creation_target(&folder)?
         {
-            let prompt = format!("Создать общую базу A/B в пустой папке «{}»?\n\nДля работы с ней на всех компьютерах нужна поддержка A/B. Личные отчёты останутся в личной базе.", folder.display());
-            if !app.dialog().message(prompt).parent(&parent)
-                .buttons(MessageDialogButtons::OkCancel).blocking_show()
-            {
+            if !runtime.confirm_empty_folder(&folder, |prompt| {
+                app.dialog().message(prompt).parent(&parent)
+                    .buttons(MessageDialogButtons::OkCancel).blocking_show()
+            })? {
                 return Ok(None);
             }
-            runtime.grant_folder(folder.clone(), true)?;
         } else {
             runtime.grant(folder.clone())?;
         }

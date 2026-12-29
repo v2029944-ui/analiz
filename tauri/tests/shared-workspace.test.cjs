@@ -19,7 +19,7 @@ function fixture(initial=personal) {
     if(name==='shared_workspace_status')return scenario.server;
     if(name==='open_database_folder')return scenario.openDatabaseFolder?.();
     if(name==='shared_workspace_choose_folder')return scenario.selected;
-    if(name==='shared_workspace_connect'){assert.equal(args.folder,scenario.selected);scenario.server=team;return team;}
+    if(name==='shared_workspace_connect'){assert.equal(args.folder,scenario.selected);return scenario.server=scenario.connected||team;}
     if(name==='shared_workspace_disconnect'){assert.equal(args.workspaceToken,scenario.server.workspace_token);return scenario.server=personal;}
     if(name==='shared_workspace_sync'){if(scenario.syncError)throw Error(scenario.syncError);return scenario.syncResult||scenario.server;}
     if(name==='shared_workspace_discard_pending'){
@@ -320,6 +320,34 @@ test('reset confirms the exact share and missing generation without touching per
     await blocked.click('sharedWorkspaceReset');
     assert.equal(blocked.calls.length,1);
   }
+});
+
+test('a cleared A/B folder requires a new picker choice and refreshes even at the same path',async()=>{
+  const error='Общая папка пуста. Выберите эту же папку и подтвердите сброс привязки.';
+  const missing={...team,parts_only:true,report_parts:true,generation:4,available:false,error};
+  const f=fixture(missing);
+  await f.window.sharedWorkspace.init();
+  assert.equal(f.node('sharedWorkspaceMessage').textContent,error);
+  assert.equal(f.node('sharedWorkspaceConnect').textContent,'Выбрать другую общую папку');
+  assert.equal(f.node('sharedWorkspaceConnect').disabled,false);
+  await f.tick();
+  await f.click('sharedWorkspaceRetry');
+  assert.ok(!f.calls.some(c=>c.name==='shared_workspace_choose_folder'));
+  const revocations=f.scenario.revocations;
+  await f.click('sharedWorkspaceConnect'); // The native dialog was cancelled.
+  assert.equal(f.scenario.revocations,revocations);
+  assert.equal(f.window.sharedWorkspace.state.workspace_token,missing.workspace_token);
+  assert.ok(!f.calls.some(c=>c.name==='shared_workspace_connect'));
+  f.scenario.selected=missing.folder;
+  f.scenario.connected={...missing,generation:1,available:true,error:null,workspace_token:'new-share'};
+  await f.click('sharedWorkspaceConnect');
+  const connects=f.calls.filter(c=>c.name==='shared_workspace_connect');
+  assert.equal(connects.length,1);
+  assert.deepEqual(Object.keys(connects[0].args),['folder']);
+  assert.equal(f.refreshes.at(-1).workspace_token,'new-share');
+  assert.equal(f.node('sharedDatabasePath').textContent,missing.folder);
+  assert.equal(f.node('sharedWorkspaceMessage').hidden,true);
+  assert.ok(!f.calls.some(c=>/reset_apply|discard_pending|disconnect/.test(c.name)));
 });
 
 test('snapshot retention confirms the shared folder and limit before enabling automatic deletion',async()=>{

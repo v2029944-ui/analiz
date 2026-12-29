@@ -1689,7 +1689,10 @@ test('daily F-32 uses the reviewed source and ordinary weeks keep their existing
  assert.equal(calls.filter(([kind])=>kind==='apply').length,0);
  ui.nodes.f32ImportOtherSource.checked=false;
  ui.nodes.replaceExisting.checked=true;await ui.nodes.saveImport.click();assert.equal(calls.filter(([kind])=>kind==='apply').length,0);
- ui.nodes.f32ImportOtherSource.checked=true;await ui.nodes.saveImport.click();
+ ui.nodes.f32ImportOtherSource.checked=true;
+ const saving=ui.nodes.saveImport.click();
+ await ui.nodes.excelImportDialog.querySelectorAll('button').find(b=>b.textContent==='Проверить и сохранить').click();
+ await saving;
  const applied=calls.find(([kind])=>kind==='apply')[1];
  assert.equal(applied.sourceId,'a');assert.equal(applied.reviewToken,'c'.repeat(128));
  assert.equal(applied.confirmation.replacePart,true);assert.equal(applied.confirmation.acceptOtherSource,true);
@@ -1822,7 +1825,9 @@ async function directExcel({apply,preview,confirm,personal=false,period=false,se
   nativeLegacyImportPreview:async()=>({reviewToken:'a'.repeat(64),revision:1,reportCount:1,rowCount:2,
    conflicts:{new_reports:1,replacements:0},quality:{},sampleReports:[],...periodPlan}),nativeLegacyImportApply:(_source,_options,_reviewToken,confirmation)=>send({confirmation}),sharedSync:()=>{calls.sync++;}});
  ui.window.sharedWorkspace={state,sync:()=>{calls.sync++;}};
- ui.window.confirm=message=>{calls.confirm++;return confirm?confirm(ui,message):true;};
+ const answer=message=>{calls.confirm++;return confirm?confirm(ui,message):true;};
+ if(period)ui.window.confirm=answer;
+ else {ui.UI.answerExcel=answer;ui.window.confirm=()=>assert.fail('A/B opened a native message box');}
  ui.UI.refresh=async()=>{calls.refresh++;ui.snapshot();};
  ui.snapshot();const n=ui.nodes;
  await n.excelFile.click();n.importFormat.value='legacy';await n.importFormat.fire('change');await flush();
@@ -1838,6 +1843,45 @@ async function directExcel({apply,preview,confirm,personal=false,period=false,se
  await inspect();
  return {ui,n,state,calls,save,inspect,status:()=>n.unifiedImportStatus.textContent};
 }
+test('A/B consent is modal, closes before Apply, and never repeats the write while waiting',async()=>{
+ for(const personal of [true,false]){
+  const pending=deferred();
+  const x=await directExcel({personal,apply:async review=>{await pending.promise;return {...review};}});
+  const {ui,n,calls}=x;
+  ui.UI.answerExcel=null;
+  const start=()=>{
+   n.replaceExisting.checked=n.f32ImportOtherSource.checked=true;
+   return n.saveImport.click();
+  };
+  const cancelled=start();
+  const dialog=n.excelImportDialog;
+  assert.equal(dialog.open,true);
+  assert.equal(dialog.attrs['aria-labelledby'],'excelImportDialogTitle');
+  assert.equal(dialog.attrs['aria-describedby'],'excelImportDialogText');
+  assert.match(n.excelImportDialogText.textContent,personal?/в личную базу/:/в общую базу/);
+  const cancel=dialog.querySelectorAll('button').find(b=>b.textContent==='Отмена');
+  assert.ok(cancel.focused);
+  await dialog.fire('cancel');
+  await cancelled;
+  assert.equal(calls.apply,0);
+  assert.equal(dialog.isConnected,false);
+  assert.equal(n.saveImport.disabled,false);
+  const saving=start();
+  assert.equal(calls.apply,0);
+  const accept=n.excelImportDialog.querySelectorAll('button').find(b=>b.textContent==='Проверить и сохранить');
+  await accept.click();
+  await flush();
+  assert.equal(n.excelImportDialog.isConnected,false);
+  assert.equal(n.saveImport.disabled,true);
+  assert.equal(n.saveImport.textContent,'Сохраняем отчёты…');
+  await accept.click();await n.saveImport.click();
+  assert.equal(calls.apply,1);
+  pending.resolve();await saving;
+  assert.equal(calls.apply,1);
+  assert.notEqual(n.saveImport.textContent,'Сохраняем отчёты…');
+  assert.match(x.status(),/Изменено дней: 1/);
+ }
+});
 function assertUnknownExcel(x){
  const message=x.status();
  assert.match(message,/результат .*неизвестен/i);
