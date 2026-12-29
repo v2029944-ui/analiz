@@ -25,6 +25,8 @@ mod preview_workspace;
 mod publication_recovery;
 #[path = "shared_transfer_tests.rs"]
 mod transfers;
+#[path = "reconnect_after_reset.rs"]
+mod reconnect_after_reset;
 
 #[test]
 fn database_folders_resolve_the_personal_location_and_selected_share() {

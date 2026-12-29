@@ -1,5 +1,5 @@
-//! Start the normal Preview A/B runtime with synthetic user directories only.
-use analiz_storage_core::storage::{
+//! Run the normal Preview A/B runtime with synthetic directories in both crates.
+use crate::storage::{
     shared_runtime::{Access, Runtime, WorkspaceStatus},
     AppRestoreLock, Storage,
 };
