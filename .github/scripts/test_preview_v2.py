@@ -1,4 +1,5 @@
 """No network, real release or production signing material."""
+from contextlib import redirect_stdout
 import inspect
 import itertools
 import io
@@ -68,8 +69,8 @@ class Gate(unittest.TestCase):
                 check(**change)
 
 
-OLD = b"2.0.0-preview.15"
-NEW = b"2.0.0-preview.16"
+OLD = p.encode(dict(version="2.0.0-preview.15"))
+NEW = p.encode(dict(version="2.0.0-preview.16"))
 
 
 class Releases(unittest.TestCase):
@@ -82,7 +83,8 @@ class Releases(unittest.TestCase):
         self.fail = None
         self.add(p.CHANNEL_ID, p.LIVE, OLD)
         for target, replacement in [("api", self.api), ("public", self.public),
-                                    ("check_manifest", bytes.decode), ("VERSION", OLD.decode())]:
+                                    ("check_manifest", lambda data: p.parse(data)["version"]),
+                                    ("VERSION", p.parse(OLD)["version"])]:
             context = patch.object(p, target, replacement)
             context.start()
             self.addCleanup(context.stop)
@@ -106,6 +108,10 @@ class Releases(unittest.TestCase):
     def api(self, path, method="GET", body=None):
         if method != "GET":
             self.calls.append((path, method))
+        if path == "actions/runs/22/jobs?filter=latest&per_page=100":
+            return dict(jobs=[dict(id=i, run_id=22, head_sha=p.ENV["GITHUB_SHA"], name=name,
+                                   conclusion="success", status="completed")
+                              for i, name in enumerate(("verify", "windows / published-upgrade"), 1)])
         if path == "branches/main":
             return {"commit": {"sha": p.ENV["GITHUB_SHA"]}}
         if path == "releases/tags/" + p.FEED:
@@ -138,6 +144,42 @@ class Releases(unittest.TestCase):
                 "object": dict(type="commit", sha=p.ENV["GITHUB_SHA"])}
         raise AssertionError(path)
 
+    def test_dispatch_publication_through_evidence(self):
+        import tempfile
+        from pathlib import Path
+        version = p.parse(NEW)["version"]
+        key = "synthetic public input"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tauri/release-notes").mkdir(parents=True)
+            (root / f"tauri/release-notes/{version}.md").write_text("synthetic")
+            output = root / "output"
+
+            def candidate():
+                return ({p.FILE: b"fixture", p.FILE + ".sig": b"fixture-sig"}, NEW,
+                        dict(receipt=dict(app="c"*64), previous=p.sha(OLD), manifest=p.sha(NEW)))
+
+            with patch.object(p, "candidate", candidate), patch.object(p, "ROOT", root), \
+                    patch.object(p, "VERSION", version), patch.object(p, "validate_source"), \
+                    patch.object(p, "PIN", p.sha(key.encode())), redirect_stdout(io.StringIO()), \
+                    patch.dict(p.ENV, GITHUB_REPOSITORY=p.REPO, GITHUB_REF="refs/heads/main",
+                               GITHUB_WORKFLOW_REF=p.REPO+"/.github/workflows/preview-v2-publish.yml@refs/heads/main",
+                               GITHUB_REF_PROTECTED="true", GITHUB_EVENT_NAME="workflow_dispatch",
+                               GITHUB_WORKFLOW_SHA=p.ENV["GITHUB_SHA"], RUNNER_ENVIRONMENT="github-hosted",
+                               GITHUB_RUN_ID="22", GITHUB_RUN_ATTEMPT="1", GITHUB_OUTPUT=str(output),
+                               PUBLIC_KEY=key, OWNER_ACTIONS="5"):
+                for phase in ("gate-inspect", "gate-publish", "publish", "verify", "record"):
+                    before = self.calls.copy()
+                    with patch.dict(p.ENV, PHASE=phase):
+                        p.main()
+                    if phase not in ("publish", "record"):
+                        self.assertEqual(before, self.calls)
+                self.assertEqual(output.read_text(), "app=" + "c"*64 + "\n")
+                self.assertEqual(self.public(p.CHANNEL), NEW)
+                evidence = p.parse(self.public(p.BASE + p.FEED + f"/verified-{version}-22-1.json"))
+                self.assertEqual(evidence["windowsJob"], 2)
+                self.assertEqual(evidence["manifest"], p.sha(NEW))
+
     def test_publish_and_resume(self):
         files = {p.FILE: b"setup", p.FILE + ".sig": b"signature"}
         p.version_release(files, {}, True)
@@ -160,6 +202,19 @@ class Releases(unittest.TestCase):
         self.assertEqual(self.public(p.CHANNEL), OLD)
         self.assertEqual(p.read(p.channel()[p.backup(p.sha(NEW))], p.sha(NEW)), NEW)
 
+    def test_rollback_when_withdrawn_exe_is_offline(self):
+        p.transition(p.sha(OLD), NEW)
+
+        def available(raw):
+            if raw != OLD:
+                raise OSError("Missing installer")
+            return p.parse(raw)["version"]
+
+        with patch.object(p, "check_manifest", side_effect=available) as verify:
+            p.transition(p.sha(NEW), OLD, rollback=True)
+            verify.assert_called_once_with(OLD)
+        self.assertEqual(self.public(p.CHANNEL), OLD)
+
     def test_crash_in_gap(self):
         self.fail = KeyboardInterrupt
         with self.assertRaises(KeyboardInterrupt):
@@ -169,8 +224,7 @@ class Releases(unittest.TestCase):
         self.assertEqual(self.public(p.CHANNEL), NEW)
 
     def test_restore_after_expiry_via_dispatch(self):
-        old = p.encode(dict(version=OLD.decode()))
-        new = p.encode(dict(version=NEW.decode()))
+        old, new = OLD, NEW
         self.files[p.CHANNEL_ID][1][1] = old
         key = "disposable public fixture"
         with patch.object(p, "check_manifest", lambda data: p.parse(data)["version"]), \

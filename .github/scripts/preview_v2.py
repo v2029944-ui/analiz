@@ -324,7 +324,7 @@ def candidate():
     subprocess.run(["node", "-e", "require('./tauri/publish.cjs').releaseNotesFile(process.argv[1])",
                     VERSION], check=True, cwd=ROOT, env={"PATH": ENV["PATH"]})
     notes = (ROOT / f"tauri/release-notes/{VERSION}.md").read_text(encoding="utf8").strip()
-    require(len(notes) > 80 and f"release-notes/{VERSION}.md" in (ROOT / "README.md").read_text(),
+    require(80 < len(notes.encode()) <= 48000 and f"release-notes/{VERSION}.md" in (ROOT / "README.md").read_text(),
             "Reviewed release notes and README link required")
     doc = dict(version=VERSION, pub_date=index["sign"]["completed_at"], notes=notes,
                platforms={"windows-x86_64": dict(signature=sig.decode("ascii").strip(),
@@ -453,7 +453,9 @@ def transition(previous, target, rollback=False, inspect=False):
         old = read(items[backup(previous)], previous)
         if not rollback:
             match(items[pending], target)
-    source = revision(check_manifest(old))
+    # A withdrawn installer can be unavailable. Its manifest was matched by
+    # exact hash above. Always authenticate the destination before restoring.
+    source = revision(parse(old)["version"] if rollback else check_manifest(old))
     destination = revision(check_manifest(target))
     require(source > destination if rollback else source < destination, "Invalid version direction")
     if inspect:
@@ -518,8 +520,8 @@ def main():
         print(encode(proof).decode())
         return
     if phase == "gate-inspect":
-        read(channel()[LIVE], previous)
-        require(revision(check_manifest(public(CHANNEL))) < revision(VERSION), "Stale candidate")
+        current = read(channel()[LIVE], previous)
+        require(revision(check_manifest(current)) < revision(VERSION), "Stale candidate")
         print(encode(proof).decode())
         return
     require(phase in ("publish", "verify", "record"), "Unsupported phase")
@@ -542,10 +544,12 @@ def main():
             print("app=" + proof["receipt"]["app"], file=output)
     if phase == "record":
         run, attempt = number(ENV["GITHUB_RUN_ID"]), number(ENV["GITHUB_RUN_ATTEMPT"])
-        jobs = api(f"actions/runs/{run}/attempts/{attempt}/jobs?per_page=100")
+        # On a failed-jobs rerun, successful dependencies can be from an
+        # earlier attempt of this same dispatch and exact revision.
+        jobs = api(f"actions/runs/{run}/jobs?filter=latest&per_page=100")
         index = unique((j["name"], j) for j in jobs["jobs"])
         for name in ("verify", "windows / published-upgrade"):
-            exact(index[name], head_sha=ENV["GITHUB_SHA"], conclusion="success", status="completed")
+            exact(index[name], run_id=run, head_sha=ENV["GITHUB_SHA"], conclusion="success", status="completed")
         proof.update(finalVerification=now().isoformat(), publisherRun=run, attempt=attempt,
                      windowsJob=index["windows / published-upgrade"]["id"], verifyJob=index["verify"]["id"],
                      ownerActions=number(ENV["OWNER_ACTIONS"]), manualPC=0)
