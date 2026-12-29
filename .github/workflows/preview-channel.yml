@@ -1,5 +1,16 @@
 name: Verify published Preview update
 on:
+  workflow_call:
+    inputs:
+      bridge_setup_sha256:
+        required: true
+        type: string
+      bridge_app_sha256:
+        required: true
+        type: string
+      installed_sha256:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       bridge_setup_sha256:

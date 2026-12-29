@@ -449,6 +449,12 @@ class Workspace(unittest.TestCase):
         expect(chart).to_be_visible()
         order.press("Space")
         expect(table).to_be_visible()
+        # Reorder updates the DOM before the Web Lock commits the preset.
+        # As for chart above, require persistence before navigating away.
+        page.wait_for_function("""() => {
+          const key = 'analiz.report.presets.v1.' + unifiedUI.snapshot.preset_scope;
+          return JSON.parse(localStorage.getItem(key))?.items[0].blocks[0].id === 'table';
+        }""")
         self.open()
         expect(table).to_be_visible()
 
