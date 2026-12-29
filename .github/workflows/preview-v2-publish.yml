@@ -1,0 +1,111 @@
+name: Preview v2 publication
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [inspect, prepare, publish, rollback]
+        default: inspect
+        required: true
+      ci_run:
+        type: string
+        description: Accepted main Windows run ID
+      unsigned_id:
+        type: string
+        description: Unsigned installer artifact ID
+      dispatch_number:
+        type: string
+        description: Next signer run number for prepare
+      signer_operation:
+        type: choice
+        options: [inspect, sign]
+        default: inspect
+      sign_run:
+        type: string
+        description: Successful signer run ID
+      sign_id:
+        type: string
+        description: Detached signature artifact ID
+      approval:
+        type: string
+        description: Exact approved signer request SHA-256
+      previous:
+        type: string
+        description: Expected current v2 manifest SHA-256
+      restore:
+        type: string
+        description: Backup SHA-256 for rollback only
+      owner_actions:
+        type: string
+        description: Actual owner actions including this publication dispatch
+permissions: {}
+concurrency:
+  group: preview-v2-publication
+  cancel-in-progress: false
+env:
+  PUBLIC_KEY: ${{ vars.ANALIZ_PREVIEW_V2_UPDATER_PUBLIC_KEY }}
+  CI_RUN: ${{ inputs.ci_run }}
+  UNSIGNED_ID: ${{ inputs.unsigned_id }}
+  SIGN_RUN: ${{ inputs.sign_run }}
+  SIGN_ID: ${{ inputs.sign_id }}
+  DISPATCH_NUMBER: ${{ inputs.dispatch_number }}
+  OPERATION: ${{ inputs.signer_operation }}
+  APPROVAL: ${{ inputs.approval }}
+  PREVIOUS: ${{ inputs.previous }}
+  RESTORE: ${{ inputs.restore }}
+  OWNER_ACTIONS: ${{ inputs.owner_actions }}
+jobs:
+  gate:
+    if: >-
+      github.repository == 'v2029944-ui/analiz' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions: {actions: read, contents: read}
+    timeout-minutes: 15
+    steps: &steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Check exact inputs and execute selected phase
+        id: phase
+        run: python3 -I -B .github/scripts/preview_v2.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PHASE: ${{ github.job == 'gate' && format('gate-{0}', inputs.operation) || inputs.operation == 'rollback' && format('{0}-rollback', github.job) || github.job }}
+  publish:
+    needs: gate
+    if: inputs.operation == 'publish' || inputs.operation == 'rollback'
+    runs-on: ubuntu-24.04
+    permissions: {actions: read, contents: write}
+    timeout-minutes: 20
+    steps: *steps
+  verify:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions: {actions: read, contents: read}
+    timeout-minutes: 15
+    outputs:
+      app: ${{ steps.phase.outputs.app }}
+    steps: *steps
+  windows:
+    needs: verify
+    if: inputs.operation == 'publish'
+    permissions: {contents: read}
+    uses: ./.github/workflows/preview-channel.yml
+    with:
+      # Preview 15 public installer and installed app from main job 161707086434.
+      bridge_setup_sha256: '1ccf76e56f48dc59f00c15e3fc968567a41f2c7411c147e96cf501c81b3f280f'
+      bridge_app_sha256: '6f3618877b2f5bf3835d8445d08e94ab0779cf7961f64bd52a6ddc1def7d4b57'
+      installed_sha256: ${{ needs.verify.outputs.app }}
+  record:
+    needs: windows
+    runs-on: ubuntu-24.04
+    permissions: {actions: read, contents: write}
+    timeout-minutes: 15
+    steps: *steps

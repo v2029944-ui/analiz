@@ -68,8 +68,6 @@ jobs:
 
           import urllib.request
 
-          VERSION = "2.0.0-preview.15"
-
           CLI_VERSION = "2.12.6"
 
           NATIVE = "cli.win32-x64-msvc.node"
@@ -195,7 +193,9 @@ jobs:
                   require(re.fullmatch("[a-f0-9]{64}", doc[name]), "Invalid digest")
               require(len({doc[k] for k in hashes}) == 4 and doc["size"] <= MAX, "Conflicting release inputs")
               require(re.fullmatch("[a-f0-9]{40}", doc["commit"]), "Invalid commit")
-              require(doc["version"] == VERSION and doc["pin"] != OLD_PIN and doc["public"].isascii()
+              require(re.fullmatch(r"2\.0\.0-preview\.[1-9][0-9]{0,8}", doc["version"])
+                      and int(doc["version"].split(".")[-1]) > 15 and doc["pin"] != OLD_PIN
+                      and doc["pin"] == "d7ef2f2f3b68d09260b2bfcaa659be7ce3687bd77275704d25512c45f020ad09" and doc["public"].isascii()
                       and sha(doc["public"].encode()) == doc["pin"], "Unexpected version or public key")
               lines = base64.b64decode(doc["public"], validate=True).splitlines()
               require(len(lines) == 2 and lines[0].startswith(b"untrusted comment: "), "Public key envelope")
@@ -215,7 +215,7 @@ jobs:
           def validate_source(auth, pin, config):
               require(pin.decode("ascii").strip() == auth["pin"], "Main public key pin")
               profile = parse(config)
-              exact(profile, version=VERSION, identifier="local.analiz.rabot.tauri.preview.ab",
+              exact(profile, version=auth["version"], identifier="local.analiz.rabot.tauri.preview.ab",
                     mainBinaryName="analiz-rabot-preview")
               exact(profile["plugins"]["analiz"], dataModel="parts-only")
               require(profile["plugins"]["updater"] == {"requireSignedVersion": True, "endpoints": [CHANNEL]},
@@ -273,7 +273,7 @@ jobs:
                           "Unexpected SHA256SUMS")
                   proof = parse(zipped.read("verification.json"))
               exact(proof, repository=REPO, commit=auth["commit"], run=str(auth["run"]),
-                    attempt=str(auth["attempt"]), version=VERSION, model="parts-only",
+                    attempt=str(auth["attempt"]), version=auth["version"], model="parts-only",
                     launches=2, upgradeFrom="2.0.0-preview.5", previewKeyVerified=True,
                     diagnostic=False, signed=False)
               require(proof["installerSha256"].lower() == auth["setup"]
@@ -303,12 +303,15 @@ jobs:
                   exact(entry, type="file", encoding="base64")
                   return base64.b64decode(entry["content"])
               validate_source(auth, source("preview-v2.sha256"), source("tauri.preview.conf.json"))
+              exact(parse(api("branches/main"))["commit"], sha=auth["commit"])
               path = "actions/runs/" + str(auth["run"])
               run = parse(api(path))
               jobs = parse(api(path + "/attempts/" + str(auth["attempt"]) + "/jobs?per_page=100"))
               artifact = "actions/artifacts/" + str(auth["artifact"])
               metadata = parse(api(artifact))
               check_run(auth, run, jobs, metadata)
+              require(datetime.datetime.fromisoformat(metadata["expires_at"]) >
+                      datetime.datetime.now(datetime.timezone.utc), "Expired installer")
               data = review_archive(auth, api(artifact + "/zip"))
               require(not os.path.lexists(root), "Stale signing directory")
               root.mkdir()
@@ -317,7 +320,7 @@ jobs:
                   stream.write(data)
               with (root / "accepted.json").open("x", encoding="ascii") as stream:
                   json.dump(auth, stream, sort_keys=True)
-              print("Reviewed exact unsigned setup", auth["setup"], "version", VERSION, "pin", auth["pin"])
+              print("Reviewed exact unsigned setup", auth["setup"], "version", auth["version"], "pin", auth["pin"])
           import traceback
           import sys
           try:
@@ -356,8 +359,6 @@ jobs:
 
 
 
-          VERSION = "2.0.0-preview.15"
-
           CLI_VERSION = "2.12.6"
 
           NATIVE = "cli.win32-x64-msvc.node"
@@ -392,7 +393,7 @@ jobs:
                   require(p.is_file() and p.resolve() == p and p.stat().st_nlink == 1
                           and file_sha(p) == expected, "CLI pin mismatch")
 
-          def sign_exact(root, expected):
+          def sign_exact(root, expected, version):
               """The Tauri process inherits its step environment. No signing material in argv or logs."""
               import ctypes
               ctypes.windll.kernel32.SetErrorMode(0x8003)
@@ -404,7 +405,7 @@ jobs:
                       and file_sha(package) == expected and not os.path.lexists(signature), "Unsigned input changed")
               node = Path(shutil.which("node.exe")).resolve(strict=True)
               result = subprocess.run([node, folder / "tauri.js", "signer", "sign", "--app-version",
-                                       VERSION, "setup.exe"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       version, "setup.exe"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                       stderr=subprocess.DEVNULL, timeout=90, cwd=root,
                                       creationflags=subprocess.CREATE_NO_WINDOW)
               require(result.returncode == 0, "Tauri signer failed, code " + str(result.returncode))
@@ -481,7 +482,9 @@ jobs:
                   require(re.fullmatch("[a-f0-9]{64}", doc[name]), "Invalid digest")
               require(len({doc[k] for k in hashes}) == 4 and doc["size"] <= MAX, "Conflicting release inputs")
               require(re.fullmatch("[a-f0-9]{40}", doc["commit"]), "Invalid commit")
-              require(doc["version"] == VERSION and doc["pin"] != OLD_PIN and doc["public"].isascii()
+              require(re.fullmatch(r"2\.0\.0-preview\.[1-9][0-9]{0,8}", doc["version"])
+                      and int(doc["version"].split(".")[-1]) > 15 and doc["pin"] != OLD_PIN
+                      and doc["pin"] == "d7ef2f2f3b68d09260b2bfcaa659be7ce3687bd77275704d25512c45f020ad09" and doc["public"].isascii()
                       and sha(doc["public"].encode()) == doc["pin"], "Unexpected version or public key")
               lines = base64.b64decode(doc["public"], validate=True).splitlines()
               require(len(lines) == 2 and lines[0].startswith(b"untrusted comment: "), "Public key envelope")
@@ -505,7 +508,7 @@ jobs:
                             os.environ["REQUEST_SHA256"], os.environ)
               require(parse((path / "accepted.json").read_bytes()) == auth, "Staging authorization changed")
               require(auth["operation"] == "sign", "No signing requested")
-              sign_exact(path, auth["setup"])
+              sign_exact(path, auth["setup"], auth["version"])
 
           except BaseException as exc:
               print("Signer gate stopped:", type(exc).__name__, file=sys.stderr)
@@ -531,7 +534,8 @@ jobs:
             const auth = JSON.parse(fs.readFileSync('accepted.json', 'utf8'));
             const raw = fs.readFileSync('setup.exe');
             const signature = fs.readFileSync('setup.exe.sig', 'ascii').trim();
-            assert.equal(auth.version, '2.0.0-preview.15');
+            assert.match(auth.version, /^2\.0\.0-preview\.[1-9][0-9]{0,8}$/);
+            assert(Number(auth.version.split('.').at(-1)) > 15);
             assert.equal(hash(raw), auth.setup);
             assert.equal(hash(auth.public), auth.pin);
             const [note, keyText, ...tail] = decode(auth.public).toString().trimEnd().split(/\r?\n/);

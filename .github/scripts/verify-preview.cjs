@@ -1,0 +1,15 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const {createHash} = require('node:crypto');
+const {requirePreviewKey, verifyPreviewPayload} = require('../../tauri/preview-release.cjs');
+const [, , folder, expected] = process.argv;
+const key = process.env.PUBLIC_KEY;
+requirePreviewKey(key);
+const exe = path.join(folder, 'setup.exe');
+const sig = fs.readFileSync(path.join(folder, 'signature'), 'utf8');
+const doc = JSON.parse(fs.readFileSync(path.join(folder, 'manifest')));
+assert.equal(createHash('sha256').update(fs.readFileSync(exe)).digest('hex'), expected);
+assert.match(sig, /^[A-Za-z0-9+/]+={0,2}\r?\n?$/);
+verifyPreviewPayload(exe, key, sig, doc, doc.version);
