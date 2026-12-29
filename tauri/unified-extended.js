@@ -148,9 +148,9 @@ function plotTimeline(result,entry,s,root,chosenMetrics,seriesType){
 }
 const historyTriggers=new Map();
 function historyLinks(host,entry){return host?[...host.querySelectorAll('[data-history-entry]')].filter(button=>button.dataset.historyEntry===entry):[];}
-function closeHistory(prefix){
+function closeHistory(prefix,restoreFocus=true){
  invalidate(prefix+'History');$(prefix==='change'?'changeDetails':'analyticsDetails').hidden=true;
- const origin=historyTriggers.get(prefix);historyTriggers.delete(prefix);if(!origin)return;
+ const origin=historyTriggers.get(prefix);historyTriggers.delete(prefix);if(!origin||!restoreFocus)return;
  const {button,host,entry,index}=origin;
  const trigger=button.isConnected?button:historyLinks(host,entry)[index];
  trigger?.focus();
@@ -372,11 +372,18 @@ function replaceComparison(mode){
 }
 async function comparison(index=0,paging=false){
  if(window.referenceDetail?.active&&!referencePanel('comparison'))return;
+ if(!$('analyticsDetails').hidden)closeHistory('analytics',false);
  comparisonLayout();
  if(window.periodDynamics?.active()){
-  invalidate('comparison').renderedRevision=null;
-  invalidate('contribution').renderedRevision=null;
-  window.referenceDetail.resetEmpty('comparison');
+  // Cancel reads and exports, but keep the completed totals for this exact
+  // filter snapshot. On return loading() makes them inert until revalidated.
+  const totals=slot('comparison');
+  const keep=Boolean(scope&&totals.renderedScope===scope&&totals.renderedRevision===UI.revision&&
+   $('referenceComparisonTotals')?.hidden===false&&!$('comparison').dataset.empty);
+  invalidate('comparison',keep);
+  const contribution=invalidate('contribution',keep);
+  if(!keep)totals.renderedRevision=contribution.renderedRevision=null;
+  window.referenceDetail.resetEmpty('comparison',keep);
   return window.periodDynamics.refresh(scope,scope&&comparisonRanges());
  }
  if(emptyDatabase('comparison')||!scope)return;
@@ -384,7 +391,7 @@ async function comparison(index=0,paging=false){
  const retain=referencePanel('comparison')&&selected()&&!$('comparison').dataset.empty&&
   state.renderedRevision===UI.revision&&A.sameDataContext(state.renderedScope,scope);
  window.referenceDetail?.resetEmpty?.('comparison',retain);
- const task=loading('comparison',[...comparisonFields,'referenceComparisonTotals'],paging,retain);$('analyticsDetails').hidden=true;
+ const task=loading('comparison',[...comparisonFields,'referenceComparisonTotals'],paging,retain);
  const contributionTask=loading('contribution',contributionFields,false,retain);
  window.referenceDetail?.comparisonPending?.(true);
  let contributionInput=null;
@@ -401,6 +408,12 @@ async function comparison(index=0,paging=false){
   if(!task.valid())return;
   const sample=referencePanel('comparison')?sampleFor(s,dashboard.organization_ranges):null;
   replaceComparison('periods');
+  // The previous preview belongs to the old totals. Retire it in the same
+  // paint as the totals, before starting the independent contribution read.
+  if(retain&&task.s.renderedScope!==scope){
+   for(const id of contributionFields)clear(id);
+   if($('referenceContributionPreview'))$('referenceContributionPreview').hidden=true;
+  }
   const page=windowPage.rows,summary=dashboard.summary;
   $('comparisonHelp').textContent=workScopeText(s)+' Второй интервал сравнивается с первым в указанной области расчёта. Прочерк означает, что значение нельзя рассчитать. При нулевой базе процент не рассчитывается.';
   const coverage=$('comparisonCoverage'),warnings=[];

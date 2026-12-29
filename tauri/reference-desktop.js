@@ -363,14 +363,20 @@
   function init() {
     const root = byId('refRoot'), tools = byId('toolsPage');
     window.sqlRowScroll.observeTables(root);
-    // Keep enough page height for the current scroll position when a tab,
-    // comparison view or calendar temporarily hides the previous result.
-    tools.addEventListener('click', event => {
-      if (!event.target.closest('.tool-tabs button, #comparison .detail-settings .period-dynamics-switch button, ' +
-        '#unifiedUploadNav button, #calendarPrev, #calendarNext, #referenceReportYear, #reportCalendar button, #calendarDetails button')) return;
+    // Keep the control under the pointer even when a long result becomes
+    // a short table, a single-period ranking or an empty-state message.
+    function keepToolPosition() {
       const rect = tools.getBoundingClientRect();
       const scale = rect.height / tools.offsetHeight;
       if (scale > 0) tools.style.minBlockSize = Math.ceil(Math.max(0, innerHeight - rect.top) / scale) + 'px';
+    }
+    tools.addEventListener('click', event => {
+      if (event.target.closest('.tool-tabs button, .detail-settings button, .period-dynamics-switch button, ' +
+        '.audit-filters button, #qualityCategories button, #unifiedUploadNav button, #calendarPrev, #calendarNext, ' +
+        '#referenceReportYear, #reportCalendar button, #calendarDetails button')) keepToolPosition();
+    }, true);
+    tools.addEventListener('change', event => {
+      if (event.target.closest('.detail-settings, #changesMoreOptions, .audit-filters, #qualityHeading ~ .extended-filters')) keepToolPosition();
     }, true);
     const printKey = event => event.code === 'KeyP' || /^[pз]$/i.test(event.key);
     let pendingPrint = null;
@@ -504,8 +510,7 @@
 
     const notices=document.createElement('div');
     notices.className='desktop-notices';
-    // The sticky header is measured by reference-filters. Activity gets its
-    // own row so the filter bar and management tabs remain reachable.
+    // The activity floats outside the measured header layout.
     header.append(byId('appActivity'));
     notices.append(byId('flash'));
     header.after(notices);

@@ -410,18 +410,21 @@ input.desktop-switch:disabled {opacity:.5;cursor:default}
 #groupAuditPanel .audit-table [data-activity=unknown] {color:var(--warning)}
 #groupAuditPanel .audit-tools {display:grid;gap:var(--figma-gap-sm);margin:0 0 var(--figma-gap-sm)}
 #groupAuditPanel .audit-filters {display:flex;flex-wrap:wrap;align-items:end;gap:var(--figma-gap-xs) var(--figma-gap-sm)}
-#groupAuditPanel .audit-filters label {display:grid;gap:4px;max-width:100%;font-size:var(--figma-label-size)}
-#groupAuditPanel .audit-filters select {margin:0}
+#groupAuditPanel .audit-filters label {display:grid;gap:4px;width:min(19rem,100%);font-size:var(--figma-label-size)}
+#groupAuditPanel .audit-filters select {margin:0;min-width:0;width:100%}
+/* Counts may change or be unavailable in group mode. Keep adjacent controls in place. */
+#groupAuditPanel .audit-filters [data-audit-filter=ungrouped] {width:min(14em,100%)}
 #refRoot #toolsPage #refNative #groupWorkspace #groupAuditPanel .audit-filters :is(select,button) {
  min-height:var(--control-height);
 }
 #groupAuditPanel .audit-tools .actions {align-items:center;margin:0;gap:var(--figma-gap-xs) var(--figma-gap-sm)}
-#refRoot #toolsPage #refNative #groupWorkspace #groupAuditPanel .audit-tools .actions > button:disabled {
+#refRoot #toolsPage #refNative #groupWorkspace #groupAuditPanel .audit-tools :is(.actions,.audit-filters) :is(button,select):disabled {
  color:var(--muted);background:var(--field-bg);border-color:var(--border);
 }
 #groupAuditPanel .audit-tools [role="status"] {font-variant-numeric:tabular-nums}
 #groupAuditResults > .works-list {padding:0;border:0}
-#groupAuditPanel .audit-tools [aria-pressed=true] {border-color:var(--focus);font-weight:700}
+#groupAuditPanel .audit-tools [aria-pressed] {font-weight:700;font-variant-numeric:tabular-nums}
+#groupAuditPanel .audit-tools [aria-pressed=true] {border-color:var(--focus)}
 #groupWorkspace .button.secondary,
 #groupWorkspace:has(#groupEditor[open],#catalogForm:not([hidden])) #createGroup,
 #groupWorkspace:has(#catalogForm:not([hidden])) #saveGroup {background:var(--surface);color:var(--text);border-color:var(--field-border)}

@@ -767,6 +767,26 @@ def _check_scoped_calendar(page, metric):
     )
 
 
+def _check_shorter_chart_result(page):
+    """A shorter, empty result should not clamp the viewport above the switch."""
+    page.set_viewport_size({"width": 720, "height": 980})
+    year = page.evaluate("dailyFixture.year")
+    common_period(page, "День", f"{year}-01-06", f"{year}-01-12", base=f"{year}-01-05")
+    page.locator('#analyticsTabs [data-section="chartPanel"]').click()
+    page.locator('#chartPanel [data-reference-line]').click()
+    options = page.locator("#chartBreakdownLabel")
+    options.locator('button[value="organizations"]').click()
+    expect(page.locator("#chartsContainer svg").first).to_be_visible()
+    works = options.locator('button[value="works"]')
+    works.evaluate("n=>n.scrollIntoView({block:'center',behavior:'instant'})")
+    before = works.bounding_box()
+    works.click()
+    expect(page.locator('#chartPanel [data-detail-empty]')).to_be_visible()
+    expect(works).to_be_focused()
+    after = works.bounding_box()
+    assert abs(before["y"] - after["y"]) <= 1, (before, after)
+
+
 def _check_daily_summary(page):
     metric = _check_saved_reports(page)
     _check_late_summary_and_trend(page, metric)
@@ -1146,6 +1166,9 @@ def run():
 
         with closing(_open_page(browser, web, "parts")) as page:
             _check_pending_source(page)
+
+        with closing(_open_page(browser, web, "parts")) as page:
+            _check_shorter_chart_result(page)
 
         with closing(_open_page(browser, web, "parts")) as page:
             _check_daily_summary(page)

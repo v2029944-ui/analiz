@@ -266,7 +266,10 @@
     context.refreshing = false;
     const section = byId('managedSummary');
     section.setAttribute('aria-busy','true');
-    output.replaceChildren(note('Рассчитываем выбранную сводку…'));
+    // Each selection owns its output and pinned query. Keep its last page in
+    // place while reading another block or page, with all old actions inert.
+    if (output.querySelector('#mdResult')) output.inert = true;
+    else output.replaceChildren(note('Рассчитываем выбранную сводку…'));
     const current = () => n === sequence && valid(target) && state === snapshot &&
       active === item && selected === context;
     // The print stylesheet intentionally hides the screen in beforeprint.
@@ -308,6 +311,7 @@
           return part.detail;
         }
       });
+      output.inert = false;
       if (focus && interactive()) focusBlock(focus);
     } catch (error) {
       if (current()) {
@@ -317,6 +321,7 @@
           void read(context,0,'top');
         },'mdResetBlocks') : null;
         output.replaceChildren(...[issue,back].filter(Boolean));
+        output.inert = false;
         if (focus && interactive()) issue.focus();
       }
     } finally {
@@ -351,6 +356,7 @@
         context.refreshing = context.reading = false;
         section.removeAttribute('aria-busy');
         context.output.replaceChildren(el('p',{role:'alert'},message(error)));
+        context.output.inert = false;
       }
     } finally {
       if (n === sequence && started === visit) {

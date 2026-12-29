@@ -176,27 +176,30 @@
 #refNative .detail-custom-window label {display:grid;gap:var(--figma-gap-xs);max-width:12rem}
 #refNative[data-panel] #comparison .detail-settings {display:flex;align-items:center;flex-wrap:wrap;gap:16px;min-height:7rem}
 #refNative[data-panel] #comparison .detail-settings > .section-filter-row {display:flex;max-inline-size:100%}
-#refNative[data-panel] #comparison .detail-settings > .detail-date-scope {margin:0 auto;align-items:center}
+#refNative[data-panel] #comparison .detail-settings > .detail-date-scope {margin:0;align-items:center;flex:1 1 20rem}
 #refNative #comparisonUpdateStatus {min-inline-size:13em;min-block-size:1lh;color:var(--muted)}
 /* On first entry, the help and contribution sections belong below the pending results. */
 #refNative[data-panel=comparison] #comparison:has(> #comparisonTable:empty[aria-busy=true])
   > :is(#comparisonHelp,.quick-help,#contributions,#comparisonDynamics) {visibility:hidden}
-#refNative[data-panel] #comparison .detail-settings > #refComparisonDates {margin:0}
-#refNative[data-panel] #comparison .detail-settings > #orgComparisonFilters {flex:1 1 15rem}
-#refNative[data-panel] #comparison .detail-settings:has(#refComparisonDates details[open]) {align-items:flex-start}
-#refNative[data-panel] #comparison .detail-settings [data-edit-base] {color:var(--text);cursor:pointer}
+/* Keep the last successful summary out of the dynamics view without destroying it. */
+#refNative #comparison #comparisonTable[hidden] + .sql-pager,
+#refNative #comparison:has(> .period-dynamics:not([hidden]))
+  > :is(#referenceComparisonTotals,#referenceContributionPreview) {display:none}
+#refNative #comparison .detail-base-inactive {visibility:hidden}
+#refNative #comparison .detail-totals-settings {
+  display:flex;flex:1 1 100%;min-width:0;align-items:start;flex-wrap:wrap;gap:var(--figma-gap-sm);
+}
+#refNative #comparison .detail-totals-settings:has(.detail-comparison-options[hidden]) {display:none}
+#refNative #comparison .detail-totals-settings > #orgComparisonFilters {flex:1 1 15rem;margin:0;align-self:center}
 #refNative[data-panel] .detail-comparison-totals td:not(:first-child),
 #refNative[data-panel] .detail-comparison-totals th:not(:first-child) {text-align:right}
 #refNative[data-panel] #comparison:has(#referenceComparisonTotals:not([hidden])) #kpis {display:none}
-#refNative[data-panel] #comparison .detail-comparison-options {flex:1 1 19rem;max-width:28rem;margin:0}
-/* Both period views start their own settings on a new line. Only the
-   shared controls determine where the view switch wraps. */
-#refNative[data-panel] #comparison .detail-settings:has(> .period-dynamics-switch:not([hidden])) {align-content:flex-start}
-#refNative[data-panel] #comparison .period-dynamics-switch:not([hidden]) ~ .detail-comparison-options {
-  flex-basis:100%;max-width:none;
-}
-#refNative #comparison .detail-comparison-options #comparisonMetrics {max-width:28rem}
-#refRoot #toolsPage #refNative #comparison .detail-settings > .period-dynamics-switch > button {font-weight:600}
+#refNative[data-panel] #comparison .detail-comparison-options {flex:0 0 min(100%,28rem);min-width:0;margin:0}
+#refNative[data-panel] #comparison .detail-settings {align-content:flex-start}
+/* Keep all three targets aligned even when the views have different selections. */
+#refNative #comparison :is(#comparisonMetrics,.period-dynamics-metric) {inline-size:min(100%,28rem)}
+#refNative #comparison .period-dynamics-metric {align-self:flex-start}
+#refRoot #toolsPage #refNative #comparison .period-dynamics-switch > button:disabled {color:var(--muted);cursor:not-allowed}
 #refNative[data-panel] #comparison[data-empty] .detail-comparison-options,
 #refNative[data-panel] #usualPanel[data-empty] .extended-filters > fieldset:has(#usualMetrics),
 #refNative[data-panel] #usualPanel[data-empty] > #usualCoverage,
@@ -225,16 +228,6 @@
     --figma-comparison-controls-height:112px;
     min-height:var(--figma-comparison-controls-height);
   }
-  #refNative[data-panel] #comparison .detail-settings [data-edit-base] {
-    --figma-comparison-edit-width:158px;
-    display:grid;place-items:center;inline-size:max-content;min-inline-size:var(--figma-comparison-edit-width);
-    min-height:var(--figma-control-height);padding-inline:var(--figma-gap-sm);
-    background:var(--figma-analytics-secondary-bg,var(--field-bg));
-    border:1px solid var(--figma-analytics-secondary-border,var(--border));
-    color:var(--figma-analytics-secondary-ink,var(--text));border-radius:var(--figma-filter-corner);
-    list-style:none;font-size:var(--figma-label-size);font-weight:500;
-  }
-  #refNative[data-panel] #comparison .detail-settings [data-edit-base]::-webkit-details-marker {display:none}
   #refNative #referenceComparisonTotals {min-height:246px}
   #refNative #referenceContributionPreview {min-height:204px}
   #refNative #referenceComparisonTotals .detail-example-scroll :is(th,td) {
@@ -436,14 +429,14 @@
   position:relative;display:flex;flex:1 1 auto;align-items:center;justify-content:center;
   min-width:0;min-height:var(--tool-button-height);margin:0;padding:var(--figma-rule) var(--figma-gap-xs);
   background:transparent;border:0;border-radius:var(--tool-button-radius);font-size:var(--figma-label-size);
-  color:var(--muted);line-height:1.2;font-weight:500;white-space:normal;text-align:center;cursor:pointer;
+  color:var(--muted);line-height:1.2;font-weight:600;white-space:normal;text-align:center;cursor:pointer;
 }
 #refRoot #toolsPage #refNative :is(#usualMetrics,#comparisonMetrics,#chartMetrics) {flex-wrap:wrap}
 #refRoot #toolsPage #refNative :is(#usualMetrics,#comparisonMetrics,#chartMetrics) .multi-choice {
   flex:1 1 auto;white-space:normal;overflow-wrap:anywhere;
 }
 #refRoot #toolsPage #refNative :is(.analysis-choice-bar > button[aria-pressed=true],:is(#usualMetrics,#comparisonMetrics,#chartMetrics) .multi-choice:has(:checked)) {
-  background:var(--selected);color:var(--text);font-weight:600;
+  background:var(--selected);color:var(--text);
 }
 #refRoot #toolsPage #refNative :is(.analysis-choice-bar > button:not([aria-pressed=true]):enabled,:is(#usualMetrics,#comparisonMetrics,#chartMetrics) .multi-choice:not(:has(:checked))):hover {
   background:var(--hover);color:var(--text);
@@ -591,9 +584,5 @@
   }
 }
 
-#refRoot #comparison .detail-settings:not(:has(details[open])) >
-:is(.period-dynamics-switch,.detail-comparison-options) {align-self:end;margin-block:0}
+#refRoot #comparison .detail-settings > .period-dynamics-switch {margin-block:0}
 #refRoot #comparison .detail-settings .multi-choice > span {display:block;margin:0;line-height:inherit}
-#refRoot #comparison .detail-settings:not(:has(details[open])) > #refComparisonDates {
-  align-self:end;min-height:42px;align-content:center;
-}

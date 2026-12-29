@@ -118,6 +118,12 @@
   const activePanel=()=>$('refNative')?.dataset?.panel;
   function reportActivities(){
     const active=new Map(),panel=activePanel(),entry=reportLoads[panel];
+    // Only foreground changes carry a requested year. Adjacent years are
+    // prefetched silently, even when they finish after switching tabs.
+    const year=$('reportCalendar')?.dataset?.loadingYear;
+    if(year&&panel==='upload'&&$('reportPeriods')?.hidden===false&&isBusy('reportCalendar')){
+      active.set('reportCalendar','Загружаем '+year+' год…');
+    }
     if(entry&&isBusy(entry[0])){
       const table=panel==='chartPanel'&&window.unifiedUI?.state?.chart==='table';
       active.set(entry[0],table?'Обновляем таблицу значений…':entry[1]);
@@ -130,30 +136,31 @@
     return active;
   }
   let showTimer=null,visible=false,operations=window.tauriOperations,workspaceCommands=[];
-  // Context hints mirror the one live region above. Each anchor owns its delay
-  // and cleanup, so a finished export cannot hide a concurrent calculation.
-  function hint(anchor,label,before=false){
-    if(!anchor?.after)return ()=>{};
-    const node=document.createElement('span');
-    node.className='operation-hint';
-    node.setAttribute('aria-hidden','true');
-    node.textContent=label;
-    let finished=false;
+  // A file operation keeps a mark on its own button. Do not add a sibling
+  // that would wrap toolbars or move the next row.
+  function hint(anchor,label){
+    if(!anchor?.dataset)return ()=>{};
+    let addedTitle=false;
     const timer=setTimeout(()=>{
-      if(finished||!anchor.isConnected)return;
-      if(before)anchor.before(node);else anchor.after(node);
+      if(!anchor.isConnected)return;
+      anchor.dataset.operationHint=label;
+      if(!anchor.hasAttribute('title')){anchor.title=label;addedTitle=true;}
     },noticeDelay);
-    return ()=>{finished=true;clearTimeout(timer);node.remove?.();};
+    return ()=>{
+      clearTimeout(timer);
+      if(anchor.dataset.operationHint===label)delete anchor.dataset.operationHint;
+      if(addedTitle&&anchor.title===label)anchor.removeAttribute('title');
+    };
   }
   window.exportHint=anchor=>hint(anchor,'Экспортируем CSV…');
   const mirrors=new Map();
-  function updateHint(id,message,before=false){
+  function updateHint(id,message){
     const active=mirrors.get(id),anchor=$(id);
     if(active&&active.message===message&&active.anchor===anchor)return;
     active?.finish();mirrors.delete(id);
-    if(message&&anchor)mirrors.set(id,{message,anchor,finish:hint(anchor,message,before)});
+    if(message&&anchor)mirrors.set(id,{message,anchor,finish:hint(anchor,message)});
   }
-  function mirrorActivity(commands,reports){
+  function mirrorActivity(commands){
     const has=pattern=>commands.some(name=>pattern.test(name));
     updateHint('inspectFile',has(/_import_preview$/)&&'Проверяем Excel…');
     updateHint('saveImport',has(/_import_apply$/)&&'Проверяем и сохраняем отчёты…');
@@ -161,38 +168,18 @@
     updateHint('metricKindApply',has(/_metric_(xlsx_)?apply$/)&&'Сохраняем отчёты…');
     updateHint('metricKindCalculate',has(/_metric_(analysis|summary)$/)&&'Выполняем расчёт…');
     updateHint('exportGroups',has(/_groups_export$/)&&'Экспортируем группы…');
-    for(const id of ['s1','s2',...Object.values(reportLoads).map(([id])=>id)]){
-      // The comparison has a dedicated live status in its fixed date line.
-      updateHint(id,id==='comparisonTable'&&$('comparisonUpdateStatus')?null:reports.get(id),true);
-    }
   }
   function displayActivity(hidden,message=activityText?.textContent){
-    const changed=activityText&&activityText.textContent!==message;
-    if(activity.hidden===hidden&&!changed)return;
-    // The sticky header gains a row for a long read. Keep scrolled history in
-    // place, measuring the actual displacement after any native scroll clamp.
-    const history=(!hidden||!activity.hidden)&&activePanel()==='changes'&&window.scrollY>0
-      ?$('changes'):null;
-    const before=history?.getBoundingClientRect().top;
-    if(changed)activityText.textContent=message;
-    activity.hidden=hidden;
-    if(history){
-      const delta=history.getBoundingClientRect().top-before;
-      // Round both signs identically so repeated 38.5 px changes cannot drift.
-      const scale=window.devicePixelRatio||1;
-      const top=Math.sign(delta)*Math.round(Math.abs(delta)*scale)/scale;
-      if(top)window.scrollBy({top,behavior:'instant'});
-    }
+    if(activityText&&activityText.textContent!==message)activityText.textContent=message;
+    if(activity.hidden!==hidden)activity.hidden=hidden;
   }
   function renderActivity(){
     const reads=Number(operations?.reads)||0,saves=Number(operations?.saves)||0;
     const reports=reportActivities(),report=reports.values().next().value;
     const commands=[...(operations?.activeCommands||[]),...workspaceCommands];
-    mirrorActivity(commands,reports);
+    mirrorActivity(commands);
     const stage=readStages.find(([command])=>commands.includes(command));
-    const preparing=stage&&stage[0]!=='unified_name_options';
-    // The calendar announces its own foreground load in the year toolbar.
-    // Its neighbouring reads must not insert a second row above the calendar.
+    // reportActivities covers the foreground year, including revision checks.
     const calendarOnly=reads>0&&reads===commands.length&&$('reportCalendar')&&
       commands.every(name=>name==='native_report_year'||(name==='native_read_revision'&&isBusy('reportCalendar')));
     const busy=(reads>0&&!calendarOnly)||saves>0||Boolean(report)||workspaceCommands.length>0;
@@ -216,21 +203,22 @@
       },noticeDelay);
     }
     if(activity){
-      activity.classList.toggle('app-activity-read',busy&&!saves&&!preparing);
       const status=activePanel()==='comparison'&&$('comparisonUpdateStatus');
       const localComparison=status&&(status.dataset.pending==='true'||reports.has('comparisonTable'))&&
         !saves&&!workspaceCommands.length&&reads===commands.length&&
         [...reports.keys()].every(id=>id==='comparisonTable')&&commands.every(name=>comparisonReads.has(name));
+      const labels=new Set(busy?[operationLabel(commands,saves,stage,report)]:[]);
+      for(const [id,label] of reports)if(id!=='comparisonTable'||!status)labels.add(label);
       displayActivity(!busy||activityDismissed||!visible||Boolean(localComparison),
-        busy?operationLabel(commands,saves,stage,report):'');
+        [...labels].join(' · '));
     }
     if(main)main.setAttribute('aria-busy',String(busy));
   }
   if(typeof MutationObserver==='function'){
     const observer=new MutationObserver(renderActivity);
-    for(const id of ['s1','s2','refNative','refRoot',...Object.values(reportLoads).map(([id])=>id)]){
+    for(const id of ['s1','s2','refNative','refRoot','reportCalendar','reportPeriods',...Object.values(reportLoads).map(([id])=>id)]){
       const node=$(id);
-      if(node)observer.observe(node,{attributes:true,attributeFilter:['hidden','aria-busy','data-panel','data-summary-analytics']});
+      if(node)observer.observe(node,{attributes:true,attributeFilter:['hidden','aria-busy','data-panel','data-summary-analytics','data-loading-year']});
     }
   }
   renderActivity();

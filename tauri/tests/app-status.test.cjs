@@ -76,16 +76,38 @@ test('year preload stays accounted for without moving the header or concealing o
  assert.equal(ui.window.tauriOperations.reads,0);
 });
 
+test('a delayed calendar notice tracks the visible target year and clears on tab changes',()=>{
+ const ui=setup();
+ for(const id of ['refNative','reportCalendar','reportPeriods'])ui.ids[id]=ui.document.createElement('div');
+ ui.ids.refNative.dataset.panel='upload';
+ ui.loadStatus();
+ const {reportCalendar:grid,reportPeriods:panel,appActivity:activity,appActivityText:label}=ui.ids;
+ grid.dataset.loadingYear='2025';grid.setAttribute('aria-busy','true');
+ ui.notifyDom();ui.runTimers(200);assert.equal(activity.hidden,true);
+ grid.dataset.loadingYear='2024';ui.notifyDom();ui.runTimers();
+ assert.equal(activity.hidden,false);assert.equal(label.textContent,'Загружаем 2024 год…');
+ grid.dataset.loadingYear='2023';ui.notifyDom();
+ assert.equal(label.textContent,'Загружаем 2023 год…');
+ panel.hidden=true;ui.notifyDom();ui.runTimers();
+ assert.equal(activity.hidden,true);
+ panel.hidden=false;ui.ids.refNative.dataset.panel='changes';ui.notifyDom();ui.runTimers();
+ assert.equal(activity.hidden,true);
+ ui.ids.refNative.dataset.panel='upload';ui.notifyDom();
+ delete grid.dataset.loadingYear;grid.setAttribute('aria-busy','false');ui.notifyDom();ui.runTimers();
+ assert.equal(activity.hidden,true);assert.equal(ui.main.attributes['aria-busy'],'false');
+});
+
 test('bridge activity remains visible until concurrent reads and writes settle, including rejection',async()=>{
  const ui=setup();ui.loadBridge();ui.loadStatus();ui.version.resolve('1.6.2');
  assert.equal(ui.ids.appActivity.hidden,true);
  const read=ui.window.desktopAPI.nativeReportPage(1,{});
- assert.equal(ui.ids.appActivity.classList.contains('app-activity-read'),true);
+ assert.equal(ui.main.attributes['aria-busy'],'true');
+ assert.match(ui.ids.appActivityText.textContent,/Загрузка данных/);
  const save=ui.window.desktopAPI.nativeSetRuleChecked('Отчёт.xlsx',{type:'day',start:'2025-01-01'},7,'C:/Reports','test-signature');
  assert.equal(ui.ids.appActivity.hidden,true);
  ui.runTimers();
  assert.equal(ui.ids.appActivity.hidden,false);
- assert.equal(ui.ids.appActivity.classList.contains('app-activity-read'),false);
+ assert.equal(ui.ids.appActivity.attributes.role,'status');
  assert.equal(ui.main.attributes['aria-busy'],'true');
  assert.match(ui.ids.appActivityText.textContent,/Сохран|Загруз/i);
  assert.equal(ui.events.length,2);
@@ -185,11 +207,11 @@ test('the indicator names the active stage and removes it when that request fini
  const prepare=ui.window.desktopAPI.nativeAnalysisIndexPage(1,'day');
  const picker=ui.window.desktopAPI.unifiedWorkPickerAtPage(1,'',0);
  ui.runTimers();
- assert.equal(ui.ids.appActivity.classList.contains('app-activity-read'),false);
+ assert.equal(ui.ids.appActivity.hidden,false);
  assert.equal(ui.ids.appActivityText.textContent,'Подготавливаем отчёты для анализа…');
  ui.pending[0].resolve({});await prepare;
  assert.equal(ui.ids.appActivityText.textContent,'Загружаем работы и группы…');
- assert.equal(ui.ids.appActivity.classList.contains('app-activity-read'),true);
+ assert.equal(ui.ids.appActivity.hidden,false);
  ui.pending[1].resolve({});await picker;
  assert.equal(ui.ids.appActivity.hidden,true);
 });
@@ -205,7 +227,7 @@ test('the active report describes the work and stays busy after IPC until render
  const read=ui.window.desktopAPI.nativeRevision();
  ui.runTimers(1000);
  assert.equal(ui.ids.appActivity.hidden,false);
- assert.equal(ui.ids.appActivity.classList.contains('app-activity-read'),true);
+ assert.equal(ui.main.attributes['aria-busy'],'true');
  assert.equal(ui.ids.appActivityText.textContent,'Обновляем таблицу значений…');
  ui.pending[0].resolve(1);await read;
  assert.equal(ui.ids.appActivity.hidden,false);

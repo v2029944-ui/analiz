@@ -125,6 +125,7 @@ test('Preview only checks on request and requires confirmation before installati
   for (const [currentVersion,version] of [
     ['2.0.0-preview.15','2.0.0-preview.16'],
     ['2.0.0-preview.15','2.0.0-preview.17'],
+    ['2.0.0-preview.16','2.0.0-preview.17'],
   ]) {
     const f=await fixture({preview:true,version,currentVersion});
     assert.equal(f.counts().checks,0);

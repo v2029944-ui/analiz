@@ -129,6 +129,72 @@ class Workspace(unittest.TestCase):
 
         self.page.route("**/" + target, inject)
 
+    def test_personal_report_detail_keeps_its_rows_while_paging(self):
+        page = self.page
+        self.before_start("""{
+          const invoke=__TAURI__.core.invoke.bind(__TAURI__.core);
+          const scope='e'.repeat(64),stamp={database:'A',epoch:1,revision:1,head:'first'};
+          const divisions=['Север','Юг','Запад','Восток'].map((name,id)=>({id,name}));
+          const view={id:'b'.repeat(32),name:'Объём работ',versions:[{
+            fields:['Сумма','Объём'].map(name=>({name,digits:2,unit:''})),
+            result:'Доля',unit:'%',digits:0,formula:{op:'ratio',numerator:0,denominator:1,factor:'100'}
+          }]};
+          const period={first:'2024-02-01',last:'2024-02-01'};
+          __TAURI__.core.invoke=async (cmd,args)=>{
+            if(cmd==='shared_workspace_status')return {...await invoke(cmd,args),parts_only:true};
+            if(cmd!=='native_managed_report')return invoke(cmd,args);
+            if(args.request.kind==='catalog'){
+              const presets=managedPresets.open(scope,()=>true);
+              if(!presets.items.length)await presets.save([{...managedPresets.blank(view),name:'Проверка',
+                period:{kind:'fixed',...period},blocks:['detail']}]);
+              return {kind:'catalog',scope,state:{stamp,registry:{views:[view],
+                divisions,sources:[{id:1,name:'Пункт'}]}}};
+            }
+            const {offset,limit}=args.request.options.detail;
+            if(offset&&window.failDetails)throw Error('Не удалось обновить строки');
+            if(offset)await new Promise(done=>window.finishDetails=done);
+            const metrics=rows=>({sums:[rows,2*rows],known:[rows,rows],rows,result:rows?50:null});
+            const summary={period,documents:1,days:1,stamp,partial:[],excluded_versions:[],
+              total:metrics(51),divisions:divisions.map(({id})=>({id,metrics:metrics(id?0:51)}))};
+            const detail=Array.from({length:Math.min(limit,51-offset)},(_,i)=>({
+              period,source:1,division:0,work:'Работа '+(offset+i+1),metrics:metrics(1)
+            }));
+            return {kind:'analyze',data:{summary,detail}};
+          };
+        }""", target="tauri-shared-workspace.js")
+        page.goto("https://desktop.local.test/")
+        view = page.locator("#managedViews [data-view-id]").first
+        expect(page.locator("#managedViews")).to_contain_text("Проверка")
+        if not view.is_visible():
+            page.locator("#reportToggle").click()
+        expect(view).to_be_visible()
+        view.click()
+        page.locator("#managedViews [data-managed-id]").click()
+        rows = page.locator("#mdDetail tbody tr")
+        expect(rows).to_have_count(50)
+        next_page = page.locator("#mdDetailNext")
+        next_page.click()
+        page.wait_for_function("!!window.finishDetails", timeout=5000)
+        try:
+            self.assertEqual(rows.count(), 50)
+            self.assertTrue(next_page.is_visible())
+            self.assertTrue(next_page.evaluate("node=>!!node.closest('[inert]')"))
+        finally:
+            page.evaluate("finishDetails()")
+        expect(rows).to_have_count(1)
+        expect(rows).to_contain_text("Работа 51")
+        expect(page.locator("#mdDetailHeading")).to_be_focused()
+        page.locator("#mdDetailPrev").click()
+        expect(rows).to_have_count(50)
+        page.evaluate("window.failDetails=true")
+        next_page.click()
+        expect(page.locator("#mdOutput [role=alert]")).to_contain_text("Не удалось обновить строки")
+        expect(rows).to_have_count(0)
+        expect(page.locator("#mdCsv")).to_have_count(0)
+        page.locator("#mdResetBlocks").click()
+        expect(rows).to_have_count(50)
+        expect(page.locator("#mdHeading")).to_be_focused()
+
     def test_report_picker_distinguishes_current_variant_and_commands(self):
         self.open()
         page = self.page
@@ -1186,22 +1252,67 @@ class Workspace(unittest.TestCase):
             return original(name,args);
           };
         }""")
+        previous_title = export.get_attribute("title")
         export.click()
         export.dispatch_event("click")
-        inline = page.locator("#s1 .data-card .operation-hint")
-        expect(inline).to_contain_text("Экспортируем CSV")
-        expect(inline).to_have_attribute("aria-hidden", "true")
+        pos = export.bounding_box()
+        expect(export).to_have_attribute("data-operation-hint", "Экспортируем CSV…")
+        expect(page.locator("#s1 .data-card .operation-hint")).to_have_count(0)
+        self.assertEqual(export.bounding_box(), pos)
         self.assertEqual(page.evaluate("operationsTest.exports"), 1)
         page.evaluate("s1.setAttribute('aria-busy','true')")
-        calculation = page.locator(".operation-hint").filter(has_text="Обновляем сводку")
-        expect(calculation).to_be_visible()
+        calculation = page.locator("#appActivityText")
+        expect(calculation).to_contain_text("Обновляем сводку")
+        expect(calculation).to_contain_text("Экспортируем CSV")
+        expect(page.locator(".operation-hint:has(+ #s1)")).to_have_count(0)
         page.evaluate("operationsTest.reject(Error('test error'))")
-        expect(inline).to_have_count(0)
+        expect(page.locator("#s1 button[data-operation-hint]")).to_have_count(0)
+        self.assertEqual(export.get_attribute("title"), previous_title)
         expect(calculation).to_be_visible()
+        expect(calculation).to_have_text("Обновляем сводку…")
         expect(export).to_be_enabled()
         page.evaluate("s1.setAttribute('aria-busy','false')")
-        expect(calculation).to_have_count(0)
+        expect(calculation).to_be_hidden()
         expect(page.locator("#appActivity")).to_be_hidden()
+
+    def test_read_notices_do_not_move_the_report_or_filters(self):
+        self.open()
+        page = self.page
+        activity = page.locator("#appActivity")
+        for width in (720, 1440):
+            with self.subTest(width=width):
+                page.set_viewport_size({"width": width, "height": 880})
+                expect(activity).to_be_hidden()
+                card = page.locator("#s1 .metric-card").first
+                expect(card).to_be_visible()
+                start = card.bounding_box()
+                page.evaluate("s1.setAttribute('aria-busy','true')")
+                expect(activity).to_contain_text("Обновляем сводку")
+                expect(activity).to_be_in_viewport(ratio=1)
+                self.assertAlmostEqual(card.bounding_box()["y"], start["y"], delta=1)
+                page.evaluate("s1.setAttribute('aria-busy','false')")
+                expect(activity).to_be_hidden()
+                self.assertAlmostEqual(card.bounding_box()["y"], start["y"], delta=1)
+                # Preparing the index used to add a row below the header,
+                # even when ordinary reads already floated over the page.
+                page.evaluate("""() => {
+                    const original = __TAURI__.core.invoke;
+                    __TAURI__.core.invoke = (cmd,args) => {
+                        if (cmd !== 'native_analysis_index_page') return original(cmd,args);
+                        __TAURI__.core.invoke = original;
+                        return new Promise(resolve => window.finishIndex = () => resolve([]));
+                    };
+                    window.indexRead = desktopAPI.nativeAnalysisIndexPage(1,'day');
+                }""")
+                expect(activity).to_contain_text("Подготавливаем отчёты")
+                expect(activity).to_be_in_viewport(ratio=1)
+                self.assertEqual(card.bounding_box(), start)
+                activity.locator(".status-dismiss").click()
+                expect(activity).to_be_hidden()
+                self.assertEqual(card.bounding_box(), start)
+                page.evaluate("finishIndex();indexRead")
+                expect(activity).to_be_hidden()
+                self.assertEqual(card.bounding_box(), start)
 
     def test_activity_at_startup_and_overlapping_commands(self):
         page = self.page
@@ -1228,6 +1339,7 @@ class Workspace(unittest.TestCase):
         page.set_viewport_size({"width": 720, "height": 530})
         back = page.locator("#backBtn")
         back.focus()
+        before = back.bounding_box()
         page.evaluate("""() => {
             const original = __TAURI__.core.invoke;
             __TAURI__.core.invoke = (cmd,args) => {
@@ -1245,20 +1357,22 @@ class Workspace(unittest.TestCase):
         expect(back).to_be_focused()
         self.assertTrue(activity.evaluate("""el => {
             const r = el.getBoundingClientRect();
-            const header = document.querySelector('#sharedHeader .app-header');
             const tabs = document.querySelectorAll('#managementTabs button,#backBtn');
             return r.height >= 30 && r.width >= 250 &&
-                r.top >= header.getBoundingClientRect().bottom &&
-                Array.from(tabs).filter(t=>t.offsetHeight).every(t=>t.getBoundingClientRect().top>=r.bottom) &&
+                getComputedStyle(el).position==='fixed' &&
+                Array.from(tabs).filter(t=>t.offsetHeight).every(t=>t.getBoundingClientRect().bottom<=r.top) &&
                 getComputedStyle(el.querySelector('.app-activity-spinner')).animationName==='none';
         }"""))
+        self.assertEqual(back.bounding_box(), before)
         page.evaluate("delayed.reference_summary_csv.reject(Error('synthetic failure'))")
         self.assertEqual(page.evaluate("writing"), "synthetic failure")
         expect(activity).to_contain_text("Рассчитываем состав работ")
         expect(activity).to_be_in_viewport()
+        self.assertEqual(back.bounding_box(), before)
         page.evaluate("delayed.native_daily_structure.resolve([]);reading")
         expect(activity).to_be_hidden()
         expect(back).to_be_focused()
+        self.assertEqual(back.bounding_box(), before)
 
     def test_activity_tracks_refresh_and_waits_for_cancelled_graph(self):
         self.open()

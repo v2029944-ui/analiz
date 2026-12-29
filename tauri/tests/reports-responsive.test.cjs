@@ -277,12 +277,14 @@ for(const change of ['workspace','snapshot'])test('a pending calendar change cle
  await n.unifiedUploadCalendar.click();await n.calendarNext.click();await time.tick(230);
  const grid=n.reportCalendar,status=n.calendarRange.parentElement.children.at(-1);
  assert.equal(grid.inert,true);assert.equal(grid.children.length,12);
- assert.match(status.textContent,/Загружаем/);
+ assert.equal(grid.dataset.loadingYear,String(calls[0]+1));
+ assert.doesNotMatch(status.textContent,/Загружаем/);
  if(change==='workspace')window.sharedWorkspace.state.workspace_token='b';
  else{window.unifiedUI.revision=null;snapshot(null);}
  finish();await flush();
  assert.equal(grid.children.length,0);assert.equal(grid.inert,false);
- assert.equal(grid.attrs['aria-busy'],'false');assert.doesNotMatch(status.textContent,/Загружаем|Дневные/);
+ assert.equal(grid.attrs['aria-busy'],'false');assert.equal(grid.dataset.loadingYear,undefined);
+ assert.doesNotMatch(status.textContent,/Загружаем|Дневные/);
  window.unifiedUI.revision=1;
  await n.unifiedUploadCalendar.click();
  assert.deepEqual(calls,[calls[0],calls[0]+1,calls[0]+1]);

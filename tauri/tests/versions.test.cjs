@@ -38,9 +38,19 @@ test('the Preview upgrade check targets the preceding version and pins its insta
   // Preview 14 was never published. The last public installer is pinned below.
   const bridge = script.match(/^BRIDGE = "([^"]+)"/m)?.[1];
   assert.equal(bridge, '2.0.0-preview.15');
-  if(version !== bridge) assert.equal(bridge, series + (Number(number) - 1));
+  const prior = script.match(/^CHANNEL_PREVIOUS = "([^"]+)"/m)?.[1];
+  assert.equal(prior, series + (Number(number) - 1));
+  assert.equal(script.match(/^CHANNEL_SETUP_PIN = "([^"]+)"/m)?.[1],
+    '2e97b0b5bcedda36e9b36693910ff6ff5f4a947e924afb6b23dc3a33cad2fc4b');
+  assert.equal(script.match(/^CHANNEL_APP_PIN = "([^"]+)"/m)?.[1],
+    'f0d2081cc8cad5c9b3c186fee9205e51563bb1eb638752b6aab7f3660108dc0a');
+  const workflow = read('../.github/workflows/preview-channel.yml');
+  assert.match(workflow, /published-upgrade:\s*\n[^]*?steps: &check_update/);
+  assert.match(workflow, /published-upgrade-previous:\s*\n[^]*?TEST_PREVIOUS_RELEASE: '1'\s+steps: \*check_update/);
   assert.match(script, /install\(bridge, dest, os\.environ\["BRIDGE_SETUP_HASH"\]\)/);
-  assert.match(script, /channel_upgrade\(launch\(exe, BRIDGE\), db, version\)/);
+  assert.match(script, /predecessor = BRIDGE[^]*?if os\.getenv\("TEST_PREVIOUS_RELEASE"\) == "1":/);
+  assert.match(script, /install\(package, dest, CHANNEL_SETUP_PIN\)[^]*?source_hash == CHANNEL_APP_PIN[^]*?predecessor = CHANNEL_PREVIOUS/);
+  assert.match(script, /channel_upgrade\(launch\(exe, predecessor\), db, version, predecessor\)/);
   assert.doesNotMatch(script, /channel_upgrade\(launch\(exe, PREVIOUS\)/);
   assert.match(script, /^PIN = "[a-f0-9]{64}"$/m);
   // Match the published installer, not just a well-formed SHA-256 from an older release.

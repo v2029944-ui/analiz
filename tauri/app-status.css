@@ -1,4 +1,29 @@
-#appActivity.app-activity{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:10px;padding:10px max(16px,4vw);background:var(--selected);color:var(--text);border-bottom:1px solid var(--selected-border);font-size:13px}
+/* An operation can switch between reading, preparing and saving. Keep its
+   notification outside the layout throughout, including during startup. */
+#appActivity.app-activity {
+  position:fixed;
+  inset:auto 1rem 1rem auto;
+  z-index:40;
+  display:flex;
+  align-items:center;
+  gap:10px;
+  box-sizing:border-box;
+  width:max-content;
+  min-width:min(250px,calc(100vw - 2rem));
+  max-width:min(32rem,calc(100vw - 2rem));
+  margin:0;
+  padding:.35rem .65rem .35rem .9rem;
+  background:var(--selected);
+  color:var(--text);
+  border:1px solid var(--selected-border);
+  border-radius:var(--radius-control);
+  box-shadow:var(--shadow-panel);
+  font-size:13px;
+  font-weight:600;
+  pointer-events:none;
+}
+#appActivity .status-dismiss {pointer-events:auto}
+#appActivityText {min-width:0;overflow-wrap:anywhere}
 #appActivity[hidden]{display:none}.app-activity-spinner{width:18px;height:18px;flex:0 0 18px;border:2px solid var(--selected-border);border-top-color:var(--accent);border-radius:50%;animation:sql-loading .8s linear infinite}
 @keyframes sql-loading{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.app-activity-spinner{animation:none;border-style:dotted}}
@@ -14,8 +39,7 @@
   max-width:min(32rem,calc(100vw - 1rem));
   pointer-events:none;
 }
-.desktop-notices > #flash,
-#sharedHeader > #appActivity {
+.desktop-notices > #flash {
   box-sizing:border-box;
   min-width:0;
   max-width:100%;
@@ -23,14 +47,6 @@
   padding:.5rem .75rem;
   border-radius:var(--radius-control);
 }
-#sharedHeader > #appActivity.app-activity {
-  position:static;
-  padding:.25rem var(--page-inset, 16px);
-  border-bottom:1px solid var(--selected-border);
-  font-weight:600;
-  background:var(--selected);
-}
-#appActivityText {min-width:0;overflow-wrap:anywhere}
 .desktop-notices .status-dismiss {pointer-events:auto}
 #flash:not([hidden]) {
   display:flex;
@@ -64,17 +80,8 @@
 }
 :is(#flash,#appActivity) .status-dismiss::before {content:'×';font-size:1.2rem;line-height:1}
 
-/* Stay in normal flow. Only the shared status announces the operation. */
-#refRoot .operation-hint {
-  display:inline-flex;align-items:center;gap:.55em;padding:.4em .65em;border-radius:6px;
-  max-width:100%;min-width:0;grid-column:1/-1;background:var(--subtle);color:var(--text);
-  font-weight:600;overflow-wrap:anywhere;
+/* Mark the initiating action without adding a second row beside the button. */
+@media screen {
+  #refRoot button[data-operation-hint] {box-shadow:inset 0 -3px currentColor}
 }
-#refRoot .operation-hint::before {
-  content:"";inline-size:.8em;block-size:.8em;flex:none;border:2px solid currentColor;
-  border-inline-end-color:transparent;border-radius:50%;
-}
-@media (prefers-reduced-motion:no-preference) {
-  .operation-hint::before {animation:sql-loading .8s linear infinite}
-}
-@media print {#refRoot .operation-hint {display:none}}
+@media print {#appActivity.app-activity {display:none}}

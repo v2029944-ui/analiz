@@ -344,11 +344,10 @@ def verify_output(client, directory, organization, note):
         "organization => referenceFilters.setOrganizations([organization])",
         organization,
     )
-    common_period(page, "День", SECOND_DAY, THIRD_DAY, base=FIRST_DAY)
+    common_period(page, "День", SECOND_DAY, THIRD_DAY, base=FIRST_DAY, base_end=FIRST_DAY)
     navigate(page, "comparison")
     comparison = page.locator("#comparison")
-    comparison.locator("#refComparisonDates [data-edit-base]").click()
-    choose_calendar_date(page, comparison.locator('[data-compare-date="1"]'), FIRST_DAY)
+    expect(comparison.locator(".detail-date-scope")).to_contain_text("База 06.01.2024")
     comparison.get_by_role("button", name="Динамика периодов", exact=True).click()
     comparison.get_by_role("group", name="Линии", exact=True).get_by_role(
         "button", name="Подразделения", exact=True

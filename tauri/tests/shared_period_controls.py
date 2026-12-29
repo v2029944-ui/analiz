@@ -63,7 +63,7 @@ def choose_data(page, name, *, keyboard=True):
     )
 
 
-def common_period(page, unit, start, end=None, base=None):
+def common_period(page, unit, start, end=None, base=None, *, base_end=None):
     fold = common_filters(page)
     select_filter_period(fold, unit, "range" if end else "single")
     choose_calendar_date(page, fold.locator('[data-date="start"]'), start)
@@ -74,18 +74,21 @@ def common_period(page, unit, start, end=None, base=None):
             choose_calendar_date(page, fold.locator("[data-base-start]"), base)
         else:
             fold.locator("#sum-base").select_option(base)
+    if base_end:
+        choose_calendar_date(page, fold.locator("[data-base-end]"), base_end)
     # The native calendar resolves after its dialog closes. An unchanged
     # selection can keep Apply disabled, but a different range must be applied.
     changed = fold.evaluate(
-        """(form, [start, end, base]) => {
+        """(form, [start, end, base, baseEnd]) => {
             const scope = window.referenceFilters.scope;
             const [kind, mode] = form.querySelector('[data-period-selection]').value.split(':');
             const period = date => window.referenceCalendar.period(date, kind);
             return !scope || scope.displayType !== kind || scope.overviewMode !== mode ||
                 scope.from !== period(start)[0] || scope.to !== period(end || start)[1] ||
-                Boolean(base && /^\\d/.test(base) && scope.baseFrom !== period(base)[0]);
+                Boolean(base && /^\\d/.test(base) && scope.baseFrom !== period(base)[0]) ||
+                Boolean(baseEnd && scope.baseTo !== period(baseEnd)[1]);
         }""",
-        [start, end, base],
+        [start, end, base, base_end],
     )
     apply_filter_edits(page, required=changed)
     if fold.evaluate("node => node.open") and not page.evaluate(
