@@ -948,32 +948,29 @@ mod tests {
         let before = store.load().unwrap();
         let before_links = links(&store);
         let revision = store.revision().unwrap();
-        let job = ManagementJob::new();
-        std::thread::scope(|scope| {
-            // Keep the parser at the exact cancellation point. Busy polling
-            // can starve the worker on a loaded runner or miss its commit.
-            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
-            let (resume_tx, resume_rx) = std::sync::mpsc::channel();
-            job.on_record(500, move || {
-                entered_tx.send(()).unwrap();
-                let _ = resume_rx.recv();
-            });
-            let handle = scope.spawn(|| {
-                store.unified_rename_organizations(
-                    revision,
-                    &swap(),
-                    &dir.path().join("cancel.sqlite3"),
-                    &job,
-                )
-            });
-            entered_rx
-                .recv_timeout(std::time::Duration::from_secs(15))
-                .expect("rename did not reach streamed report parsing");
-            assert_eq!(job.records_processed(), 500);
-            assert!(job.cancel());
-            resume_tx.send(()).unwrap();
-            assert!(handle.join().unwrap().is_err());
+        // The verified backup and staging can take arbitrarily long. Keep the
+        // parser at record 500 until another thread has requested cancellation.
+        let job = std::sync::Arc::new(ManagementJob::new());
+        let target = std::sync::Arc::downgrade(&job);
+        job.on_record(500, move || {
+            let target = target.upgrade().unwrap();
+            std::thread::spawn(move || {
+                assert_eq!(target.records_processed(), 500);
+                assert!(target.cancel());
+            })
+            .join()
+            .unwrap();
         });
+        let error = store
+            .unified_rename_organizations(
+                revision,
+                &swap(),
+                &dir.path().join("cancel.sqlite3"),
+                &job,
+            )
+            .unwrap_err();
+        assert!(error.contains("Management cancelled before commit"), "{error}");
+        assert_eq!(job.records_processed(), 500);
         assert_eq!(store.load().unwrap(), before);
         assert_eq!(links(&store), before_links);
         assert_eq!(store.revision().unwrap(), revision);
