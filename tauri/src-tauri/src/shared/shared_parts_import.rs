@@ -54,8 +54,6 @@ pub struct PartsImportConfirmation {
     pub replace_part: bool,
     pub accept_other_source: bool,
     pub accept_quality: bool,
-    #[serde(default)]
-    pub accept_updated_clients: bool,
 }
 
 #[derive(Deserialize)]
@@ -124,7 +122,6 @@ pub struct PartsImportReview {
     // Native session guard only. Never send these fingerprints to the UI or wire.
     #[serde(skip)]
     pub watch_layout: std::collections::BTreeSet<[u8; 32]>,
-    pub requires_updated_clients: bool,
     pub review_token: String,
     pub revision: i64,
     pub source: PartsSource,
@@ -524,7 +521,6 @@ impl WorkbookReview<'_> {
         }
         let mut review = PartsImportReview {
             watch_layout: Default::default(),
-            requires_updated_clients: false,
             review_token: String::new(),
             revision,
             source,
@@ -672,7 +668,6 @@ impl WorkbookReview<'_> {
             // Validate during the first traversal, without an extra workbook pass.
             // Apply still validates the sealed book and the actual fragment intent.
             let check_rows = std::cell::Cell::new(preflight);
-            let needs_update = std::cell::Cell::new(false);
             let change = target
                 .apply_day(current_revision, &part, &issues, replace_id, |visit| {
                     let check_work = check_rows.replace(false);
@@ -685,9 +680,6 @@ impl WorkbookReview<'_> {
                         }
                         for row in rows {
                             after = row.row_index;
-                            if incremental && !needs_update.get() && analiz_import_core::shared_work_needs_updated_clients(&row.work) {
-                                needs_update.set(true);
-                            }
                             let invalid = check_work.then(|| live::check_import_work(&row.work).err()).flatten();
                             if let Some(reason) = invalid {
                                 let sheet = prepared.sheet_position(&report)
@@ -715,9 +707,6 @@ impl WorkbookReview<'_> {
                     }
                 })
                 .map_err(|error| format!("{day}: {error}"))?;
-            if change == PartChange::Published && needs_update.get() {
-                review.requires_updated_clients = true;
-            }
             let conn = target.connection();
             let payload: Vec<u8> = conn
                 .query_row(
@@ -825,9 +814,6 @@ impl WorkbookReview<'_> {
                 return Err("Содержимое предпросмотра изменилось. Повторите предпросмотр.".into());
             }
             *reason = "consent";
-            if review.requires_updated_clients && !confirmation.accept_updated_clients {
-                return Err("Preview 13 и более ранние версии могут не открыть такие названия. До записи обновите все компьютеры общей базы до версии с поддержкой расширенных названий.".into());
-            }
             if review.replacement_count != 0 && !confirmation.replace_part {
                 return Err("Подтвердите замену части выбранного источника.".into());
             }

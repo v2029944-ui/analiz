@@ -1805,7 +1805,7 @@ test('personal import refreshes names for the same ID at a new revision and drop
  assert.deepEqual(partNames(select),['Общая А','Общая Б']);
 });
 
-async function directExcel({apply,preview,confirm,personal=false,period=false,select=true,periodPlan={}}={}){
+async function directExcel({apply,preview,confirm,personal=false,period=false,wide=false,select=true,periodPlan={}}={}){
  const a={id:'a',name:'Первый'},b={id:'b',name:'Второй'};
  const state={mode:personal?'personal':'shared',folder:personal?null:'lab',personal_excel:personal,
   available:true,pending:false,report_parts:!personal,workspace_token:'here',generation:2};
@@ -1822,15 +1822,18 @@ async function directExcel({apply,preview,confirm,personal=false,period=false,se
  };
  const ui=mount({chooseWideXlsx:async()=>'/fixture/day.xlsx',nativePartsImportSources:async()=>[a,b],
   nativePartsImportPreview:async()=>preview?preview(review):review,nativePartsImportApply:send,
-  nativeLegacyImportPreview:async()=>({reviewToken:'a'.repeat(64),revision:1,reportCount:1,rowCount:2,
-   conflicts:{new_reports:1,replacements:0},quality:{},sampleReports:[],...periodPlan}),nativeLegacyImportApply:(_source,_options,_reviewToken,confirmation)=>send({confirmation}),sharedSync:()=>{calls.sync++;}});
+  [wide?'nativeWideImportPreview':'nativeLegacyImportPreview']:async()=>({reviewToken:'a'.repeat(64),revision:1,reportCount:1,rowCount:2,
+   conflicts:{new_reports:1,replacements:0},quality:{},sampleReports:[],...periodPlan}),
+  [wide?'nativeWideImportApply':'nativeLegacyImportApply']:(_source,_options,reviewToken,confirmation)=>send({reviewToken,confirmation}),
+  sharedSync:()=>{calls.sync++;}});
  ui.window.sharedWorkspace={state,sync:()=>{calls.sync++;}};
  const answer=message=>{calls.confirm++;return confirm?confirm(ui,message):true;};
  if(period)ui.window.confirm=answer;
  else {ui.UI.answerExcel=answer;ui.window.confirm=()=>assert.fail('A/B opened a native message box');}
  ui.UI.refresh=async()=>{calls.refresh++;ui.snapshot();};
  ui.snapshot();const n=ui.nodes;
- await n.excelFile.click();n.importFormat.value='legacy';await n.importFormat.fire('change');await flush();
+ await n.excelFile.click();n.importFormat.value=wide?'daily-wide':'legacy';await n.importFormat.fire('change');await flush();
+ if(wide)n.dailyYear.value='2024';
  n.importType.value=period?'week':'day';await n.importType.fire('change');n.importWeek.value='2024-02-01';
  if(select&&!period){await choosePart(n.f32ImportSource,'a');}
  const inspect=async()=>{await n.inspectFile.click();await flush();};
@@ -2196,20 +2199,30 @@ test('K-039 import reads its committed generation before refreshing the view',as
  assert.doesNotMatch(y.status(),/неизвестен/);
 });
 
-test('work with backslash requires separate confirmation of updated shared clients before writing',async()=>{
- for(const period of [false,true])for(const answer of [false,true]){
+test('work with slashes keeps the normal shared Excel confirmation and quality checks',async()=>{
+ const title='Осмотр / участок А\\Б';
+ for(const wide of [false,true])for(const period of [false,true])for(const answer of [false,true]){
   const prompts=[];let sent;
   const x=await directExcel({
-   period,periodPlan:{requiresUpdatedClients:true},
-   preview:r=>Object.assign(r,{requiresUpdatedClients:true}),
+   wide,period,periodPlan:{catalogEntries:1,quality:{issues:1},
+    conflicts:{new_reports:0,replacements:1,cross_type_overlaps:1}},
+   preview:r=>Object.assign(r,{quality:{issues:1},workReductions:{'2024-02-01':{'Север':{[title]:[2,1]}}}}),
    confirm:(_,message)=>{prompts.push(message);return answer;},
-   apply:(r,args)=>{sent=args;return {...r};}
+   apply:(r,args)=>{sent=args;return period?{operation_id:'a'.repeat(64),revision:2,reports:1,rows:2,replaced:1}:{...r};}
   });
+  if(period)assert.match(text(x.n.importPreview),/Новые названия будут добавлены вместе с отчётами/);
+  else assert.ok(text(x.n.importPreview).includes(title));
   await x.save();
-  assert.match(prompts[0],/Preview 13.*могут не открыть.*обновлены до версии с поддержкой расширенных названий/);
+  assert.equal(prompts.length,1);
+  assert.match(prompts[0],/^Повторно проверить Excel и сохранить .* в общую базу.*с замечаниями к Excel/);
+  if(period)assert.match(prompts[0],/новые названия из справочника Excel/);
   assert.equal(x.calls.apply,answer?1:0);
-  assert.equal(prompts.length,answer?2:1);
-  if(answer)assert.equal(sent.confirmation.acceptUpdatedClients,true);
-  else assert.match(x.status(),/Сохранение отменено/);
+  if(!answer){assert.match(x.status(),/Сохранение отменено/);continue;}
+  assert.equal(sent.reviewToken,period?'a'.repeat(64):'c'.repeat(128));
+  if(!period)assert.equal(sent.options.kind,wide?'wide':'legacy');
+  assert.deepEqual({...sent.confirmation},period?
+   {replaceExact:true,acceptCrossType:true,acceptQuality:true}:
+   {replacePart:true,acceptOtherSource:true,acceptQuality:true});
+  assert.match(x.status(),period?/Сохранено отчётов: 1/:/Изменено дней: 1/);
  }
 });

@@ -45,7 +45,6 @@ fn replace(writer: &Runtime, path: &Path) {
     let file = path.to_str().unwrap();
     let review = writer.preview_parts_import(&token, file, &options, &source).unwrap();
     let mut flags = PartsImportConfirmation {
-        accept_updated_clients: false,
         replace_part: false, accept_other_source: true, accept_quality: true,
     };
     assert!(writer.apply_parts_import(&token, file, &options, &source, &review.review_token, &flags).is_err());
@@ -438,7 +437,6 @@ fn preview9_confirmed_xlsx_can_replace_two_identical_keys() {
         let source = writer.parts_import_sources(&token).unwrap()[0].id.clone();
         let review = writer.preview_parts_import(&token, file, &options, &source).unwrap();
         let mut flags = PartsImportConfirmation {
-            accept_updated_clients: false,
             replace_part: false, accept_other_source: false, accept_quality: true,
         };
         if amount == 65 {
@@ -464,7 +462,7 @@ fn review9_only_confirmed_replacement_of_period_reaches_peer() {
     let area = StageArea::open(root.path().join("stage")).unwrap();
     let source = root.path().join("period.xlsx");
     for kind in ["week", "month"] {
-        let apply = |n, allow, updated| {
+        let apply = |n, allow| {
             if n == 3 {
                 import_apply_tests::named_fixture(&source, n, r"Монтаж\демонтаж");
             } else {
@@ -473,13 +471,13 @@ fn review9_only_confirmed_replacement_of_period_reaches_peer() {
             let start = if kind == "week" { "2024-01-01" } else { "2024-02-01" };
             let input = import_apply_tests::prepared(&area, &source, kind, start);
             let token = writer.status().unwrap().workspace_token;
-            let attempt = kind.len() as u64 * 100 + n as u64 * 4 + 2 * u64::from(updated) + u64::from(allow);
+            let attempt = kind.len() as u64 * 100 + n as u64 * 2 + u64::from(allow);
             let attempt = format!("{attempt:032x}");
             let review = "f".repeat(64);
             let result = writer.execute_excel(Some(&token), Access::ManualPeriodWrite, &review, Some(&attempt), |store| {
                 let preview = store.preview_import(&input)?;
                 let result = store.apply_import(&input, &preview, ImportConfirmation {
-                    replace_exact: allow, accept_updated_clients: updated, ..Default::default()
+                    replace_exact: allow, ..Default::default()
                 }, &ImportJob::new(), |_| {})?;
                 Ok(result)
             });
@@ -490,13 +488,11 @@ fn review9_only_confirmed_replacement_of_period_reaches_peer() {
             }
             result
         };
-        assert_eq!(apply(2, false, false).unwrap().reports, 1);
+        assert_eq!(apply(2, false).unwrap().reports, 1);
         let before = reader.sync().unwrap().generation;
-        assert!(apply(3, true, false).unwrap_err().contains("Preview 13"));
+        assert!(apply(3, false).unwrap_err().contains("explicit confirmation"));
         assert_eq!(reader.sync().unwrap().generation, before);
-        assert!(apply(3, false, true).unwrap_err().contains("explicit confirmation"));
-        assert_eq!(reader.sync().unwrap().generation, before);
-        assert_eq!(apply(3, true, true).unwrap().replaced, 1);
+        assert_eq!(apply(3, true).unwrap().replaced, 1);
         let status = reader.sync().unwrap();
         assert_eq!(status.generation, Some(before.unwrap()+1));
         reader.execute(Some(&status.workspace_token), Access::Read, |store| {
@@ -837,7 +833,7 @@ fn manual_attempt_proof_separates_refusal_publication_and_unavailable_copy() {
         writer.preview_parts_import(&token, file, &options, &source).unwrap();
         assert_eq!(amounts(&writer), [100., 60., 40., 20.]);
         let review = writer.preview_parts_import(&token, file, &options, &source).unwrap();
-        let flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true };
+        let flags = PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: true };
         match fault {
             "changed" => tests::write_book(&path, "СМУ16", 10, 132, 40),
             "peer" => replace(&reader, &path),
@@ -891,7 +887,7 @@ fn manual_shared_sheet_reuse_revalidates_files_and_prepared_documents() {
     }};
     let path = root.path().join("input.xlsx");
     let file = path.to_str().unwrap();
-    let flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true };
+    let flags = PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: true };
     for tamper in [true, false] {
         tests::write_book(&path, "СМУ16", 10, 130, 40);
         // Two triples require another pass. Discovery omits both numeric sums.
@@ -972,9 +968,9 @@ fn manual_far_columns_keep_diagnostics_and_facts_on_both_clients() {
     drop(zip.finish().unwrap());
     let profile = root.path().join("author");
     let discovery = discover_for_review(&writer, &token, &path, &profile);
-    let flags = PartsImportConfirmation { accept_updated_clients: true, replace_part: true, accept_other_source: true, accept_quality: false };
+    let flags = PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: false };
     let r = writer.preview_parts_import(&token, file, &options, &id).unwrap();
-    assert!(r.requires_updated_clients);
+    assert!(r.quality.requires_acknowledgment());
     // All three fields were already captured, including the far edge.
     assert_eq!(only_manual_stage(&profile), discovery);
     assert!(discovery.join("report-1.json").is_file());
@@ -1097,7 +1093,6 @@ fn manual_excel_wide_batch_survives_lost_ack_and_duplicate_save() {
     let source = &writer.parts_import_sources(&token).unwrap()[0].id;
     let options = PartsWorkbook::Wide { options: Default::default() };
     let flags = PartsImportConfirmation {
-        accept_updated_clients: true,
         replace_part: true,
         accept_other_source: true,
         accept_quality: true,
@@ -1148,11 +1143,11 @@ fn manual_wide_rejects_control_characters_in_preview_and_rechecks_consent() {
     for title in ["private-work\n/private/root", r"private-work\..\2", r"C:\private-work\2", "private-work token=xyz"] {
         wide_pair_book(&path, title, false);
         let review = preview().expect("a title is free text");
-        assert!(review.requires_updated_clients);
-        let denied = writer.apply_parts_import(&token, file, &options, &id, &review.review_token,
-            &PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true });
-        assert!(denied.err().expect("update consent required").contains("Preview 13"));
+        assert_eq!(review.report_count, 4);
         wide_pair_book(&path, &format!("{title}\u{7f}"), false);
+        // A previously valid review must not authorize the changed book.
+        assert!(writer.apply_parts_import(&token, file, &options, &id, &review.review_token,
+            &PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: true }).is_err());
         let refused = preview().err().expect("invalid control passed preview");
         assert!(refused.contains("управляющий символ"));
         for part in ["XLSX-WORK", "лист 2", "2025-01-05", "A4"] {
@@ -1169,7 +1164,7 @@ fn manual_wide_rejects_control_characters_in_preview_and_rechecks_consent() {
     assert!(first.quality.requires_acknowledgment());
     let checked = preview().unwrap();
     assert_eq!(first.review_token, checked.review_token);
-    let mut flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: false };
+    let mut flags = PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: false };
     let attempt = "12".repeat(16);
     assert!(writer.apply_manual_excel(input(), &checked.review_token, &flags, None, &attempt).is_err());
     let evidence = writer.manual_excel_outcome(&token, &checked.review_token, &attempt).unwrap();
@@ -1213,7 +1208,7 @@ fn manual_pair_contributions_and_neighbor_survive_repeat_and_restart() {
             header_row: 1, work_col: 3*i+1, count_col: 3*i+2, amount_col: 3*i+3,
         }).collect()),
     }};
-    let flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true };
+    let flags = PartsImportConfirmation { replace_part: true, accept_other_source: true, accept_quality: true };
     let mut generation = peer.status().unwrap().generation.unwrap();
     for (slot, value, days, expected) in [
         (0, 100, 2, vec![100., 40.]),
@@ -1299,13 +1294,8 @@ fn manual_work_labels_exact_in_wide_book_and_peer_cache() {
     let review = preview().unwrap();
     assert_eq!(review.report_count, 4);
     assert_eq!(peer.sync().unwrap().generation, Some(before));
-    let flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true };
-    assert!(review.requires_updated_clients);
-    let denied = writer.apply_parts_import(&token, file, &options, source, &review.review_token, &flags);
-    assert!(denied.err().unwrap().contains("Preview 13"));
-    assert_eq!(peer.sync().unwrap().generation, Some(before));
     assert!(amounts(&writer).is_empty());
-    let flags = PartsImportConfirmation { accept_updated_clients: true, ..flags };
+    let flags = PartsImportConfirmation { replace_part: false, accept_other_source: false, accept_quality: false };
     writer.apply_parts_import(&token, file, &options, source, &review.review_token, &flags).unwrap();
     assert_eq!(peer.sync().unwrap().generation, Some(before + 1));
     let verify = |session: &Runtime| {
@@ -1328,9 +1318,9 @@ fn manual_work_labels_exact_in_wide_book_and_peer_cache() {
     verify(&reopened);
     pair_labels(&book, first, r"D:\private\last", false, 3638);
     let review = preview().expect("path-shaped text in a title is valid");
-    assert!(review.requires_updated_clients);
-    assert!(writer.apply_parts_import(&token, file, &options, source, &review.review_token,
-        &PartsImportConfirmation { accept_updated_clients: false, ..flags }).is_err());
+    assert!(review.replacement_count > 0);
+    let denied = writer.apply_parts_import(&token, file, &options, source, &review.review_token, &flags);
+    assert!(denied.err().unwrap().contains("замену части"));
     pair_labels(&book, first, "D:\\private\\last\u{7f}", false, 3638);
     let failure = preview().err().expect("control character in last worksheet passed");
     assert!(failure.contains("XLSX-WORK") && failure.contains("A3638") && !failure.contains("private"));
@@ -1355,17 +1345,16 @@ fn shared_titles_a1819_survive_preview_apply_and_fresh_checkout() {
     let second = "Монтаж /демонтаж";
     pair_labels(&book, first, second, false, 1819);
     let review = preview().unwrap();
-    assert!(review.requires_updated_clients);
-    let mut flags = PartsImportConfirmation {
-        accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true,
+    assert!(!review.quality.requires_acknowledgment());
+    let flags = PartsImportConfirmation {
+        replace_part: false, accept_other_source: false, accept_quality: false,
     };
     let save = |review_token: &str, flags: &PartsImportConfirmation| writer.apply_parts_import(&token, file, &options, source, review_token, flags);
-    assert!(save(&review.review_token, &flags).is_err());
     assert_eq!(writer.status().unwrap().generation, Some(initial));
-    flags.accept_updated_clients = true;
     save(&review.review_token, &flags).unwrap();
 
-let repeat = preview().unwrap();
+    let repeat = preview().unwrap();
+    assert_eq!(repeat.changed_count, 0);
     save(&repeat.review_token, &flags).unwrap();
     assert_eq!(writer.status().unwrap().generation, Some(initial + 1));
     let profile = temp.path().join("two");
@@ -1417,17 +1406,14 @@ fn check_wide_titles(first: &str, second: &str) {
     pair_labels(&book, first, second, false, 1819);
     let preview = || writer.preview_parts_import(&token, file, &options, source);
     let review = preview().unwrap();
-    assert!(review.requires_updated_clients, "old readers may reject this spelling");
+    assert!(!review.quality.requires_acknowledgment());
     // Reading the picker metadata never authorizes the pending publication.
     let menu = writer.execute(Some(&token), Access::Read, Storage::prepare_management_bootstrap).unwrap();
     #[cfg(windows)]
     assert!(menu.preset_scope.is_some());
     assert_eq!(writer.status().unwrap().generation, Some(initial));
     assert_eq!(menu.revision, writer.execute(Some(&token), Access::Read, Storage::revision).unwrap());
-    let mut flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true };
-    assert!(writer.apply_parts_import(&token, file, &options, source, &review.review_token, &flags).is_err());
-    assert_eq!(writer.status().unwrap().generation, Some(initial));
-    flags.accept_updated_clients = true;
+    let flags = PartsImportConfirmation { replace_part: false, accept_other_source: false, accept_quality: false };
     writer.apply_parts_import(&token, file, &options, source, &review.review_token, &flags).unwrap();
     let repeat = preview().unwrap();
     writer.apply_parts_import(&token, file, &options, source, &repeat.review_token, &flags).unwrap();
@@ -1463,8 +1449,7 @@ fn ordinary_punctuation_and_numeric_notation_do_not_require_peer_update() {
     let second = "Труба D:110 мм";
     pair_labels(&book, first, second, false, 1819);
     let review = writer.preview_parts_import(&token, file, &opts, source).unwrap();
-    assert!(!review.requires_updated_clients);
-    let flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true };
+    let flags = PartsImportConfirmation { replace_part: false, accept_other_source: false, accept_quality: false };
     writer.apply_parts_import(&token, file, &opts, source, &review.review_token, &flags).unwrap();
     let (_lease, peer) = launch(&temp.path().join("reader"));
     let peer_token = connect(&peer, &folder, false);
@@ -1493,12 +1478,9 @@ fn a1819_sentence_and_ratio_survive_real_parts_entrypoints() {
     let opts = PartsWorkbook::Wide { options: Default::default() };
     let preview = || writer.preview_parts_import(&token, book.to_str().unwrap(), &opts, source).unwrap();
     let review = preview();
-    assert!(review.requires_updated_clients, "legacy reader rejects the final dot component");
-    let mut flags = PartsImportConfirmation { accept_updated_clients: false, replace_part: true, accept_other_source: true, accept_quality: true };
+    let flags = PartsImportConfirmation { replace_part: false, accept_other_source: false, accept_quality: false };
     let apply = |review_token: &str, consent: &PartsImportConfirmation| writer.apply_parts_import(&token, book.to_str().unwrap(), &opts, source, review_token, consent);
-    assert!(apply(&review.review_token, &flags).is_err());
     assert_eq!(writer.status().unwrap().generation, Some(generation));
-    flags.accept_updated_clients = true;
     apply(&review.review_token, &flags).unwrap();
     apply(&preview().review_token, &flags).unwrap();
     assert_eq!(writer.status().unwrap().generation, Some(generation+1));
@@ -1546,8 +1528,89 @@ fn a1819_sentence_and_ratio_survive_real_parts_entrypoints() {
 }
 
 #[test]
-fn a1819_unreviewed_shared_catalog_cannot_introduce_an_old_reader_incompatible_title() {
-    use crate::storage::shared_runtime::ReportIndependentEdit::AddCatalogEntry;
+fn shared_group_json_keeps_slashes_after_import_edit_sync_and_reopen() {
+    use crate::storage::shared_runtime::{ReviewedWorkspace, ReportIndependentEdit::SaveGroupMembers};
+    use serde_json::{json, Value};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let folder = root.join("share");
+    fs::create_dir(&folder).unwrap();
+    let (lease, writer) = launch(&root.join("writer"));
+    let token = connect(&writer, &folder, true);
+    let (_peer_lease, peer) = launch(&root.join("peer"));
+    connect(&peer, &folder, false);
+    let source = root.join("groups.json");
+    let recovery = root.join("group-import-backups");
+    let mut doc = json!({
+        "format":"work-groups", "version":2,
+        "groups":[
+            {"id":"a","name":"Участок","works":["Осмотр А/Б",r"Осмотр А\Б"]},
+            {"id":"b","name":"Проверка","works":[r"Линия\1 / осмотр", "Обработка .xlsx"]}
+        ],
+        "parents":[{"child":"b","parent":"a"}]
+    });
+    let bytes = serde_json::to_vec(&doc).unwrap();
+    fs::write(&source, &bytes).unwrap();
+    let (revision, review) = writer.execute(Some(&token), Access::Read, |s| {
+        s.prepare_management_bootstrap()?;
+        let rev = s.revision()?;
+        Ok((rev, s.unified_groups_preview(rev, &source)?))
+    }).unwrap();
+    assert_eq!((review.groups, review.works, review.requires_backup), (2,4,true));
+    let generation = writer.status().unwrap().generation.unwrap();
+    let apply = |confirmed, digest: &str, rev, expected| {
+        writer.import_workspace_groups_reviewed(
+            &lease, ReviewedWorkspace { workspace: Some(&token), revision: rev, generation: Some(expected) },
+            &source, digest, confirmed, Some(&recovery),
+        )
+    };
+    assert!(apply(false, &review.hash, revision, generation).is_err());
+    assert!(apply(true, "invalid", revision, generation).is_err());
+    assert!(apply(true, &review.hash, revision + 1, generation).is_err());
+    assert!(apply(true, &review.hash, revision, generation + 1).is_err());
+    assert_eq!(writer.status().unwrap().generation, Some(generation));
+    let (_, backup) = apply(true, &review.hash, revision, generation).unwrap();
+    let original: Value = serde_json::from_slice(&fs::read(backup.unwrap()).unwrap()).unwrap();
+    assert_eq!(original["groups"], json!([]));
+    assert_eq!(writer.status().unwrap().generation, Some(generation + 1));
+    assert!(apply(true, &review.hash, revision, generation).is_err());
+
+    let export = |client: &Runtime, file: &str| -> Value {
+        let status = client.status().unwrap();
+        let path = root.join(file);
+        client.execute(Some(&status.workspace_token), Access::Read, |s| {
+            s.prepare_management_bootstrap()?;
+            s.unified_groups_export(s.revision()?, &path)
+        }).unwrap();
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    };
+    assert_eq!(export(&writer, "writer.json"), doc);
+    assert!(peer.sync().unwrap().available);
+    assert_eq!(export(&peer, "peer.json"), doc);
+    let (rev, handle) = writer.execute(Some(&token), Access::Read, |s| {
+        let handle = s.connect()?.query_row(
+            "SELECT handle FROM management_groups WHERE id='b'", [], |r| r.get::<_,i64>(0)
+        ).map_err(err)?;
+        Ok((s.revision()?, handle))
+    }).unwrap();
+    let works = vec![r"Линия\2 / осмотр".to_string(), "Линия/2 / осмотр".to_string()];
+    doc["groups"][1]["works"] = json!(works);
+    writer.edit_report_independent_settings(Some(&token), rev, SaveGroupMembers {
+        handle, id: "b".into(), name: "Проверка".into(), works,
+    }).unwrap();
+    assert!(peer.sync().unwrap().available);
+    assert_eq!(export(&peer, "edited.json"), doc);
+    drop(writer);
+    drop(lease);
+    let (_lease, reopened) = launch(&root.join("writer"));
+    assert_eq!(export(&reopened, "reopened.json"), doc);
+    assert_eq!(fs::read(&source).unwrap(), bytes);
+}
+
+#[test]
+fn shared_catalog_preserves_new_titles_on_add_edit_and_sync() {
+    use crate::storage::shared_runtime::ReportIndependentEdit::{AddCatalogEntry, UpdateCatalogEntry};
     let root=tempfile::tempdir().unwrap();
     let base=root.path().join("legacy");
     tests::source(&base, 100);
@@ -1559,15 +1622,32 @@ fn a1819_unreviewed_shared_catalog_cannot_introduce_an_old_reader_incompatible_t
         s.revision()
     }).unwrap();
     let n=writer.status().unwrap().generation.unwrap();
-    let saved=writer.edit_report_independent_settings(Some(&token),revision,
-        AddCatalogEntry { work: "Сверка формата .xlsx".into(), organization: None });
-    assert!(saved.as_ref().err().is_some_and(|e| e.contains("клиенты")), "incompatible catalog title published or unrelated error: {:?}", saved.err());
-    assert_eq!(writer.status().unwrap().generation,Some(n));
+    let original = r"Сверка формата .xlsx / Линия\А";
     writer.edit_report_independent_settings(Some(&token),revision,
-        AddCatalogEntry { work:"Работа, обычная.".into(), organization:None }).unwrap();
+        AddCatalogEntry { work:original.into(), organization:None }).unwrap();
     let (_lease, peer)=launch(&root.path().join("peer"));
-    connect(&peer, &folder, false);
+    let peer_token=connect(&peer, &folder, false);
     assert_eq!(peer.status().unwrap().generation,Some(n+1));
+    let find = |client: &Runtime, session: &str, work: &str| {
+        client.execute(Some(session), Access::Read, |s| {
+            s.prepare_management_bootstrap()?;
+            let handle = s.connect()?.query_row(
+                "SELECT handle FROM management_catalog WHERE work=?1", [work], |r| r.get::<_,i64>(0)
+            ).map_err(err)?;
+            Ok((s.revision()?, handle))
+        }).unwrap()
+    };
+    find(&peer, &peer_token, original);
+    let (current, handle) = find(&writer, &token, original);
+    let changed = r"Сверка формата .xlsx / Линия\Б";
+    let edit = || UpdateCatalogEntry { handle, work: changed.into(), organization: None };
+    assert!(writer.edit_report_independent_settings(Some(&token),current-1,edit()).is_err());
+    assert_eq!(writer.status().unwrap().generation, Some(n+1));
+    writer.edit_report_independent_settings(Some(&token),current,edit()).unwrap();
+    let synced = peer.sync().unwrap();
+    assert!(synced.available);
+    assert_eq!(synced.generation, Some(n+2));
+    find(&peer, &synced.workspace_token, changed);
     let personal=crate::storage::Storage::new(root.path().join("personal")).unwrap();
     personal.prepare_management_bootstrap().unwrap();
     let edit=AddCatalogEntry {work:"Сверка формата .xlsx".into(),organization:None};
@@ -1576,7 +1656,7 @@ fn a1819_unreviewed_shared_catalog_cannot_introduce_an_old_reader_incompatible_t
 }
 
 #[test]
-fn a1819_existing_daily_row_is_not_necessarily_valid_in_legacy_settings() {
+fn a1819_daily_row_can_be_used_verbatim_in_shared_settings() {
     use crate::storage::shared_runtime::ReportIndependentEdit::AddCatalogEntry;
     let temp=tempfile::tempdir().unwrap();
     let folder=temp.path().join("share"); fs::create_dir(&folder).unwrap();
@@ -1588,14 +1668,23 @@ fn a1819_existing_daily_row_is_not_necessarily_valid_in_legacy_settings() {
     pair_labels(&book,name,"Работа",false,1819);
     let preview=writer.preview_parts_import(&token,book.to_str().unwrap(),&opts,source).unwrap();
     writer.apply_parts_import(&token,book.to_str().unwrap(),&opts,source,&preview.review_token,
-        &PartsImportConfirmation { accept_updated_clients:true, replace_part:true, accept_other_source:true, accept_quality:true }).unwrap();
+        &PartsImportConfirmation { replace_part:true, accept_other_source:true, accept_quality:true }).unwrap();
     let generation=writer.status().unwrap().generation;
     let revision=writer.execute(Some(&token),Access::Read,|s|{s.prepare_management_bootstrap()?;s.revision()}).unwrap();
-    // Preview 13's daily row admitted the name; its stricter settings reader did not.
-    // Seeing it in report_rows alone cannot authorize first publication in settings.
-    let saved=writer.edit_report_independent_settings(Some(&token),revision,AddCatalogEntry {work:name.into(),organization:None});
-    assert!(saved.as_ref().err().is_some_and(|e| e.contains("клиенты")),"new settings-domain exposure without acknowledgement");
-    assert_eq!(writer.status().unwrap().generation,generation);
+    writer.edit_report_independent_settings(Some(&token), revision,
+        AddCatalogEntry { work:name.into(), organization:None }).unwrap();
+    assert_eq!(writer.status().unwrap().generation,Some(generation.unwrap()+1));
+    let (_lease, peer)=launch(&temp.path().join("peer"));
+    let peer_token=connect(&peer, &folder, false);
+    peer.execute(Some(&peer_token),Access::Read,|s| {
+        s.prepare_management_bootstrap()?;
+        let count: i64 = s.connect()?.query_row(
+            "SELECT count(*) FROM management_catalog c WHERE c.work=?1
+             AND EXISTS(SELECT 1 FROM report_rows r WHERE r.work=c.work)", [name], |r| r.get(0)
+        ).map_err(err)?;
+        assert_eq!(count,1);
+        Ok(())
+    }).unwrap();
 }
 
 #[test]
@@ -1611,6 +1700,7 @@ fn work_titles_all_punctuation_in_one_daily_workbook_matches_both_clients() {
     let book = home.path().join("punctuation.xlsx");
     let mut names = parts_tests::punctuation_samples();
     names.extend([
+        "Монтаж/демонтаж", r"Монтаж\демонтаж",
         "Работа / осмотр // узла\nсоединение/замена",
         "Текст /Пример/?!", "Слово toKen=demo", r"C:\demo\проверка.xlsx", "https://example.invalid",
         "  Позиция <10 & >3  ", "=1+1", "+сборка", "-проверка", "@знак", "Узел\t2\r\n/ДВС/…",
@@ -1646,11 +1736,11 @@ fn work_titles_all_punctuation_in_one_daily_workbook_matches_both_clients() {
         mappings: Some(vec![TripleMapping { header_row: 1, work_col: 1, count_col: 2, amount_col: 3 }]),
     }};
     let file = book.to_str().unwrap();
-    let flags = PartsImportConfirmation { accept_updated_clients: true, replace_part: true,
+    let flags = PartsImportConfirmation { replace_part: true,
         accept_other_source: true, accept_quality: false };
     for pass in 0..2 {
         let review = writer.preview_parts_import(&token, file, &options, source).unwrap();
-        assert_eq!(review.requires_updated_clients, pass == 0);
+        assert_eq!(review.changed_count, if pass == 0 { 1 } else { 0 });
         assert!(!review.quality.requires_acknowledgment());
         writer.apply_parts_import(&token, file, &options, source, &review.review_token, &flags).unwrap();
         assert_eq!(writer.status().unwrap().generation, Some(before + 1));

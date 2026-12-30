@@ -187,7 +187,6 @@ fn manual_excel_parts_replace_only_the_confirmed_source_and_survive_restart() {
     let id_a = &sources[0].id;
     let id_b = &sources[1].id;
     let accept = PartsImportConfirmation {
-        accept_updated_clients: false,
         replace_part: true,
         accept_other_source: false,
         accept_quality: true,
@@ -327,7 +326,6 @@ fn repacked_shared_excel_preserves_generation_and_checks_other_source_consent() 
             &sources[idx].id,
             token,
             &PartsImportConfirmation {
-                accept_updated_clients: false,
                 replace_part: true,
                 accept_other_source,
                 accept_quality: true,
@@ -375,7 +373,6 @@ fn repacked_shared_excel_preserves_generation_and_checks_other_source_consent() 
             &sources[1].id,
             &mapped.review_token,
             &PartsImportConfirmation {
-                accept_updated_clients: false,
                 replace_part: true,
                 accept_other_source: false,
                 accept_quality: true,
@@ -402,7 +399,6 @@ fn manual_excel_parts_distinguish_null_zero_and_fail_atomically_on_a_legacy_day(
     let ws = &active.workspace_token;
     let sources = runtime.parts_import_sources(ws).unwrap();
     let confirmation = PartsImportConfirmation {
-        accept_updated_clients: false,
         replace_part: true,
         accept_other_source: false,
         accept_quality: true,
@@ -593,7 +589,6 @@ fn manual_excel_parts_accept_the_wide_daily_converter_and_keep_exact_work_labels
         .unwrap();
     assert_eq!(review.sample_days[0].source_amount, Some(2.));
     let confirm = PartsImportConfirmation {
-        accept_updated_clients: false,
         replace_part: false,
         accept_other_source: false,
         accept_quality: true,
@@ -762,7 +757,6 @@ fn active_parts_retains_manual_week_and_month_without_allowing_legacy_day_overwr
             source,
             &preview.review_token,
             &crate::storage::shared_runtime::PartsImportConfirmation {
-                accept_updated_clients: false,
                 replace_part: false,
                 accept_other_source: false,
                 accept_quality: true,
@@ -1198,7 +1192,7 @@ fn manual_period_reimport_checks_consent_and_the_current_shared_head() {
 
 
 #[test]
-fn manual_week_and_month_extended_work_label_requires_compatible_peers() {
+fn manual_week_and_month_preserve_slashes_and_require_only_real_replacement_consent() {
     use crate::storage::{import_apply_tests, ImportConfirmation, ImportJob};
     use analiz_import_core::StageArea;
     for kind in ["week", "month"] {
@@ -1208,28 +1202,25 @@ fn manual_week_and_month_extended_work_label_requires_compatible_peers() {
         activate_fixture(root.path(), &folder, read_head(&folder).unwrap().unwrap());
         let area = StageArea::open(root.path().join("stage")).unwrap();
         let source = root.path().join("period.xlsx");
-        let work = "Датчики\n/МодельА/\nПерепроверить,";
+        let work = "Датчики\n/МодельА/\nПерепроверить, узел\\деталь";
         import_apply_tests::named_fixture(&source, 2, work);
         let runtime = Runtime::new(root.path().join("writer")).unwrap();
         let active = connect_runtime(&runtime, &folder);
         let token = Some(active.workspace_token.as_str());
-        let before = read_head(&folder).unwrap();
-        let apply = |allow| {
+        let apply = |replace_exact| {
             let input = import_apply_tests::prepared(&area, &source, kind, "2024-01-01");
-            assert!(input.period_work_requires_updated_clients());
             runtime.execute(token, Access::ManualPeriodWrite, |store| {
                 let preview = store.preview_import(&input)?;
-                assert!(preview.shared_period_requires_update(&input, false));
                 store.apply_import(&input, &preview, ImportConfirmation {
-                    replace_exact: true, accept_updated_clients: allow, ..Default::default()
+                    replace_exact, ..Default::default()
                 }, &ImportJob::new(), |_| {})
             })
         };
-        assert!(apply(false).unwrap_err().contains("Preview 13"));
-        assert_eq!(read_head(&folder).unwrap(), before);
-        let applied = apply(true).unwrap();
+        let applied = apply(false).unwrap();
         assert_eq!((applied.reports, applied.rows), (1, 2));
         let committed = read_head(&folder).unwrap();
+        assert!(apply(false).unwrap_err().contains("explicit confirmation"));
+        assert_eq!(read_head(&folder).unwrap(), committed);
         let repeat = apply(true).unwrap();
         assert_eq!((repeat.reports, repeat.rows, repeat.replaced), (0, 0, 0));
         assert_eq!(read_head(&folder).unwrap(), committed);

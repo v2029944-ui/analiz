@@ -26,10 +26,10 @@ SLASH_BASE = "2.0.0-preview.12"
 SLASH_PIN = "f7a00f4f75a08369145517bf2a0f168829f0d05c571c194f33578b2836854b3a"
 PREVIOUS = "2.0.0-preview.13"
 BRIDGE = "2.0.0-preview.15"
-# Published Preview 16, verified by the Preview v2 channel run 52487950355.
-CHANNEL_PREVIOUS = "2.0.0-preview.16"
-CHANNEL_SETUP_PIN = "2e97b0b5bcedda36e9b36693910ff6ff5f4a947e924afb6b23dc3a33cad2fc4b"
-CHANNEL_APP_PIN = "f0d2081cc8cad5c9b3c186fee9205e51563bb1eb638752b6aab7f3660108dc0a"
+# Published Preview 17, verified by the Preview v2 channel run 52674097649.
+CHANNEL_PREVIOUS = "2.0.0-preview.17"
+CHANNEL_SETUP_PIN = "02ecb27066da166d586176ce4a3c9560847ab89e767eb9e77b6e702a5ee06f1a"
+CHANNEL_APP_PIN = "8e5249f4f55b9fb8c78a14e8cb29481021ed034410f233e745d16000befae163"
 PIN = "17d84f2db920902f3885e8fe227094aeca625f192dc6fe95e0ddea9ca2c0aa46"
 REPO = "v2029944-ui/analiz"
 FILE = "Analiz-rabot-Preview-Windows-x64-setup.exe"
@@ -482,24 +482,16 @@ def import_titles(book, expected_book, exe, app_hash, shared, before, action, *,
             controls(pid, "Test-PreviewRejectedTitle")
         elif not published_bridge:
             controls(pid, "Invoke-PreviewButton 'Сохранить в общую базу'")
-            compatibility = (
-                "Test-PreviewImportDialog 'Совместимость общей базы' "
-                "'После записи Preview 13 и более ранние версии могут не открыть общую базу.' "
-                "'Все компьютеры обновлены'"
+            save = (
+                "Test-PreviewImportDialog 'Подтверждение импорта' "
+                "'Повторно проверить Excel и сохранить 4 отчёта' 'Проверить и сохранить'"
             )
-            controls(pid, compatibility)
-            assert verify_shared(shared, True) == before, "Write before compatibility consent"
+            controls(pid, save)
+            assert verify_shared(shared, True) == before, "Write before final confirmation"
             if action == "cancel":
-                controls(pid, compatibility + " 'cancel'")
+                controls(pid, save + " 'cancel'")
                 controls(pid, "$null = Find-PreviewControl 'Сохранение отменено' ''")
             else:
-                controls(pid, compatibility + " 'accept'")
-                save = (
-                    "Test-PreviewImportDialog 'Подтверждение импорта' "
-                    "'Повторно проверить Excel и сохранить 4 отчёта' 'Проверить и сохранить'"
-                )
-                controls(pid, save)
-                assert verify_shared(shared, True) == before, "Write before final confirmation"
                 controls(pid, save + " 'accept'")
                 controls(pid, "$null = Find-PreviewControl 'Отчёты сохранены' ''")
         else:

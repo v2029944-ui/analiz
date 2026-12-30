@@ -814,18 +814,22 @@ def check_installed_group_move(writer, observer, folder, generations, note):
     )
 
 
+REPLACEMENT_WORKS = ["Монтаж, м", "Осмотр А/Б", r"Осмотр А\Б"]
+
+
 def _replacement_group_file(writer):
     group_file = writer.root / "f32-replacement-groups.json"
     group_file.write_text(
         json.dumps(
             {
                 "format": "work-groups",
-                "version": 1,
+                "version": 2,
+                "parents": [],
                 "groups": [
                     {
                         "id": "f32-replacement",
                         "name": "Новая группа F-32",
-                        "works": ["Монтаж, м"],
+                        "works": REPLACEMENT_WORKS,
                     },
                 ],
             },
@@ -854,6 +858,19 @@ def _check_replacement_groups(
         50,
     )["rows"]
     assert {row["id"] for row in group_rows} == {"f32-replacement"}
+    assert len(group_rows) == 1 and group_rows[0]["members"] == len(REPLACEMENT_WORKS)
+    members = api(
+        observer.page,
+        "unifiedManagementPage",
+        previous["revision"],
+        "members",
+        "",
+        group_rows[0]["handle"],
+        0,
+        50,
+    )["rows"]
+    # The UI sorts by Russian collation. Check the exact multiset of titles.
+    assert sorted(row["name"] for row in members) == sorted(REPLACEMENT_WORKS)
     assert stored_report_parts(observer) == original_reports
     return reserve_bytes
 
@@ -949,6 +966,7 @@ def check_installed_reviewed_changes(
             )
             dialog = page.get_by_role("dialog", name="Заменить текущие группы?")
             expect(dialog).to_be_visible()
+            expect(dialog).to_contain_text("обновите приложение на всех компьютерах")
             expect(
                 dialog.get_by_role(
                     "checkbox", name="Сохранить резервную копию текущих групп"

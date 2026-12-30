@@ -1,7 +1,6 @@
-//! Compatibility check for titles entering a shared database. It does not
-//! validate or transform the title; older readers may reject a value even
-//! when the new version accepts it. Keep this conservative for mixed versions.
-/// Whether publishing this work title requires explicitly updating all peers.
+//! Compatibility check for automatic conversion of a legacy shared database.
+//! Excel imports validate titles independently and preserve their spelling.
+/// Whether a legacy reader could reject this title during migration.
 pub fn shared_work_needs_updated_clients(work: &str) -> bool {
     const BREAKS: [char; 3] = ['\r', '\n', '\t'];
     if work.contains('\\') || (work.contains('/') && work.split(BREAKS).any(|line| line.trim_start().starts_with('/'))) {

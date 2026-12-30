@@ -2138,20 +2138,19 @@ function init(showConfirmation){
   return result.reports>=(plan.conflicts?.new_reports??0)&&
    (result.reports<plan.reportCount||result.rows===plan.rowCount);
  }
- // Keep A/B confirmations in the renderer. The modal has been removed by
- // showConfirmation before the next prompt or the native Excel write starts.
- function confirmExcel(message,parts,compatibility=false){
+ // showConfirmation closes the A/B dialog before the native Excel write starts.
+ function confirmExcel(message,parts){
   if(!parts)return window.confirm(message);
   const dialog=el('dialog',undefined,'excel-import-dialog');
   dialog.id='excelImportDialog';
-  const title=el('h2',compatibility?'Совместимость общей базы':'Подтверждение импорта');
+  const title=el('h2','Подтверждение импорта');
   const body=el('p',message);
   title.id='excelImportDialogTitle';body.id='excelImportDialogText';
   dialog.setAttribute('aria-labelledby',title.id);
   dialog.setAttribute('aria-describedby',body.id);
   const actions=el('div',undefined,'actions');
   const cancel=el('button','Отмена','button secondary');
-  const accept=el('button',compatibility?'Все компьютеры обновлены':'Проверить и сохранить','button primary');
+  const accept=el('button','Проверить и сохранить','button primary');
   cancel.type=accept.type='button';
   actions.append(cancel,accept);
   dialog.append(title,body,actions);
@@ -2191,17 +2190,6 @@ function init(showConfirmation){
   let cancelled=false,awaitingSharedResult=false,sharedReceipt='';
   importBusy=true;importLock();
   try{
-   const updateRequired=Boolean(target&&checked.review.requiresUpdatedClients);
-   if(updateRequired){
-    const message='Некоторые названия работ не поддерживаются старыми версиями. После записи Preview 13 и более ранние версии могут не открыть общую базу. Все компьютеры этой базы уже обновлены до версии с поддержкой расширенных названий работ?';
-    if(await confirmExcel(message,parts,true)!==true){
-     cancelled=current();partsOther.checked=false;
-     status('unifiedImportStatus','Сохранение отменено. Сначала обновите все компьютеры общей базы до версии с поддержкой расширенных названий работ.');
-     showOutcome('cancel','Сохранение отменено','Отчёты не записаны. После обновления всех компьютеров проверьте Excel заново.',[],false);
-     return;
-    }
-    if(!current())throw Error('Данные, файл или параметры изменились. Проверьте Excel заново.');
-   }
    let legacyChoice,legacyWarning='';
    if(legacy){
     legacyChoice={kind:'without_backup'};
@@ -2234,8 +2222,7 @@ function init(showConfirmation){
     showOutcome('cancel','Сохранение отменено','Отчёты не записаны. Результаты проверки сохранены.',[],false);return;}
    if(!current())throw Error('Данные, файл или параметры изменились. Проверьте Excel заново.');
    // The final confirmation applies only to issues in this exact preview.
-   const flags={replaceExact:replace,acceptCrossType:crossType,
-    acceptQuality:hasWarnings,...(updateRequired?{acceptUpdatedClients:true}:{})};
+   const flags={replaceExact:replace,acceptCrossType:crossType,acceptQuality:hasWarnings};
    status('unifiedImportStatus','Повторная проверка файла Excel перед сохранением…');
    if(parts)$('saveImport').textContent='Сохраняем отчёты…';
    const showProgress=update=>{
@@ -2255,7 +2242,7 @@ function init(showConfirmation){
    if(sharedExcel)guardWrite(target,true);
    let result;
    try{
-    result=parts?await api.nativePartsImportApply({...(attemptId?{attemptId}:{}),source:checked.source,options:{kind:checked.wide?'wide':'legacy',options:checked.options},sourceId:checked.sourceId,reviewToken:checked.review.reviewToken,workspaceToken:checked.workspace,confirmation:{replacePart:replace,acceptOtherSource:checked.acceptOtherSource,acceptQuality:flags.acceptQuality,...(flags.acceptUpdatedClients?{acceptUpdatedClients:true}:{})},...(legacyChoice?{legacyChoice}:{})},startPersonalImport(parts)):await applyImport(checked.source,checked.options,checked.review.reviewToken,flags,showProgress,...(personalPeriod?[startPersonalImport(true)]:attemptId?[undefined,attemptId]:[]));
+    result=parts?await api.nativePartsImportApply({...(attemptId?{attemptId}:{}),source:checked.source,options:{kind:checked.wide?'wide':'legacy',options:checked.options},sourceId:checked.sourceId,reviewToken:checked.review.reviewToken,workspaceToken:checked.workspace,confirmation:{replacePart:replace,acceptOtherSource:checked.acceptOtherSource,acceptQuality:flags.acceptQuality},...(legacyChoice?{legacyChoice}:{})},startPersonalImport(parts)):await applyImport(checked.source,checked.options,checked.review.reviewToken,flags,showProgress,...(personalPeriod?[startPersonalImport(true)]:attemptId?[undefined,attemptId]:[]));
     if(sharedExcel&&!matchesSharedImport(result,checked.review))throw Error(unknownImport);
    }catch(failure){
     if(!attemptId)throw failure;
