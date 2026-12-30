@@ -366,9 +366,14 @@
     // Keep the control under the pointer even when a long result becomes
     // a short table, a single-period ranking or an empty-state message.
     function keepToolPosition() {
-      const rect = tools.getBoundingClientRect();
-      const scale = rect.height / tools.offsetHeight;
-      if (scale > 0) tools.style.minBlockSize = Math.ceil(Math.max(0, innerHeight - rect.top) / scale) + 'px';
+      const page = document.scrollingElement;
+      const height = tools.getBoundingClientRect().height;
+      if (!page || !height) return;
+      // Reserve only the part needed to keep scrollTop. The page already
+      // includes the space below this panel, even under UI scaling.
+      const remaining = Math.max(0, page.scrollHeight - page.clientHeight - page.scrollTop);
+      const cssHeight = parseFloat(getComputedStyle(tools).height);
+      tools.style.minBlockSize = Math.max(0, cssHeight * (1 - remaining / height)) + 'px';
     }
     tools.addEventListener('click', event => {
       if (event.target.closest('.tool-tabs button, .detail-settings button, .period-dynamics-switch button, ' +
@@ -376,7 +381,9 @@
         '#referenceReportYear, #reportCalendar button, #calendarDetails button')) keepToolPosition();
     }, true);
     tools.addEventListener('change', event => {
-      if (event.target.closest('.detail-settings, #changesMoreOptions, .audit-filters, #qualityHeading ~ .extended-filters')) keepToolPosition();
+      // History options follow the table. Let the browser anchor those
+      // controls when rows above them appear or disappear.
+      if (event.target.closest('.detail-settings, .audit-filters, #qualityHeading ~ .extended-filters')) keepToolPosition();
     }, true);
     const printKey = event => event.code === 'KeyP' || /^[pз]$/i.test(event.key);
     let pendingPrint = null;
