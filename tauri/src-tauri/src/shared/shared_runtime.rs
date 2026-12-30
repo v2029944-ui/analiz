@@ -2217,10 +2217,9 @@ impl Runtime {
     }
 
     fn fork_for_change(&self, state: &State, checkout: &Checkout) -> Result<Checkout, String> {
-        let mut candidate = checkout.fork(&self.cache_dir(state)?)?;
+        let candidate = checkout.fork(&self.cache_dir(state)?)?;
         if state.selection.incremental() {
             live::watch(&candidate.storage)?;
-            candidate.storage.publishing_v2_records = true;
         }
         Ok(candidate)
     }

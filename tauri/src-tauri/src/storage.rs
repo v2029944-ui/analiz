@@ -352,9 +352,6 @@ pub struct Storage {
     parts_checkout: bool,
     #[cfg(windows)]
     verified_preset_binding: Option<[u8; 32]>,
-    // In-memory capability only for a publication fork of the incremental V2 runtime.
-    // Legacy F-32 also marks parts_checkout, but has no V2 Records readers.
-    publishing_v2_records: bool,
     personal_parts_read_only: bool,
 }
 
@@ -875,7 +872,6 @@ impl Storage {
             parts_checkout: false,
             #[cfg(windows)]
             verified_preset_binding: None,
-            publishing_v2_records: false,
             personal_parts_read_only: false,
         })
     }

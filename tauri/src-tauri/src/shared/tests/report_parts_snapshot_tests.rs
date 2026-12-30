@@ -745,7 +745,6 @@ fn legacy_replacement_confirmation() -> crate::storage::shared_runtime::PartsImp
         replace_part: false,
         accept_other_source: false,
         accept_quality: true,
-        accept_updated_clients: false,
     }
 }
 

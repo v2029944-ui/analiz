@@ -8,7 +8,6 @@ const WORKSPACE: &str = "Личная";
 fn review() -> PartsImportReview {
     PartsImportReview {
         watch_layout: Default::default(),
-        requires_updated_clients: false,
         review_token: "a".repeat(128),
         revision: 1,
         source: PartsSource {
@@ -261,6 +260,8 @@ fn replaced_sheet_with_the_same_display_name_requires_manual_rebinding() {
     check_replacement("sheet");
 }
 
+const WATCH_WORK: &str = r"Осмотр/замена \ узел";
+
 fn rewrite_workbook(file: &Path, change: &str) {
     use std::io::{Read, Write};
     let bytes = fs::read(file).unwrap();
@@ -269,6 +270,8 @@ fn rewrite_workbook(file: &Path, change: &str) {
     let replace = |value: &str| match change {
         "sheet" => value.replace("sheet1.xml", "sheet22.xml"),
         "organization" => value.replace("СМУ16", "АВТО"),
+        "work" => value.replace("<t>Work</t>", &format!("<t>{WATCH_WORK}</t>")),
+        "changed-work" => value.replace("<t>Work</t>", &format!("<t>{WATCH_WORK} 2</t>")),
         _ => unreachable!(),
     };
     for i in 0..input.len() {
@@ -355,6 +358,63 @@ fn check_replacement(change: &str) {
 }
 
 #[test]
+fn incremental_folder_import_accepts_literal_titles_but_stops_on_replacement() {
+    use crate::storage::shared_runtime::Access;
+    let root = tempfile::tempdir().unwrap();
+    let share = tempfile::tempdir().unwrap();
+    let input = tempfile::tempdir().unwrap();
+    let personal = root.path().join("personal");
+    let (lease, _) = AppRestoreLock::acquire_for_parts_startup(&personal).unwrap();
+    let runtime = Runtime::with_incremental(personal, root.path().join("private"), &lease).unwrap();
+    runtime.grant_folder(share.path().into(), true).unwrap();
+    let active = runtime.connect(share.path()).unwrap();
+    let ws = &active.workspace_token;
+    runtime.choose_preview_excel(ws, input.path().to_str().unwrap()).unwrap();
+    let file = input.path().join(NAME);
+    let path = file.to_str().unwrap();
+    let id = runtime.parts_import_sources(ws).unwrap()[0].id.clone();
+    let local = Local {
+        runtime: &runtime, token: ws, reads: Cell::default(), previews: Cell::default(),
+        applies: Cell::default(), clock: Cell::default(), lock: RefCell::default(),
+        lose_reply: Cell::default(), disconnect: Cell::default(),
+    };
+    let watcher = PartsWatcher::default();
+    // Bind to a reviewed workbook with a plain title, without publishing it.
+    watch_fixture(&file, 1);
+    let options = PartsWorkbook::Wide { options: Default::default() };
+    let manual = runtime.preview_parts_import(ws, path, &options, &id).unwrap();
+    let ctx = local.context(path).unwrap();
+    watcher.register(&local, ws, 0, PartsWatchRule {
+        source: path.into(), folder: ctx.folder.clone(), signature: ctx.native_signature,
+        revision: ctx.revision, source_id: id, review_token: manual.review_token, ..rule()
+    }).unwrap();
+    assert_eq!(watcher.scan(&local, ws, 0, Some(ctx.folder)).unwrap().imported, 0);
+    assert_eq!(runtime.status().unwrap().generation, active.generation);
+    let snapshot = || runtime.execute(Some(ws), Access::Read, |s| {
+        let rev = s.prepare_management_bootstrap()?.revision;
+        Ok((rev, s.management_work_page(rev, "", None, None, 10)?))
+    }).unwrap();
+    watch_fixture(&file, 2);
+    rewrite_workbook(&file, "work");
+    let saved = watcher.scan(&local, ws, 0, None).unwrap();
+    assert_eq!(saved.imported, 1, "{:?}", saved.files[0].reason);
+    let first = snapshot();
+    assert_eq!(first.1, [WATCH_WORK]);
+    let generation = runtime.status().unwrap().generation;
+    assert_eq!(generation, Some(active.generation.unwrap() + 1));
+
+    watch_fixture(&file, 2);
+    rewrite_workbook(&file, "changed-work");
+    let refused = watcher.scan(&local, ws, 0, None).unwrap();
+    assert_eq!(refused.imported, 0);
+    assert_eq!(refused.files[0].state.as_deref(), Some("manual"));
+    assert_eq!(refused.files[0].reason.as_deref(), Some("Замена сохранённого дня"));
+    assert_eq!(local.applies.get(), 1);
+    assert_eq!(runtime.status().unwrap().generation, generation);
+    assert_eq!(snapshot(), first);
+}
+
+#[test]
 fn local_shared_folder_lock_repair_and_lost_publication_receipt() {
     let root = tempfile::tempdir().unwrap();
     let share = tempfile::tempdir().unwrap();
@@ -368,7 +428,11 @@ fn local_shared_folder_lock_repair_and_lost_publication_receipt() {
     runtime.choose_preview_excel(ws, input.path().to_str().unwrap()).unwrap();
     let file = input.path().join(NAME);
     let path = file.to_str().unwrap();
-    watch_fixture(&file, 1);
+    let write_days = |days| {
+        watch_fixture(&file, days);
+        rewrite_workbook(&file, "work");
+    };
+    write_days(1);
     let id = runtime.parts_import_sources(ws).unwrap()[0].id.clone();
     let options = PartsWorkbook::Wide { options: Default::default() };
     let preview = || runtime.preview_parts_import(ws, path, &options, &id).unwrap();
@@ -376,7 +440,7 @@ fn local_shared_folder_lock_repair_and_lost_publication_receipt() {
     let start = generation();
     let manual = preview();
     eprintln!("manual first: changed={}", manual.changed_count);
-    let confirm = PartsImportConfirmation {replace_part: false, accept_other_source: false, accept_quality: false, accept_updated_clients: false};
+    let confirm = PartsImportConfirmation {replace_part: false, accept_other_source: false, accept_quality: false};
     runtime.apply_parts_import(ws, path, &options, &id, &manual.review_token, &confirm).unwrap();
     assert_eq!(generation(), start + 1);
     let manual = preview();
@@ -414,7 +478,7 @@ fn local_shared_folder_lock_repair_and_lost_publication_receipt() {
     assert_eq!(broken.files[0].state.as_deref(), Some("manual"));
     scan();
     assert_eq!((local.previews.get(), local.applies.get()), (2, 0));
-    watch_fixture(&file, 2);
+    write_days(2);
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
@@ -427,15 +491,20 @@ fn local_shared_folder_lock_repair_and_lost_publication_receipt() {
     scan();
     assert_eq!((local.previews.get(), local.applies.get(), generation()), (3, 1, start + 2));
     assert_eq!(preview().changed_count, 0);
+    let names = runtime.execute(Some(ws), crate::storage::shared_runtime::Access::Read, |store| {
+        let data = store.prepare_management_bootstrap()?;
+        store.management_work_page(data.revision, "", None, None, 10)
+    }).unwrap();
+    assert_eq!(names, [WATCH_WORK]);
     eprintln!("before lost reply: generation={}", generation());
-    watch_fixture(&file, 3);
+    write_days(3);
     local.lose_reply.set(true);
     let lost = scan();
     assert!(!lost.enabled && lost.error.is_some());
     assert_eq!(generation(), start + 3);
     assert_eq!(preview().changed_count, 0);
     eprintln!("after lost reply: generation={}", generation());
-    watch_fixture(&file, 4);
+    write_days(4);
     assert!(!watcher.scan(&local, ws, 1, Some(folder)).unwrap().enabled);
     assert_eq!((local.previews.get(), local.applies.get(), generation()), (4, 2, start + 3));
     let reviewed = preview();
@@ -452,7 +521,7 @@ fn local_shared_folder_lock_repair_and_lost_publication_receipt() {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        watch_fixture(&file, 5);
+        write_days(5);
         local.disconnect.set(true);
         local.lock.replace(Some(fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap()));
         let before = local.reads.get();
@@ -491,7 +560,6 @@ fn automatic_review_rejects_all_warning_categories_replacements_and_unrelated_so
     assert!(eligible(&review(), "b"));
     for change in [
         (|r: &mut PartsImportReview| r.quality.issues = 1) as fn(&mut PartsImportReview),
-        |r| r.requires_updated_clients = true,
         |r| r.quality.invalid = 1,
         |r| r.quality.skipped = 1,
         |r| r.quality.omitted_rows = 1,

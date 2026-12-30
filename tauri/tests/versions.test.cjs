@@ -41,9 +41,9 @@ test('the Preview upgrade check targets the preceding version and pins its insta
   const prior = script.match(/^CHANNEL_PREVIOUS = "([^"]+)"/m)?.[1];
   assert.equal(prior, series + (Number(number) - 1));
   assert.equal(script.match(/^CHANNEL_SETUP_PIN = "([^"]+)"/m)?.[1],
-    '2e97b0b5bcedda36e9b36693910ff6ff5f4a947e924afb6b23dc3a33cad2fc4b');
+    '02ecb27066da166d586176ce4a3c9560847ab89e767eb9e77b6e702a5ee06f1a');
   assert.equal(script.match(/^CHANNEL_APP_PIN = "([^"]+)"/m)?.[1],
-    'f0d2081cc8cad5c9b3c186fee9205e51563bb1eb638752b6aab7f3660108dc0a');
+    '8e5249f4f55b9fb8c78a14e8cb29481021ed034410f233e745d16000befae163');
   const workflow = read('../.github/workflows/preview-channel.yml');
   assert.match(workflow, /published-upgrade:\s*\n[^]*?steps: &check_update/);
   assert.match(workflow, /published-upgrade-previous:\s*\n[^]*?TEST_PREVIOUS_RELEASE: '1'\s+steps: \*check_update/);

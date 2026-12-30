@@ -858,11 +858,13 @@ function init(showConfirmation){
   const review=await api.unifiedGroupsPreview(expected,source);
   if(!current())throw Error('База изменилась. Повторите импорт.');
   const recovery={enabled:true};
+  const sharedNotice=workspace?.mode==='shared'
+   ?' Перед заменой обновите приложение на всех компьютерах с этой базой. После записи старые версии могут её не открыть.':'';
   const question='Заменить текущие группы? Групп: '+review.groups+', работ: '+review.works+'.'
-   +(review.requires_backup?' Приложение автоматически сохранит данные для восстановления.':'');
+   +(review.requires_backup?' Приложение автоматически сохранит данные для восстановления.':'')+sharedNotice;
   if(!await confirmAction(expected,question,{
    title:'Заменить текущие группы?',filename:source.split(/[\\/]/).pop(),
-   description:'В файле групп '+review.groups+', работ '+review.works+'. Текущий список групп будет заменён.',
+   description:'В файле групп '+review.groups+', работ '+review.works+'. Текущий список групп будет заменён.'+sharedNotice,
    primary:'Заменить группы',danger:true,recovery:review.requires_backup?recovery:null
   }))return;
   if(!current())throw Error('База изменилась. Повторите импорт.');

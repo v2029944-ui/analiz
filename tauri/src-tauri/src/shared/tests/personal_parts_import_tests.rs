@@ -155,7 +155,6 @@ const CONFIRM: PartsImportConfirmation = PartsImportConfirmation {
     replace_part: true,
     accept_other_source: false,
     accept_quality: true,
-    accept_updated_clients: false,
 };
 
 const CONFIRM_BOTH: PartsImportConfirmation = PartsImportConfirmation {

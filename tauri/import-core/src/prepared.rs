@@ -75,7 +75,6 @@ pub struct PreparedImport<'a> {
     source_folder: String,
     reports: u64,
     rows: u64,
-    work_requires_updated_clients: bool,
     mode: ImportMode,
     quality: QualityCounts,
     database_stamp: (u64, std::time::SystemTime, i64),
@@ -399,7 +398,6 @@ impl<'a> PreparedImport<'a> {
         let mut after = 0;
         let mut reports = 0;
         let mut rows = 0;
-        let mut work_requires_updated_clients = false;
         let mut bytes = 0u64;
         let mut quality = QualityCounts::default();
         loop {
@@ -532,9 +530,6 @@ impl<'a> PreparedImport<'a> {
                 |c| {
                     let page = stage.report_rows(&info.id, c, 100)?;
                     for (offset, row) in page.iter().enumerate() {
-                        if !work_requires_updated_clients && matches!(info.kind.as_str(), "week" | "month") {
-                            work_requires_updated_clients = super::shared_work_needs_updated_clients(&row.work);
-                        }
                         if row.row_index != c + offset as u64 + 1
                             || row.count.is_some_and(|count| !count.is_finite())
                             || (row.count.is_none() && row.amount.is_none())
@@ -718,7 +713,6 @@ impl<'a> PreparedImport<'a> {
             mode,
             quality,
             database_stamp,
-            work_requires_updated_clients,
             source_diagnostics,
             legacy_sheets,
             stage,
@@ -790,9 +784,6 @@ impl PreparedImport<'_> {
     }
     pub fn report_count(&self) -> u64 {
         self.reports
-    }
-    pub fn period_work_requires_updated_clients(&self) -> bool {
-        self.work_requires_updated_clients
     }
     pub fn row_count(&self) -> u64 {
         self.rows

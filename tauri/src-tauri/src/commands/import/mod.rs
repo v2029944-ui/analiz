@@ -24,7 +24,6 @@ use tauri::{ipc::JavaScriptChannelId, Manager};
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeWideReview {
-    pub requires_updated_clients: bool,
     pub review_token: String,
     pub source_name: String,
     pub source_hash: String,
@@ -90,8 +89,6 @@ pub struct NativeReportSample {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NativeWideConfirmation {
-    #[serde(default)]
-    accept_updated_clients: bool,
     replace_exact: bool,
     accept_cross_type: bool,
     accept_quality: bool,
@@ -392,7 +389,6 @@ fn publish_personal_period(
             receipt_key: &format!("{:x}", key.finalize()),
             confirmation: ImportConfirmation {
                 replace_exact: confirmation.replace_exact,
-                accept_updated_clients: false,
                 replace_source: false,
                 accept_quality: confirmation.accept_quality,
                 accept_cross_type: confirmation.accept_cross_type,
@@ -450,12 +446,8 @@ fn review<T: serde::Serialize>(
     domain: &[u8],
     organizations: &[String],
 ) -> Result<NativeWideReview, String> {
-    let mut catalog_requires_update = false;
     let catalog_entries = prepared
-        .visit_catalog(organizations, &AtomicBool::new(false), |_, work| {
-            catalog_requires_update = catalog_requires_update || analiz_import_core::shared_work_needs_updated_clients(work);
-            Ok(())
-        })
+        .visit_catalog(organizations, &AtomicBool::new(false), |_, _| Ok(()))
         .map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
     hash.update(catalog_entries.to_le_bytes());
@@ -575,7 +567,6 @@ fn review<T: serde::Serialize>(
     }
     let issues = prepared.source_issues(0, 12).map_err(|e| e.to_string())?;
     Ok(NativeWideReview {
-        requires_updated_clients: preview.shared_period_requires_update(prepared, catalog_requires_update),
         review_token: format!("{:x}", hash.finalize()),
         source_name: prepared.source_name().to_string(),
         source_hash: prepared.source_hash().to_string(),
@@ -724,9 +715,6 @@ pub async fn native_wide_import_apply(
             if current.review_token!=review_token {
                 return Err("Source, report quality, conflicts or database changed. Preview again.".into());
             }
-            if current.requires_updated_clients && !confirmation.accept_updated_clients {
-                return Err("Preview 13 и более ранние версии могут не открыть такие названия. До записи обновите все компьютеры общей базы до версии с поддержкой расширенных названий.".into());
-            }
             if preview.counts().replacements>0 && !confirmation.replace_exact {
                 return Err("Exact replacement needs explicit confirmation.".into());
             }
@@ -754,7 +742,6 @@ pub async fn native_wide_import_apply(
             let flags=ImportConfirmation {
                 replace_exact:confirmation.replace_exact,
                 accept_cross_type:confirmation.accept_cross_type,
-                accept_updated_clients:confirmation.accept_updated_clients,
                 replace_source:false, // manual mode; no folder-lifecycle bypass
                 accept_quality:confirmation.accept_quality,
             };
@@ -1053,9 +1040,6 @@ pub async fn native_legacy_import_apply(
             if current.review_token!=review_token {
                 return Err("Excel, report quality, conflicts or SQLite changed. Preview again.".into());
             }
-            if current.requires_updated_clients && !confirmation.accept_updated_clients {
-                return Err("Preview 13 и более ранние версии могут не открыть такие названия. До записи обновите все компьютеры общей базы до версии с поддержкой расширенных названий.".into());
-            }
             if preview.counts().replacements>0 && !confirmation.replace_exact {
                 return Err("Replacing existing reports requires confirmation.".into());
             }
@@ -1081,7 +1065,6 @@ pub async fn native_legacy_import_apply(
             let flags=ImportConfirmation {
                 replace_exact:confirmation.replace_exact,
                 accept_cross_type:confirmation.accept_cross_type,
-                accept_updated_clients:confirmation.accept_updated_clients,
                 replace_source:false, // manual import cannot bypass source ownership
                 accept_quality:confirmation.accept_quality,
             };
@@ -1217,7 +1200,7 @@ fn with_folder_prepared<T>(
 
 fn is_clean_new_folder_review(review: &NativeWideReview) -> bool {
     let (c, q) = (&review.conflicts, &review.quality);
-    !review.requires_updated_clients && review.report_count > 0
+    review.report_count > 0
         && c.new_reports == review.report_count
         && c.replacements == 0
         && c.cross_type_overlaps == 0

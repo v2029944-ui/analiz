@@ -642,6 +642,7 @@ test('import replacement keeps confirmation and uses automatic recovery without 
  m.setConfirm(false);
  await m.nodes.importGroups.fire();
  assert.match(m.questions.at(-1),/автоматически сохранит данные для восстановления/);
+ assert.doesNotMatch(m.questions.at(-1),/обновите приложение/);
  assert.equal(m.writes.length,0);
  m.setConfirm(true);
  await m.nodes.importGroups.fire();
@@ -653,12 +654,14 @@ test('import replacement keeps confirmation and uses automatic recovery without 
 test('group import can skip recovery only on explicit acceptance of the unchecked option',async()=>{
  const m=mount({groupPanel:true});
  m.nodes.groupExchange=new Node();
+ m.sharedWorkspace.state={...m.sharedWorkspace.state,mode:'shared',report_parts:true,generation:12};
  m.snapshot(7);m.setSource('/new-groups.json');
  m.api.unifiedGroupsPreview=async()=>({hash:'hash',groups:3,works:5,requires_backup:true});
  for(const accept of [false,true]){
   const pending=m.nodes.importGroups.fire();
   await tick();
   const dialog=m.nodes.refNative.querySelectorAll('dialog')[0];
+  assert.match(dialog.querySelectorAll('p').map(n=>n.textContent).join(' '),/обновите приложение на всех компьютерах/);
   const choice=dialog.querySelectorAll('input').find(node=>node.type==='checkbox');
   assert.equal(choice.checked,true);
   choice.checked=false;
@@ -666,7 +669,7 @@ test('group import can skip recovery only on explicit acceptance of the unchecke
   await pending;
   assert.equal(m.writes.length,Number(accept));
  }
- assert.deepEqual(m.writes,[['import',7,'/new-groups.json','hash',true,false]]);
+ assert.deepEqual(m.writes,[['import',7,'/new-groups.json','hash',true,false,12]]);
 });
 
 test('identical service names expose only scoped edit and deletion of a single exact catalog record',async()=>{
