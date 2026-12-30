@@ -26,6 +26,10 @@ SLASH_BASE = "2.0.0-preview.12"
 SLASH_PIN = "f7a00f4f75a08369145517bf2a0f168829f0d05c571c194f33578b2836854b3a"
 PREVIOUS = "2.0.0-preview.13"
 BRIDGE = "2.0.0-preview.15"
+# Published Preview 16, verified by the Preview v2 channel run 52487950355.
+CHANNEL_PREVIOUS = "2.0.0-preview.16"
+CHANNEL_SETUP_PIN = "2e97b0b5bcedda36e9b36693910ff6ff5f4a947e924afb6b23dc3a33cad2fc4b"
+CHANNEL_APP_PIN = "f0d2081cc8cad5c9b3c186fee9205e51563bb1eb638752b6aab7f3660108dc0a"
 PIN = "17d84f2db920902f3885e8fe227094aeca625f192dc6fe95e0ddea9ca2c0aa46"
 REPO = "v2029944-ui/analiz"
 FILE = "Analiz-rabot-Preview-Windows-x64-setup.exe"
@@ -153,9 +157,9 @@ def desktop(exe, expected):
         assert digest(exe) == expected
 
 
-def channel_upgrade(process, db, version):
+def channel_upgrade(process, db, version, source=BRIDGE):
     confirmation = NativeConfirmations(process.pid, db)
-    controls(process.pid, f"Test-PreviewOffer 'Доступна версия {version} (установлена {BRIDGE}).' $true")
+    controls(process.pid, f"Test-PreviewOffer 'Доступна версия {version} (установлена {source}).' $true")
     prompt = f"Скачать и установить версию {version}?"
     hwnd, owner = confirmation.find_dialog(prompt)
     confirmation.answer(hwnd, owner, prompt, 1)
@@ -165,6 +169,7 @@ def channel_upgrade(process, db, version):
     # version and saved preference before the independent launch below.
     restarted = installed_window()
     assert restarted != process.pid
+    print(f"Updater {source} -> {version}: PID {process.pid} -> {restarted}, path={process.args[0]}", flush=True)
     check_window(restarted, version)
     controls(restarted, "Close-PreviewWindow")
     print("Automatic restart and normal exit 0 verified", flush=True)
@@ -659,12 +664,32 @@ def upgrade(root, db, revision, exe, dest, version, channel, slash_base, previou
         if version != BRIDGE:
             assert re.fullmatch(r"2\.0\.0-preview\.[1-9]\d*", version) and int(version.split(".")[-1]) > 15
             check_work_labels(root, shared[0], exe, BRIDGE)
-            designer = check_designer(exe, bridge_hash, shared[0])
-            assert designer is not None and verify_shared(shared, True) == activated
             predecessor = BRIDGE
-            channel_upgrade(launch(exe, BRIDGE), db, version)
-            assert digest(exe) != bridge_hash
-            print(f"Button update {BRIDGE} to {version}", flush=True)
+            source_hash = bridge_hash
+            if os.getenv("TEST_PREVIOUS_RELEASE") == "1":
+                # A second, isolated runner starts the same button flow from
+                # the last public version. The original bridge path stays intact.
+                assert int(version.split(".")[-1]) == int(CHANNEL_PREVIOUS.split(".")[-1]) + 1
+                package = root / f"published-{CHANNEL_PREVIOUS}.exe"
+                assert not package.exists()
+                subprocess.run(["curl.exe", "--fail", "--location", "--retry", "3", "--proto", "=https",
+                                "--max-time", "90", "--output", package,
+                                f"https://github.com/{REPO}/releases/download/tauri-preview-v{CHANNEL_PREVIOUS}/{FILE}"],
+                               check=True)
+                install(package, dest, CHANNEL_SETUP_PIN)
+                source_hash = digest(exe)
+                assert source_hash == CHANNEL_APP_PIN and source_hash != bridge_hash
+                close(launch(exe, CHANNEL_PREVIOUS))
+                verify(root, db, revision)
+                assert verify_shared(shared, True) == activated and digest(reserve) == reserve_hash
+                check_work_labels(root, shared[0], exe, CHANNEL_PREVIOUS, BRIDGE)
+                predecessor = CHANNEL_PREVIOUS
+                print(f"Manual {BRIDGE} to {predecessor}, installed SHA256={source_hash}", flush=True)
+            designer = check_designer(exe, source_hash, shared[0])
+            assert designer is not None and verify_shared(shared, True) == activated
+            channel_upgrade(launch(exe, predecessor), db, version, predecessor)
+            assert digest(exe) not in (source_hash, bridge_hash)
+            print(f"Button update {predecessor} to {version}", flush=True)
     else:
         install(root / "preview-unsigned/setup.exe", dest, os.environ["PREVIEW_HASH"])
     installed = digest(exe)

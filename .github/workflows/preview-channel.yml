@@ -27,18 +27,18 @@ on:
         required: true
 permissions:
   contents: read
+env:
+  PYTHONUTF8: '1'
+  TEST_CHANNEL: '1'
+  BRIDGE_SETUP_HASH: ${{ inputs.bridge_setup_sha256 }}
+  BRIDGE_APP_HASH: ${{ inputs.bridge_app_sha256 }}
+  EXPECTED_APP_HASH: ${{ inputs.installed_sha256 }}
 jobs:
   published-upgrade:
     if: github.ref == 'refs/heads/main' && github.repository == 'v2029944-ui/analiz'
     runs-on: windows-latest
     timeout-minutes: 25
-    env:
-      PYTHONUTF8: '1'
-      TEST_CHANNEL: '1'
-      BRIDGE_SETUP_HASH: ${{ inputs.bridge_setup_sha256 }}
-      BRIDGE_APP_HASH: ${{ inputs.bridge_app_sha256 }}
-      EXPECTED_APP_HASH: ${{ inputs.installed_sha256 }}
-    steps:
+    steps: &check_update
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -48,10 +48,17 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
-      - name: Install Preview 15 manually over 13, then check the new channel
+      - name: Check the published update through the installed application
         run: |
           if ($env:EXPECTED_APP_HASH -notmatch '^[A-Fa-f0-9]{64}$') { throw 'Missing verified app digest' }
           python -m pip install -r tauri/tests/requirements.txt
           if ($LASTEXITCODE) { throw 'Playwright unavailable' }
           python tauri/tests/preview_upgrade.py
           if ($LASTEXITCODE) { throw 'Published channel verification failed' }
+  published-upgrade-previous:
+    if: github.ref == 'refs/heads/main' && github.repository == 'v2029944-ui/analiz'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      TEST_PREVIOUS_RELEASE: '1'
+    steps: *check_update

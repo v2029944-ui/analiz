@@ -2635,17 +2635,15 @@ def check_extended(page):
     navigate(page, "comparison")
     wait_for_text(page, "#comparisonCoverage", "Второй интервал: Полные данные", 90_000)
 
-    def date(index):
-        return page.locator(f'#refComparisonDates [data-compare-date="{index}"]')
-
-    editor = page.locator("#refComparisonDates [data-edit-base]")
-    editor.click()
-    expect(date(0)).to_have_text("01.12.2023")
-    choose_calendar_date(page, date(0), "2024-01-01")
-    choose_calendar_date(page, date(1), "2024-02-29")
-    expect(page.locator("#refComparisonDates [data-lengths]")).to_contain_text(
-        "Дней в базе: 60 · в анализируемом периоде: 29"
+    caption = page.locator("#comparison .detail-date-scope")
+    expect(page.locator("#comparison [data-edit-base]")).to_have_count(0)
+    expect(caption).to_contain_text("База 01.12.2023 — 29.12.2023")
+    common_period(
+        page, "День", "2024-02-01", "2024-02-29", base="2024-01-01", base_end="2024-02-29"
     )
+    expect(caption).to_contain_text("База 01.01.2024 — 29.02.2024")
+    expect(page.locator("#reportShell [data-base-duration]")).to_contain_text("60 дней")
+    expect(page.locator("#reportShell .period-duration")).to_contain_text("29 дней")
     navigate(page, "dashboard")
     common_period(page, "Месяц", "2024-02-01", base="2023-11-01")
     wait_for_app_state(
@@ -2654,13 +2652,7 @@ def check_extended(page):
         "Changed shared baseline",
     )
     navigate(page, "comparison")
-    expect(date(0)).to_have_text("01.01.2024")
-    reset = page.locator("#refComparisonDates [data-reset-base]")
-    reset.click()
-    expect(date(0)).to_be_hidden()
-    expect(reset).to_be_hidden()
-    expect(editor).to_be_focused()
-    expect(page.locator("#comparison .detail-date-scope")).to_contain_text("01.11.2023")
+    expect(caption).to_contain_text("База 01.11.2023 — 29.11.2023")
     # Both missing intervals show a reason, with no meaningless pager/CSV.
     common_period(page, "Месяц", "2023-12-01", base="prevMonth")
     wait_for_text(
@@ -2689,17 +2681,15 @@ def check_extended(page):
     expect(page.locator("#comparison .detail-date-scope")).to_contain_text("29.02.2024")
     assert page.evaluate("""() => {const s=unifiedUI.scope;
       return s.source==='daily' && s.type==='day' && s.displayType==='month';}""")
-    editor.click()
-    choose_calendar_date(page, date(1), "2024-02-01")
-    expect(date(1)).to_have_text("01.02.2024")
-    expect(page.locator("#refComparisonDates [data-lengths]")).to_contain_text(
-        "Дней в базе: 32 · в анализируемом периоде: 29"
+    common_period(
+        page, "День", "2024-02-01", "2024-02-29", base="2024-01-01", base_end="2024-02-01"
     )
+    expect(page.locator("#reportShell [data-base-duration]")).to_contain_text("32 дня")
+    expect(caption).to_contain_text("База 01.01.2024 — 01.02.2024")
     assert page.evaluate("window.referenceDetail.currentComparison()") == {
         "before": {"from": "2024-01-01", "to": "2024-02-01"},
         "after": {"from": "2024-02-01", "to": "2024-02-29"},
     }
-    reset.click()
     common_period(page, "День", "2024-02-29", base="year")
     expect(page.locator("#comparison .detail-date-scope")).to_contain_text("28.02.2023")
     common_period(page, "Месяц", "2024-02-01", base="prevMonth")

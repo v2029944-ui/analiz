@@ -145,12 +145,15 @@ class PeriodDynamics(PreparedDesktop):
             options.locator(":scope > summary").click()
         mode = page.locator("#changesMode")
         activity = page.locator("#appActivity")
-        for offset in (0, 60):
+        for offset in (None, 0, 60):
             with self.subTest(offset=offset):
                 expect(activity).to_be_hidden()
+                if offset == 0:
+                    page.evaluate("showDesktopNotice('Проверка сохранена','info')")
+                    expect(page.locator("#flash")).to_be_visible()
                 start = mode.evaluate("""async (field,offset)=>{
                     field.focus({preventScroll:true});
-                    window.scrollTo(0,document.scrollingElement.scrollHeight-innerHeight-offset);
+                    window.scrollTo(0,offset===null?0:document.scrollingElement.scrollHeight-innerHeight-offset);
                     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
                     window.holdHistory=true;
                     return field.getBoundingClientRect().top;
@@ -215,6 +218,7 @@ class PeriodDynamics(PreparedDesktop):
         grid = page.locator("#reportCalendar")
         heading = page.locator("#referenceReportYear")
         status = page.locator(".calendar-year-status")
+        activity = page.locator("#appActivity")
         back, forward = page.locator("#calendarPrev"), page.locator("#calendarNext")
         expect(status).to_contain_text("421,00")
         year = page.evaluate("yearReads[0]")
@@ -223,8 +227,12 @@ class PeriodDynamics(PreparedDesktop):
         expect(heading).to_have_text(f"{year} год")
         before = grid.bounding_box()
         position = back.bounding_box()["y"]
+        expect(activity).to_be_hidden()
         back.press("Enter")
-        expect(status).to_contain_text(f"Загружаем {year - 1} год")
+        expect(activity).to_contain_text(f"Загружаем {year - 1} год")
+        expect(activity).to_be_in_viewport(ratio=1)
+        expect(status).to_contain_text("421,00")
+        self.assertEqual(grid.bounding_box(), before)
         expect(heading).to_have_text(f"{year} год")
         expect(grid).to_have_attribute("aria-busy", "true")
         self.assertTrue(grid.evaluate("el => el.inert"))
@@ -236,6 +244,7 @@ class PeriodDynamics(PreparedDesktop):
         self.assertAlmostEqual(back.bounding_box()["y"], position, delta=1)
         page.evaluate("finishPrevious()")
         expect(heading).to_have_text(f"{year - 1} год")
+        expect(activity).to_be_hidden()
         expect(grid).to_have_attribute("aria-busy", "false")
         self.assertFalse(grid.evaluate("el => el.inert"))
         expect(grid.locator("button").first).to_have_attribute("data-month", f"{year - 1}-01")
@@ -522,6 +531,56 @@ class PeriodDynamics(PreparedDesktop):
         expect(output.locator("table")).to_have_count(0)
         expect(trends.locator("table")).to_have_count(0)
 
+    def test_switching_to_dynamics_retires_the_work_history(self):
+        page = self.page
+        page.evaluate("""() => {
+            const invoke = __TAURI__.core.invoke.bind(__TAURI__.core);
+            __TAURI__.core.invoke = async (name,args) => {
+                if (name !== 'native_analysis_work_timeline') return invoke(name,args);
+                await new Promise(done => window.finishHistory = done);
+                throw Error('Запоздавший ответ истории');
+            };
+        }""")
+        details = page.locator("#analyticsDetails")
+        self.panel.locator("#comparisonTable [data-history-entry]").first.click()
+        page.wait_for_function("!!window.finishHistory")
+        expect(details).to_be_visible()
+        self.view.click()
+        expect(details).to_be_hidden()
+        page.evaluate("finishHistory()")
+        expect(self.dynamic).to_be_visible()
+        expect(details).not_to_contain_text("Запоздавший ответ истории")
+        self.totals.click()
+        expect(details).to_be_hidden()
+        expect(self.totals).to_be_focused()
+
+    def test_new_totals_do_not_show_contributions_for_the_previous_dates(self):
+        page = self.page
+        preview = self.panel.locator("#referenceContributionPreview")
+        page.evaluate("""() => {
+            const invoke = __TAURI__.core.invoke.bind(__TAURI__.core);
+            __TAURI__.core.invoke = async (name,args) => {
+                if (name !== 'native_composition_page' || args.mode !== 'contributions')
+                    return invoke(name,args);
+                const wait = window.pauseContributions;
+                if (wait) await wait;
+                return {rows:[{key:'work:x',name:wait?'Новый вклад':'Прежний вклад',
+                    base:20,current:30,delta:10,percent:50,contribution:100}],
+                    total_rows:1,baseComplete:true,currentComplete:true};
+            };
+            unifiedUI.publishScope(fixture.scope(7,'2024-02-05','2024-02-06'));
+        }""")
+        expect(preview).to_contain_text("Прежний вклад")
+        page.evaluate("""() => {
+            window.pauseContributions = new Promise(done => window.finishContributions = done);
+            unifiedUI.publishScope(fixture.scope(7,'2024-02-07','2024-02-08'));
+        }""")
+        expect(self.panel.locator("#referenceComparisonTotals")).to_contain_text("07.02.2024")
+        self.assertNotIn("Прежний вклад", self.panel.inner_text())
+        page.evaluate("finishContributions()")
+        expect(preview).to_contain_text("Новый вклад")
+        expect(preview).to_be_visible()
+
     def test_paired_calendars_keep_drafts_local_and_commit_one_read(self):
         page = self.page
         page.evaluate("""() => {
@@ -671,6 +730,107 @@ class PeriodDynamics(PreparedDesktop):
             clear.click()
             dialog.get_by_role("button", name="Подтвердить", exact=True).click()
             self.assertEqual(page.evaluate("[metricKindFrom.value,metricKindTo.value]"), result)
+
+    def check_delayed_filter(self, button, command, retained, selected):
+        page = self.page
+        def positions():
+            return button.evaluate("""n => [...n.parentElement.querySelectorAll('button,select')].map(item=>{
+                const b=item.getBoundingClientRect();
+                return [b.x,b.y,b.width,b.height];
+            })""")
+
+        page.evaluate("""command => {
+            window.pauseFilter = new Promise(done => window.finishFilter = done);
+            window.filterCommand = command;
+            window.filterWaiting = false;
+        }""", command)
+        button.evaluate("""async node => {
+            node.scrollIntoView({block:'center',behavior:'instant'});
+            await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        }""")
+        start = positions()
+        button.click()
+        page.wait_for_function("window.filterWaiting")
+        try:
+            self.assertTrue(button.is_visible(), command)
+            self.assertTrue(retained.is_visible(), command)
+            self.assertTrue(retained.evaluate("n=>!!n.closest('[inert]')"))
+            during = positions()
+        finally:
+            page.evaluate("filterCommand=null;finishFilter()")
+        expect(button).to_have_attribute("aria-pressed", str(selected).lower())
+        expect(button).to_be_focused()
+        expect(retained).to_be_visible()
+        self.assertFalse(retained.evaluate("n=>!!n.closest('[inert]')"))
+        for observed in (during, positions()):
+            for old, new in zip(start, observed, strict=True):
+                for a, b in zip(old, new, strict=True):
+                    self.assertAlmostEqual(a, b, delta=1, msg=(start, observed))
+
+    def install_delayed_filters(self):
+        self.page.evaluate("""() => {
+            const invoke=__TAURI__.core.invoke.bind(__TAURI__.core);
+            __TAURI__.core.invoke=async (cmd,args)=>{
+                if (cmd === window.failFilter) throw Error('Не удалось обновить выборку');
+                if (cmd === window.filterCommand) {
+                    window.filterWaiting = true;
+                    await window.pauseFilter;
+                }
+                if(cmd==='unified_quality_page')return {issues:[{report_id:1,kind:'invalid',
+                    date:'2024-02-01',reason:'Неверная сумма',organization:'Юг'}],
+                    counts:{invalid:1},total:1,periods:{}};
+                if(cmd==='unified_management_page')return {rows:[],total:0,grouped:0};
+                if(cmd==='unified_group_audit_page')return {rows:[{name:'Работа А',active:null,members:1}],
+                    total:1,coverage:{complete:false,periods:7,missing:28},counts:{all:1,ungrouped:1}};
+                return invoke(cmd,args);
+            };
+        }""")
+
+    def test_group_audit_keeps_the_filter_bar_during_a_delayed_switch(self):
+        page = self.page
+        self.install_delayed_filters()
+        page.locator("#refSettings").click()
+        page.locator('.tool-tabs [data-section="groups"]').click()
+        page.locator("#groupAuditPanel > summary").click()
+        switch = page.locator(".audit-filters button", has_text="Группы без выполнений")
+        table = page.locator("#groupAuditPanel table.audit-table")
+        expect(table).to_be_visible()
+        for width in (1440, 960, 720):
+            page.set_viewport_size({"width": width, "height": 840})
+            for selected in (True, False):
+                self.check_delayed_filter(switch, "unified_group_audit_page", table, selected)
+                expect(table).to_have_attribute("data-audit-kind", "groups" if selected else "works")
+                self.assertEqual(page.locator("#groupAuditActivity").is_disabled(), selected)
+        page.evaluate("window.failFilter='unified_group_audit_page'")
+        switch.click()
+        expect(page.locator("#groupAuditError")).to_be_visible()
+        expect(table).to_have_count(0)
+        expect(page.locator("#groupAuditExportCsv")).to_have_count(0)
+        page.evaluate("window.failFilter=null")
+        page.locator("#groupAuditRetry").click()
+        expect(table).to_have_attribute("data-audit-kind", "groups")
+
+    def test_quality_categories_remain_in_place_until_the_filter_has_loaded(self):
+        page = self.page
+        self.install_delayed_filters()
+        page.locator("#refImport").click()
+        page.locator("#unifiedUploadQuality").click()
+        category = page.locator('#qualityCategories [data-category="invalid"]')
+        table = page.locator("#qualityTable table").first
+        expect(table).to_be_visible()
+        for width in (1440, 960, 720):
+            page.set_viewport_size({"width": width, "height": 840})
+            for selected in (True, False):
+                self.check_delayed_filter(category, "unified_quality_page", table, selected)
+                expect(page.locator("#qualityType")).to_have_value("invalid" if selected else "all")
+        page.evaluate("window.failFilter='unified_quality_page'")
+        category.click()
+        expect(page.locator("#qualitySummary")).to_contain_text("Не удалось прочитать замечания")
+        expect(table).to_have_count(0)
+        expect(page.locator("#qualityExportCsv")).to_have_count(0)
+        page.evaluate("window.failFilter=null")
+        page.locator("#qualityReset").click()
+        expect(table).to_be_visible()
 
     def test_report_and_group_controls_align_without_extra_frames(self):
         page = self.page
@@ -933,6 +1093,8 @@ class PeriodDynamics(PreparedDesktop):
 
     def test_comparison_switch_stays_under_the_pointer_in_both_modes(self):
         switch = self.panel.get_by_role("group", name="Представление сравнения периодов")
+        modes = self.panel.locator("#refComparisonModes")
+        expect(self.panel.get_by_text("Изменить базу сравнения", exact=True)).to_have_count(0)
         buttons = (self.totals, self.view)
         metrics = self.panel.locator("#comparisonMetrics")
         settings = self.panel.locator(".period-dynamics-settings")
@@ -941,6 +1103,12 @@ class PeriodDynamics(PreparedDesktop):
             with self.subTest(width=width):
                 self.page.set_viewport_size({"width": width, "height": 900})
                 switch.evaluate("n => n.scrollIntoView({block:'center', behavior:'instant'})")
+                left, right = switch.bounding_box(), modes.bounding_box()
+                if width >= 1440:
+                    self.assertLess(left["x"] + left["width"], right["x"])
+                    self.assertAlmostEqual(left["y"], right["y"], delta=1)
+                else:
+                    self.assertLessEqual(left["y"], right["y"] + 1)
                 before = [button.bounding_box() for button in buttons]
                 observations = []
                 for target, shown, hidden in (
@@ -959,6 +1127,134 @@ class PeriodDynamics(PreparedDesktop):
                             self.assertAlmostEqual(
                                 original[edge], current[edge], delta=1, msg=(edge, before, after)
                             )
+
+    def test_comparison_modes_keep_both_switches_and_metrics_in_place(self):
+        modes = self.panel.locator("#refComparisonModes")
+        periods = modes.get_by_role("button", name="Периоды", exact=True)
+        organizations = modes.get_by_role("button", name="Подразделения", exact=True)
+        targets = (self.totals, self.view, periods, organizations, self.panel.locator("#comparisonMetrics"))
+        for width in (1440, 720):
+            with self.subTest(width=width):
+                self.page.set_viewport_size({"width": width, "height": 950})
+                periods.evaluate("n=>n.scrollIntoView({block:'center',behavior:'instant'})")
+                start = [item.bounding_box() for item in targets]
+                for button in (organizations, periods):
+                    button.click()
+                    expect(button).to_be_focused()
+                    expect(button).to_have_attribute("aria-pressed", "true")
+                    expect(self.panel.locator("#comparisonTable")).to_have_attribute("aria-busy", "false")
+                    self.assertEqual(self.view.is_disabled(), button == organizations)
+                    base = self.panel.locator(".detail-date-scope > span").nth(1)
+                    self.assertEqual(base.is_visible(), button == periods)
+                    for target, old in zip(targets, start, strict=True):
+                        new = target.bounding_box()
+                        for edge in ("x", "y", "width", "height"):
+                            self.assertAlmostEqual(old[edge], new[edge], delta=1, msg=(old, new))
+
+    def test_period_metric_choices_stay_in_place_in_both_views(self):
+        totals = self.panel.locator("#comparisonMetrics .multi-choice")
+        metric = self.panel.get_by_role("group", name="Показатель динамики")
+        choices = metric.get_by_role("button")
+        lines = self.panel.get_by_role("group", name="Линии", exact=True)
+
+        def positions(options):
+            expect(options).to_have_text(["Сумма", "Количество", "Сумма / количество"])
+            return options.evaluate_all("""items => items.map(item => {
+                const r = item.getBoundingClientRect();
+                return [r.x, r.y, r.width, r.height];
+            })""")
+
+        for width in (1440, 720):
+            with self.subTest(width=width):
+                self.page.set_viewport_size({"width": width, "height": 900})
+                self.view.evaluate("n => n.scrollIntoView({block:'center',behavior:'instant'})")
+                before = positions(totals)
+                self.view.press("Enter")
+                expect(metric).to_be_visible()
+                observed = [positions(choices)]
+                for option in ("Периоды", "Подразделения"):
+                    self.page.keyboard.press("Tab")
+                    expect(self.panel.locator("#refComparisonModes").get_by_role(
+                        "button", name=option, exact=True
+                    )).to_be_focused()
+                self.page.keyboard.press("Tab")
+                tab_reached_metric = choices.first.evaluate("n => n === document.activeElement")
+                step = self.panel.get_by_role("group", name="Шаг динамики")
+                original_step = step.bounding_box()
+                lines.get_by_role("button", name="Подразделения").click()
+                composition = self.panel.get_by_label("Состав показателя")
+                expect(composition).to_be_visible()
+                for value in ("selected", "all"):
+                    composition.select_option(value)
+                    current_step = step.bounding_box()
+                    for edge in ("x", "y", "width", "height"):
+                        self.assertAlmostEqual(original_step[edge], current_step[edge], delta=1)
+                metric.get_by_role("button", name="Количество", exact=True).click()
+                observed.append(positions(choices))
+                lines.get_by_role("button", name="Работы и группы").click()
+                self.totals.click()
+                expect(totals.first).to_be_visible()
+                observed.append(positions(totals))
+                for after in observed:
+                    for old, new in zip(before, after, strict=True):
+                        for a, b in zip(old, new, strict=True):
+                            self.assertAlmostEqual(a, b, delta=1, msg=(before, after))
+                self.assertTrue(tab_reached_metric)
+
+    def test_back_to_totals_keeps_results_until_the_refresh_finishes(self):
+        page = self.page
+        summary = self.panel.locator("#referenceComparisonTotals table")
+        table = self.panel.locator("#comparisonTable")
+        pager = self.panel.locator("#comparisonTable + .sql-pager")
+        status = self.panel.locator("#comparisonUpdateStatus")
+        expect(summary).to_be_visible()
+        expect(status).to_have_attribute("data-pending", "false")
+        first = summary.inner_text()
+        self.view.click()
+        expect(self.dynamic.locator("svg .chart-series").first).to_be_visible()
+        expect(summary).to_be_hidden()
+        expect(table).to_be_hidden()
+        expect(pager).to_be_hidden()
+        page.evaluate("""() => {
+            const invoke = __TAURI__.core.invoke.bind(__TAURI__.core);
+            __TAURI__.core.invoke = async (command, args) => {
+                if (command === 'unified_comparison_window' && !periodDynamics.active())
+                    await new Promise(resolve => window.finishTotals = resolve);
+                return invoke(command, args);
+            };
+        }""")
+        self.totals.click()
+        page.wait_for_function("typeof finishTotals === 'function'")
+        self.assertTrue(summary.is_visible())
+        self.assertEqual(summary.inner_text(), first)
+        self.assertTrue(table.locator("table").first.is_visible())
+        self.assertTrue(table.evaluate("node => node.inert"))
+        self.assertTrue(pager.is_visible())
+        self.assertTrue(pager.evaluate("node => node.inert"))
+        expect(status).to_have_text("Обновление сравнения…")
+        expect(page.locator("#appActivity")).to_be_hidden()
+        position = summary.bounding_box()
+        page.evaluate("finishTotals()")
+        expect(status).to_be_empty()
+        expect(table).to_have_attribute("aria-busy", "false")
+        self.assertFalse(table.evaluate("node => node.inert"))
+        self.assertFalse(pager.evaluate("node => node.inert"))
+        self.assertAlmostEqual(summary.bounding_box()["y"], position["y"], delta=1)
+        expect(self.totals).to_be_focused()
+
+        # Applying a new period in the graph must not restore a previous table
+        # under the new dates, even if the database revision stayed the same.
+        page.evaluate("window.finishTotals = null")
+        self.view.click()
+        expect(self.dynamic).to_have_attribute("aria-busy", "false")
+        page.evaluate("unifiedUI.publishScope(fixture.scope(7,'2024-02-05','2024-02-06'))")
+        expect(self.dynamic).to_contain_text("05.02.2024")
+        self.totals.click()
+        page.wait_for_function("typeof finishTotals === 'function'")
+        self.assertFalse(summary.is_visible())
+        self.assertFalse(table.locator("table").first.is_visible())
+        page.evaluate("finishTotals()")
+        expect(summary).to_contain_text("05.02.2024")
 
     def test_comparison_keeps_scroll_and_local_status_while_the_graph_is_loading(self):
         page = self.page
@@ -981,6 +1277,7 @@ class PeriodDynamics(PreparedDesktop):
         scroll = page.evaluate("scrollY")
         self.view.press("Enter")
         page.wait_for_function("typeof finishTimeline === 'function'")
+        expect(self.panel.locator("#referenceComparisonTotals table")).to_be_visible()
         status = page.locator("#comparisonUpdateStatus")
         expect(status).to_have_text("Обновление сравнения…")
         expect(page.locator("#appActivity")).to_be_hidden()
@@ -990,8 +1287,20 @@ class PeriodDynamics(PreparedDesktop):
             self.assertAlmostEqual(self.view.bounding_box()[edge], position[edge], delta=1)
         page.evaluate("finishTimeline()")
         expect(self.dynamic.locator("svg .chart-series").first).to_be_visible()
+        expect(self.panel.locator("#referenceComparisonTotals")).to_be_hidden()
         expect(status).to_be_empty()
         self.assertAlmostEqual(self.view.bounding_box()["y"], position["y"], delta=1)
+        self.totals.click()
+        expect(status).to_have_attribute("data-pending", "false")
+        page.evaluate("window.finishTimeline=null")
+        self.view.click()
+        page.wait_for_function("typeof finishTimeline === 'function'")
+        series = self.dynamic.locator("svg .chart-series").first
+        self.assertTrue(series.is_visible())
+        self.assertTrue(series.evaluate("node=>Boolean(node.closest('[inert]'))"))
+        page.evaluate("finishTimeline()")
+        expect(self.dynamic).to_have_attribute("aria-busy", "false")
+        self.assertFalse(series.evaluate("node=>Boolean(node.closest('[inert]'))"))
 
     def test_dynamics_view_switch_keeps_the_same_gap_above_lines_and_points(self):
         self.view.click()
@@ -1456,7 +1765,7 @@ class PeriodDynamics(PreparedDesktop):
         self.dynamic.get_by_role("button", name="Таблица точек").click()
         expect(pager).to_contain_text("51–100")
 
-    def test_draft_filters_and_local_baseline_preserve_applied_comparison(self):
+    def test_comparison_only_uses_the_applied_common_baseline(self):
         self.view.click()
         expect(self.dynamic.locator(".chart-legend [data-period-role]")).to_have_count(
             8
@@ -1467,11 +1776,11 @@ class PeriodDynamics(PreparedDesktop):
         expect(self.dynamic).to_contain_text("01.02.2024 — 04.02.2024")
         self.assertEqual(self.page.evaluate("unifiedUI.scope.displayType"), "day")
         fold.locator(":scope > summary").click()
-        editor = self.panel.locator("#refComparisonDates [data-edit-base]")
-        editor.click()
-        choose_calendar_date(
-            self.page, self.panel.locator('[data-compare-date="0"]'), "2024-01-02"
+        common_period(
+            self.page, "День", "2024-02-01", "2024-02-04",
+            base="2024-01-02", base_end="2024-01-04",
         )
+        expect(self.panel.locator(".detail-date-scope")).to_contain_text("База 02.01.2024 — 04.01.2024")
         expect(self.dynamic).to_contain_text("02.01.2024 — 04.01.2024")
         expect(self.dynamic).to_contain_text("Интервалы разной длины")
         self.dynamic.get_by_role("button", name="Таблица точек").click()
@@ -1482,8 +1791,8 @@ class PeriodDynamics(PreparedDesktop):
         )
         expect(row).to_contain_text("Вне интервала")
         expect(row).to_contain_text("04.02.2024")
-        self.panel.locator("[data-reset-base]").click()
-        expect(editor).to_be_focused()
+        common_period(self.page, "День", "2024-02-01", "2024-02-04", base="2024-01-01")
+        expect(self.panel.locator(".detail-date-scope")).to_contain_text("База 01.01.2024 — 04.01.2024")
         expect(self.dynamic).to_contain_text("01.01.2024 — 04.01.2024")
         expect(row).not_to_contain_text("Вне интервала")
 
@@ -1601,9 +1910,9 @@ class PeriodDynamics(PreparedDesktop):
     def test_analytics_text_fits_its_controls(self):
         from reference_analytics_text import check_analytics_text
 
-        self.panel.locator("#refComparisonDates [data-edit-base]").click()
-        choose_calendar_date(
-            self.page, self.panel.locator('[data-compare-date="1"]'), "2024-01-02"
+        common_period(
+            self.page, "День", "2024-02-01", "2024-02-04",
+            base="2024-01-01", base_end="2024-01-02",
         )
         self.view.click()
         self.panel.get_by_role("group", name="Показатель динамики").get_by_role(

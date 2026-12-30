@@ -429,9 +429,8 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     activity = retry_page.locator("#appActivity")
     expect(activity).to_contain_text("Проверяем Excel")
     expect(activity).to_be_in_viewport()
-    inline = retry_page.locator("#inspectFile + .operation-hint")
-    expect(inline).to_contain_text("Проверяем Excel")
-    expect(inline).to_have_attribute("aria-hidden", "true")
+    expect(check).to_have_attribute("data-operation-hint", "Проверяем Excel…")
+    expect(retry_page.locator("#inspectFile + .operation-hint")).to_have_count(0)
     assert retry_page.evaluate("hold.native_parts_import_preview") == 1
     retry_page.evaluate("hold.native_parts_import_previewDone()")
     expect_import_heading(retry_page, "Excel проверен")
@@ -444,13 +443,14 @@ with tempfile.TemporaryDirectory() as prepared, sync_playwright() as pw:
     expect(write).to_have_text("Сохраняем отчёты…")
     expect(activity).to_contain_text("Импортируем отчёты Excel")
     expect(activity).to_be_in_viewport()
-    expect(inline).to_have_count(0)
-    expect(retry_page.locator("#saveImport + .operation-hint")).to_contain_text("сохраняем")
+    expect(retry_page.locator("#inspectFile[data-operation-hint]")).to_have_count(0)
+    expect(write).to_have_attribute("data-operation-hint", "Проверяем и сохраняем отчёты…")
+    expect(retry_page.locator("#saveImport + .operation-hint")).to_have_count(0)
     assert retry_page.evaluate("hold.native_parts_import_apply") == 1
     retry_page.evaluate("hold.native_parts_import_applyDone()")
     expect(retry_page.get_by_role("heading", name="Отчёты сохранены")).to_be_visible()
     expect(activity).to_be_hidden()
-    expect(retry_page.locator(".operation-hint")).to_have_count(0)
+    expect(retry_page.locator("[data-operation-hint]")).to_have_count(0)
     assert retry_page.evaluate("""partsFixture.calls
         .filter(([cmd])=>cmd==='native_parts_import_apply')
         .map(([,args])=>[args.sourceId, args.source])""") == [["b", "/fixture/day.xlsx"]]

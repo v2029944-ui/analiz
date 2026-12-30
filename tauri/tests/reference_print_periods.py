@@ -9,7 +9,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect
 from reference_analytics_text import check_analytics_text
-from reference_data_smoke import apply_filter_edits, choose_calendar_date
+from reference_data_smoke import apply_filter_edits
 from reference_print_probe import probe_reference_print
 from shared_period_controls import common_filters, common_period
 
@@ -200,14 +200,11 @@ def _open_unequal_periods(page, comparison, organizations, group):
     }""",
         {"organizations": organizations, "group": group},
     )
-    common_period(page, "День", "2024-01-03", "2024-01-05", base="2024-01-01")
-    comparison.locator("#refComparisonDates [data-edit-base]").click()
-    choose_calendar_date(
-        page, comparison.locator('[data-compare-date="1"]'), "2024-01-02"
+    common_period(
+        page, "День", "2024-01-03", "2024-01-05", base="2024-01-01", base_end="2024-01-02"
     )
-    expect(comparison.locator("#refComparisonDates [data-lengths]")).to_have_text(
-        "Дней в базе: 2 · в анализируемом периоде: 3 · Интервалы разной длительности."
-    )
+    expect(comparison.locator(".detail-date-scope")).to_contain_text("База 01.01.2024 — 02.01.2024")
+    expect(comparison.locator(".period-dynamics")).to_contain_text("Интервалы разной длины")
     expect(comparison.get_by_label("Состав показателя")).to_have_value("selected")
     dynamics = comparison.locator(".period-dynamics")
     table_toggle = dynamics.get_by_role("button", name="Таблица точек", exact=True)

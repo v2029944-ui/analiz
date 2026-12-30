@@ -15,6 +15,7 @@ function vectors() {
   }
   return {
     oldKey:pub(old),newKey:pub(fresh),bridge,next,
+    candidate:make(fresh,config.version,config.version,'synthetic release candidate'),
     manual:make(fresh,bridge,bridge,'synthetic manual payload'),
     upgrade:make(fresh,next,next,'synthetic upgrade payload'),
     other:make(old,next,next,'synthetic upgrade payload'),

@@ -7,9 +7,13 @@
 
 ## Самостоятельная версия 2.0 Preview
 
-[Инструкции Preview](PREVIEW.md) · [Переход на Preview 15](release-notes/2.0.0-preview.15.md) · [Проверки Windows](https://github.com/v2029944-ui/analiz/actions/workflows/tauri-windows.yml)
+[Инструкции Preview](PREVIEW.md) · [Что изменилось в Preview 17](release-notes/2.0.0-preview.17.md) · [Проверки Windows](https://github.com/v2029944-ui/analiz/actions/workflows/tauri-windows.yml)
 
-[Выпуски Preview для Windows x64](https://github.com/v2029944-ui/analiz/releases). Начиная с Preview 6 откройте «Приложение и обновления» → «Проверить обновления». Программа проверяет подпись Tauri и номер версии. Для ручной установки сделайте резервную копию, закройте приложение и сверьте SHA-256 с файлом `SHA256SUMS`. Подпись Windows Authenticode отсутствует. Используйте тестовый профиль А/Б.
+[Скачать опубликованную Preview 16 для Windows x64](https://github.com/v2029944-ui/analiz/releases/tag/tauri-preview-v2.0.0-preview.16) · [Все выпуски Preview](https://github.com/v2029944-ui/analiz/releases)
+
+Для обновления с Preview 15 или 16 откройте «Приложение и обновления» → «Проверить обновления» и подтвердите установку предложенной версии. С Preview 13 сначала [установите Preview 15 вручную](release-notes/2.0.0-preview.15.md) под той же учётной записью Windows.
+
+Сохраните резервные копии. При работе с общей базой остановите запись на всех компьютерах и следуйте [инструкции по переходу](release-notes/2.0.0-preview.17.md#обновление-и-ограничения). При ручной установке сверьте SHA-256 с описанием выпуска. Приложение проверяет подпись Tauri. Подпись Windows Authenticode отсутствует. Используйте тестовый профиль А/Б.
 
 Материалы о 1.x ниже приведены для истории и не подтверждают возможности или результаты проверок 2.0.
 

@@ -682,20 +682,24 @@ function init(showConfirmation){
  const calendarYearStatus=el('p',undefined,'calendar-year-status muted');
  calendarYearStatus.setAttribute('role','status');
  $('calendarRange').parentElement.append(calendarYearStatus);
- function calendarStatus(text='',shown=year){
+ function calendarStatus(text=''){
   calendarYearStatus.dataset.scoped=String(workspaceState()?.daily_source_filters===true);
   calendarYearStatus.textContent=text;
-  const yearText=shown+' год';
+  const yearText=year+' год';
   if(!window.referenceCalendar){status('calendarRange',yearText);return;}
   if(yearPicker.parentElement!==$('calendarRange'))$('calendarRange').replaceChildren(yearPicker);
-  yearPicker.textContent=yearText;yearPicker.setAttribute('aria-label','Выбрать год календаря отчётов · '+shown);
+  yearPicker.textContent=yearText;yearPicker.setAttribute('aria-label','Выбрать год календаря отчётов · '+year);
  }
  function monthName(n){return new Intl.DateTimeFormat('ru-RU',{month:'long',timeZone:'UTC'}).format(new Date(String(year).padStart(4,'0')+'-'+String(n+1).padStart(2,'0')+'-01T12:00:00Z'));}
  function clearDetails(focus){++detailTicket;$('calendarDetails').replaceChildren();$('reportCalendar').querySelectorAll('button').forEach(b=>b.setAttribute('aria-expanded','false'));focus?.focus({preventScroll:true});}
  function setCalendarLoading(loading){
   calendarLoading=loading;
-  $('reportCalendar').setAttribute('aria-busy',String(loading));
-  $('reportCalendar').inert=loading;
+  const grid=$('reportCalendar');
+  // Keep the old year's totals with its cards until the new year is ready.
+  // The shared activity indicator announces the target without resizing this row.
+  if(loading)grid.dataset.loadingYear=String(year);else delete grid.dataset.loadingYear;
+  grid.setAttribute('aria-busy',String(loading));
+  grid.inert=loading;
   for(const [control,limit] of [[$('calendarPrev'),1],[$('calendarNext'),9998]]){
    control.disabled=!Number.isSafeInteger(UI.revision)||year===limit;
    control.setAttribute('aria-disabled',String(control.disabled));
@@ -793,7 +797,6 @@ function init(showConfirmation){
   if(scoped&&!selection.organizations.length){calendarStatus('Выберите подразделения в фильтрах.');setCalendarLoading(false);return;}
   const combined=scoped&&selection.data.source_id==null;
   const current=()=>live(rev,ticket,calendarTicket)&&calendarView()===view;
-  const timer=setTimeout(()=>{if(current())calendarStatus('Загружаем '+target+' год…',previous?.year??target);},220);
   try{
    const cached=calendarYears.get(target);
    const prefetched=cached||calendarRead?.target===target;
@@ -847,7 +850,6 @@ function init(showConfirmation){
    pruneYears();renderedCalendar=null;
    calendarStatus('Не удалось прочитать календарь: '+String(error.message||error));grid.replaceChildren();clearDetails();
   }}finally{
-   clearTimeout(timer);
    if(ticket===calendarTicket){
     if(!current()){
      // A new workspace token may arrive before the next snapshot event.
@@ -989,6 +991,18 @@ function init(showConfirmation){
  const qualityStats=el('div',undefined,'quality-stats'),qualityCategories=el('p',undefined,'muted small');
  qualityCategories.id='qualityCategories';qualityCategories.hidden=true;
  const qualityDataCard=el('div',undefined,'quality-data-card');qualityDataCard.hidden=true;
+ let qualityResultContext=null;
+ function holdQualityResults(pending){
+  qualityCategories.inert=qualityDataCard.inert=pending;
+  qualityStats.setAttribute('aria-busy',String(pending));
+  qualityDataCard.setAttribute('aria-busy',String(pending));
+ }
+ function clearQualityResults(){
+  qualityResultContext=null;holdQualityResults(false);
+  qualityDataCard.hidden=true;qualityCategories.hidden=true;
+  qualityCategories.replaceChildren();$('qualityTable').replaceChildren();
+  qualityActions.replaceChildren();status('qualityPage','');status('qualitySummary','');
+ }
  const qualityFilterSource=el('p',undefined,'muted small quality-filter-source');
  const qualityCoverage=el('div',undefined,'quality-coverage');
  qualityCoverage.id='qualityCoverage';
@@ -1165,7 +1179,8 @@ function init(showConfirmation){
   const filter=qualityFilter(),key=reportContext(),pending=$('qualitySource').value==='pending',checked=review;
   const previewToken=pending?checked?.reviewToken:null;
   const view=pending&&!previewToken?null:JSON.stringify([key,qualityOffset,filter,pending,previewToken]);
-  return {filter,key,pending,checked,view};
+  const context=view===null?null:JSON.stringify([key,pending,previewToken,qualityReportId]);
+  return {filter,key,pending,checked,view,context};
  }
  function showQualityFilters(filter,current){
   const plain=[
@@ -1198,7 +1213,7 @@ function init(showConfirmation){
   if(reuse&&view!==null&&renderedQuality===view)return;
   return readOnce('quality',view,()=>readQuality(selection));
  }
- async function readQuality({filter,key,pending,checked,view}){
+ async function readQuality({filter,key,pending,checked,view,context}){
   const rev=UI.revision;
   const needPeriods=pending?checked?.qualityPeriodsPartial===true&&!extraPreviewPeriods:periodKey!==key;
   periodRetry.hidden=true;
@@ -1212,11 +1227,12 @@ function init(showConfirmation){
    (!pending||(review===checked&&uploadMode==='quality'&&reportsVisible()));
   window.referenceDetail?.selectButtons?.('qualitySource','qualitySourceButtons');
   qualityCoverage.hidden=pending;
-  qualityDataCard.hidden=true;qualityDataCard.inert=false;
-  qualityCategories.hidden=true;qualityCategories.textContent='';
+  const retain=context!==null&&context===qualityResultContext;
+  if(retain){
+   holdQualityResults(true);
+   qualityActions.replaceChildren();
+  }else clearQualityResults();
   showQualityFilters(filter,current);
-  qualityActions.replaceChildren();$('qualityTable').replaceChildren();
-  status('qualityPage','');status('qualitySummary','');
   if(pending&&!checked){window.sqlRowScroll?.reset($('qualityTable'));status('qualitySummary','Сначала проверьте Excel.');return;}
   if(pending&&checked.source){window.sqlRowScroll?.reset($('qualityTable'));status('qualitySummary','Замечания к этому файлу приведены в предпросмотре по источнику.');return;}
   if(!Number.isSafeInteger(rev))return;
@@ -1230,7 +1246,7 @@ function init(showConfirmation){
    return response;
   };
   if(needPeriods)periodHint.textContent='';
-  const timer=setTimeout(()=>{if(current())status('qualitySummary','Загрузка замечаний…');},220);
+  const timer=setTimeout(()=>{if(current()&&!retain)status('qualitySummary','Загрузка замечаний…');},220);
   try{
    const offset=qualityOffset;
    const result=await readPage(request,offset);
@@ -1242,14 +1258,18 @@ function init(showConfirmation){
     (plural.select(reports.size)==='one'?' отчёте':' отчётах'):(pending?'Предпросмотр · ':'')+
     (result.total?'Найдено: '+result.total.toLocaleString('ru-RU'):'Замечаний по выбранным условиям нет');
    if(result.issues.length)renderQualityIssues(result.issues,current);
+   else $('qualityTable').replaceChildren();
    status('qualitySummary',result.total?found:found+'.');
    qualityDataCard.hidden=!result.total&&!result.issues.length;
    const category=(key,title)=>{
     const choice=button(title,async()=>{
      if(!current())return;
      const next=filter.kind===key?'all':key;
-     $('qualityType').value=next;qualityOffset=0;await loadQuality();
-     if(document.body&&document.activeElement===document.body)qualityCategories.querySelector('button[aria-pressed="true"]')?.focus?.({preventScroll:true});
+     $('qualityType').value=next;qualityOffset=0;
+     const loading=loadQuality(),mine=qualityTicket;
+     await loading;
+     if(mine===qualityTicket&&document.body&&document.activeElement===document.body)
+      (qualityCategories.querySelector('[data-category="'+key+'"]')||qualityCategories.querySelector('[aria-pressed="true"]'))?.focus({preventScroll:true});
     });
     choice.dataset.category=key;
     choice.setAttribute('aria-pressed',String((filter.kind||'all')===key));
@@ -1283,7 +1303,7 @@ function init(showConfirmation){
     if(!current())return false;
     qualityOffset=i*LIMIT;return loadQuality();
    }});
-   renderedQuality=view;
+   qualityResultContext=context;holdQualityResults(false);renderedQuality=view;
    // The page, total, counts, pagination and export are complete. Do not
    // block interaction while loading the independent period selector.
    if(needPeriods){
@@ -1302,7 +1322,8 @@ function init(showConfirmation){
     if(needPeriods){
       periodHint.textContent='Не удалось загрузить периоды.';periodRetry.hidden=false;
     }
-    window.sqlRowScroll?.reset($('qualityTable'));status('qualitySummary','Не удалось прочитать замечания: '+String(error.message||error));$('qualityTable').replaceChildren();}}
+    clearQualityResults();window.sqlRowScroll?.reset($('qualityTable'));
+    status('qualitySummary','Не удалось прочитать замечания: '+String(error.message||error));}}
   finally{clearTimeout(timer);}
  }
  function updateSearch(input,event){
@@ -1310,12 +1331,14 @@ function init(showConfirmation){
   if(uploadMode!=='quality'||!reportsVisible())return;
   if(input.id==='qualityReportSource')unlinkReport(input.id);
   qualityOffset=0;
-  const {key,view}=qualityView();
+  const {key,view,context}=qualityView();
   if(view!==null&&(view===renderedQuality||view===requests.get('quality')?.key))return;
   // No result from the previous filter is actionable during the typing pause.
   ++qualityTicket;requests.delete('quality');renderedQuality=null;
-  closeIssueDetail();qualityActions.replaceChildren();qualityDataCard.inert=true;
-  qualityCategories.hidden=true;periodRetry.hidden=true;qualityFilterSource.hidden=true;
+  closeIssueDetail();qualityActions.replaceChildren();
+  if(context!==null&&context===qualityResultContext)holdQualityResults(true);
+  else clearQualityResults();
+  periodRetry.hidden=true;qualityFilterSource.hidden=true;
   if(composing||event.isComposing)return;
   if(!input.value.trim())return loadQuality(true);
   searchTimer=setTimeout(()=>{
@@ -1632,6 +1655,7 @@ function init(showConfirmation){
   rememberHint.checked=false;rememberLine.hidden=rememberHelp.hidden=true;
   if($('qualitySource').value==='pending'){
    renderedQuality=null;requests.delete('quality');++qualityTicket;cancelSearch();
+   clearQualityResults();
   }
   extraPreviewPeriods=null;clearConsent();outcome.hidden=true;review=null;reviewContext=null;options=null;$('importPreview').replaceChildren();if(uploadMode==='quality'&&$('qualitySource').value==='pending'){qualityOffset=0;syncQualityPeriods();void loadQuality();}$('saveDailyFolderRule').hidden=true;$('saveImport').disabled=true;syncReplacement();updateImportStep();if(message!==undefined)status('unifiedImportStatus',message);}
  function changed(){++parameterTicket;resetReview(sourceWasChecked?'Настройки изменены. Проверьте Excel заново.':'');}
@@ -2454,7 +2478,7 @@ function init(showConfirmation){
  }
  UI.onSnapshot(snapshot=>{
   cancelSearch();composing=false;invalidateCalendar();requests.clear();
-  renderedQuality=renderedList=null;
+  renderedQuality=renderedList=null;clearQualityResults();
   closeReportRows(false);
   closeIssueDetail();
   selectedReportIds.clear();reportSummary=null;deletionPeriod=null;syncDeletionActions();

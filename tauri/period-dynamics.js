@@ -207,7 +207,7 @@ async function load(snapshot,signal){
 }
 
 let controls,host,result,notice,guide,output,toggle,settings,chart,table,pointRows,trigger,retry,scopeLabel;
-let kind,composition,metric,step,run=null,renderedScope=null;
+let kind,composition,metric,step,run=null,renderedScope=null,periodGraph=false;
 const button=(text,action)=>{
  const node=UI.el('button',text);
  node.type='button';node.addEventListener('click',action);return node;
@@ -240,7 +240,7 @@ function buttonChoice(label,items,initial){
  group.append(UI.el('span',label,'analysis-choice-caption'),choices);
  return {group,get value(){return activeButton.value;}};
 }
-function active(){return Boolean(toggle&&toggle.getAttribute('aria-pressed')==='true'&&
+function active(){return Boolean(periodGraph&&
  window.referenceDetail?.active==='comparison'&&UI.$('comparisonMode').value==='periods');}
 function suspend(){
  run?.abort();run=null;
@@ -293,10 +293,17 @@ function guideSelection(issue,scope){
 }
 function update(scope){
  if(!controls)return;
- controls.hidden=UI.$('comparisonMode').value!=='periods';
+ const periods=UI.$('comparisonMode').value==='periods';
+ toggle.disabled=!periods;
+ toggle.title=periods?'':'Для динамики выберите «Периоды».';
+ toggle.setAttribute('aria-pressed',String(periods&&periodGraph));
+ controls.firstElementChild.setAttribute('aria-pressed',String(!periods||!periodGraph));
  settings.hidden=!active();host.hidden=!active();
  composition.group.hidden=kind.value!=='organizations';
- if(!active()||!scope){clear();return;}
+ if(!active()||!scope){
+  if(scope&&scope===renderedScope)suspend();else clear();
+  return;
+ }
  step.group.hidden=scope.source!=='daily';
 }
 function mount(parent,settingsHost,onChange){
@@ -306,19 +313,21 @@ function mount(parent,settingsHost,onChange){
  controls=UI.el('div',null,'segmented analysis-choice-bar period-dynamics-switch');
  controls.setAttribute('role','group');controls.setAttribute('aria-label','Представление сравнения периодов');
  function changeMode(dynamic){
-  totalsButton.setAttribute('aria-pressed',String(!dynamic));
-  toggle.setAttribute('aria-pressed',String(dynamic));
+  if(toggle.disabled||periodGraph===dynamic)return;
+  periodGraph=dynamic;
   trigger();
  }
  totalsButton.setAttribute('aria-pressed','true');toggle.setAttribute('aria-pressed','false');
- controls.append(totalsButton,toggle);settingsHost.append(controls);
+ controls.append(totalsButton,toggle);settingsHost.prepend(controls);
+ metric=buttonChoice('Показатель динамики',Object.entries(A.titles),UI.scope?.metric);
+ metric.group.classList.add('period-dynamics-metric');
  kind=buttonChoice('Линии',[['works','Работы и группы'],['organizations','Подразделения']]);
  composition=selectChoice('Состав показателя',[['all','Все работы'],['selected','Отмеченные работы и группы']]);
- metric=buttonChoice('Показатель динамики',Object.entries(A.titles),UI.scope?.metric);
  step=buttonChoice('Шаг динамики',[['day','День'],['week','Неделя'],['month','Месяц']]);
  settings=UI.el('div',null,'period-dynamics-settings');settings.hidden=true;
- settings.append(kind.group,composition.group,metric.group,step.group);
- controls.after(settings);
+ // Optional composition can grow or wrap without moving the shared controls.
+ settings.append(metric.group,kind.group,step.group,composition.group);
+ settingsHost.append(settings);
  host=UI.el('section',null,'period-dynamics');host.hidden=true;
  scopeLabel=UI.el('p',null,'muted');
  output=UI.el('div');output.hidden=true;
@@ -438,6 +447,9 @@ async function refresh(scope,ranges){
  const origin=UI.scope,generation=UI.generation,workspace=window.sharedWorkspace?.state?.workspace_token;
  const current=()=>run===control&&!control.signal.aborted&&active()&&UI.scope===origin&&
   UI.revision===scope.revision&&UI.generation===generation&&window.sharedWorkspace?.state?.workspace_token===workspace;
+ // Until the first graph is ready leave the matching, read-only summary
+ // on screen. Later visits keep this same scope's chart during refresh.
+ host.hidden=output.hidden&&guide.hidden&&retry.hidden;
  host.setAttribute('aria-busy','true');
  window.referenceDetail?.comparisonPending?.(true);
  output.inert=true;
@@ -460,6 +472,7 @@ async function refresh(scope,ranges){
    Object.keys(roles).some(role=>['missing','partial','unknown'].includes(object[role].status))));
   clearOutput();
   scopeLabel.textContent=caption;
+  host.hidden=false;
   output.hidden=false;
   render(model,current);
   renderedScope=scope;
@@ -474,7 +487,7 @@ async function refresh(scope,ranges){
    }
    control.abort();
   }
- }finally{if(run===control){host.setAttribute('aria-busy','false');window.referenceDetail?.comparisonPending?.(false);}}
+ }finally{if(run===control){host.hidden=false;host.setAttribute('aria-busy','false');window.referenceDetail?.comparisonPending?.(false);}}
 }
 window.periodDynamics=Object.freeze({mount,active,update,clear,suspend,refresh,capture,load});
 })();

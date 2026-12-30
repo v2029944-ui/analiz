@@ -179,6 +179,7 @@
     ["a confirmed calendar deletion still belongs to its original day, tab and page: tab"],
     ["a daily calendar draft cannot change a new snapshot with the same revision"],
     ["a daily month keeps observed days and gaps identical in charts and tables"],
+    ["a delayed calendar notice tracks the visible target year and clears on tab changes"],
     ["a delayed comparison cannot join a new snapshot at the same revision and token"],
     ["a delayed refresh after deleting one report preserves focus on a newer action"],
     ["a diagnostic personal week or month uses manual preview without enabling report or folder writes"],

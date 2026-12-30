@@ -983,16 +983,8 @@ def _check_comparison_modes(ui):
     expect(comparison_modes.locator('[data-value="periods"]')).to_have_attribute(
         "aria-pressed", "true"
     )
-    local_dates = page.locator("#refComparisonDates")
-    if local_dates.count() and local_dates.is_visible():
-        if not local_dates.locator("details").evaluate("node => node.open"):
-            local_dates.locator("[data-edit-base]").click()
-        for index in [0, 1]:
-            ui.calendar(
-                local_dates.locator(f'[data-compare-date="{index}"]'),
-                f"08-comparison-base-{index}",
-            )
-        local_dates.locator("[data-reset-base]").click()
+    expect(page.locator("#comparison [data-edit-base]")).to_have_count(0)
+    expect(page.locator("#comparison .detail-date-scope")).to_be_visible()
 
 
 def _check_chart_table_and_line(
@@ -1269,7 +1261,7 @@ def _check_analytics_tab(ui, target):
     if not ui.has_reports:
         _check_empty_tab(ui, target)
     local_calendars = page.locator("#" + target).locator(
-        ".ref-calendar-field:visible:enabled, [data-compare-date]:visible:enabled"
+        ".ref-calendar-field:visible:enabled"
     )
     for index in range(local_calendars.count()):
         ui.calendar(local_calendars.nth(index), f"08-{target}-calendar-{index}")

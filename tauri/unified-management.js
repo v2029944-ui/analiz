@@ -75,19 +75,26 @@ function init(showConfirmation){
  function pager(root,prefix){const bar=el('div',null,'change-pagination'),prev=button('← Предыдущая',()=>load(p,p.offset-LIMIT)),label=el('span','','muted small'),next=button('Следующая →',()=>load(p,p.offset+LIMIT));bar.append(prev,label,next);window.sqlRowScroll?.retire(prev,next);root.append(bar);const p={prefix,root:null,prev,next,label,offset:0,total:0,ticket:0,loading:false,query:()=>'',kind:'works',group:()=>null,render:()=>{}};pages.add(p);return p;}
  function existingPager(prefix,root){const p={prefix,root,prev:$(prefix+'Prev'),next:$(prefix+'Next'),label:$(prefix+'Page'),offset:0,total:0,ticket:0,loading:false,query:()=>'',kind:'works',group:()=>null,render:()=>{}};window.sqlRowScroll?.retire(p.prev,p.next);p.prev.addEventListener('click',()=>load(p,p.offset-LIMIT));p.next.addEventListener('click',()=>load(p,p.offset+LIMIT));pages.add(p);return p;}
  const auditError=$('groupAuditError');
+ function holdAuditResults(p,pending){
+  p.root.inert=pending;
+  p.root.setAttribute('aria-busy',String(pending));
+ }
  function cancelPageSearch(p){
   if(p.searchTimer===undefined)return;
   clearTimeout(p.searchTimer);
   p.searchTimer=undefined;
  }
- function clear(p){
+ function clear(p,retainAudit=false){
   cancelPageSearch(p);
   if(p.prefix==='groupAudit'){
+   holdAuditResults(p,retainAudit);
    if(auditError)auditError.hidden=true;
-   $('groupAuditCoverage').replaceChildren();auditRendered=null;p.selectAll=null;
+   if(!retainAudit){$('groupAuditCoverage').replaceChildren();auditRendered=null;}
+   p.selectAll=null;
   }
-  p.actions?.replaceChildren();window.sqlRowScroll?.reset(p.root);++p.ticket;p.loading=false;p.loaded=false;
-  p.total=0;p.root?.replaceChildren();p.label.textContent='';lock();
+  p.actions?.replaceChildren();++p.ticket;p.loading=false;p.loaded=false;
+  if(!retainAudit){window.sqlRowScroll?.reset(p.root);p.root?.replaceChildren();}
+  p.total=0;p.label.textContent='';lock();
  }
  function markPageLoading(p){
   p.loading=true;
@@ -125,18 +132,24 @@ function init(showConfirmation){
   const ticket=++p.ticket;
   p.actions?.replaceChildren();
   const isAudit=p.prefix==='groupAudit',key=isAudit?auditKey():null;
+  const retain=isAudit&&canRetainAudit();
+  const activeFilter=retain&&document.activeElement?.dataset?.auditFilter;
   const current=()=>ticket===p.ticket&&valid(expected)&&(!isAudit||key===auditKey());
   let waiting;
   if(isAudit){
    if(auditError)auditError.hidden=true;
-   $('groupAuditCoverage').replaceChildren();
-   waiting=setTimeout(()=>{if(current())p.label.textContent='Загрузка…';},220);
+   holdAuditResults(p,retain);
+   if(!retain){
+    $('groupAuditCoverage').replaceChildren();
+    waiting=setTimeout(()=>{if(current())p.label.textContent='Загрузка…';},220);
+   }
   }
-  p.offset=Math.max(0,offset);p.root.replaceChildren();markPageLoading(p);try{
+  p.offset=Math.max(0,offset);if(!retain)p.root.replaceChildren();markPageLoading(p);try{
   const result=p.fetch?await p.fetch(expected,p.offset):await api.unifiedManagementPage(expected,p.kind,p.query(),p.group(),p.offset,LIMIT);
   if(!current())return;
   if(!result||!Array.isArray(result.rows)||result.rows.length>LIMIT||!Number.isSafeInteger(result.total)||result.total<0)throw Error('Получена некорректная страница.');
   if(p.prefix==='catalog'&&p.offset>0&&p.offset>=result.total)return load(p,Math.floor(Math.max(0,result.total-1)/LIMIT)*LIMIT);
+  if(retain)p.root.replaceChildren();
   p.total=result.total;p.render(result,expected);p.label.textContent='';
   const label={unifiedGroup:'Группы работ',work:'Работы',catalog:'Справочник',groupAudit:'Проверка групп'}[p.prefix];
   p.root.dataset.sqlScrollHost=p.prefix==='groupAudit'?'groupAuditResults':p.root.id||p.prefix;
@@ -147,6 +160,7 @@ function init(showConfirmation){
   p.loaded=true;
  }catch(e){if(current()){
   window.sqlRowScroll?.reset(p.root);p.root.replaceChildren();p.total=0;
+  if(isAudit){auditRendered=null;p.selectAll=null;$('groupAuditCoverage').replaceChildren();}
   if(p.prefix==='groupAudit'&&auditError){
    p.label.textContent='';
    const reason=auditError.querySelector('[role="alert"]');
@@ -158,7 +172,17 @@ function init(showConfirmation){
    if(p.prefix==='catalog')$('catalogStatus').textContent='Справочник недоступен.';
    fail(e);
   }
- }}finally{if(isAudit)clearTimeout(waiting);if(ticket===p.ticket){p.loading=false;lock();}}}
+ }}finally{
+  if(isAudit)clearTimeout(waiting);
+  if(ticket===p.ticket){
+   p.loading=false;lock();
+   if(isAudit){
+    holdAuditResults(p,false);
+    if(activeFilter&&document.activeElement===document.body&&current()&&auditVisible())
+     p.root.querySelector('[data-audit-filter="'+activeFilter+'"]')?.focus({preventScroll:true});
+   }
+  }
+ }}
  const groupPagination=el('div',null,'group-list-pagination');$('groupList').parentNode.insertBefore(groupPagination,$('groupList').nextSibling);
  const groups=pager(groupPagination,'unifiedGroup');groups.root=$('groupList');groups.kind='groups';groups.query=()=>$('groupSearch').value;
  groups.fetch=(expected,offset,query=groups.query())=>api.unifiedManagementPage(expected,U.snapshot?.work_group_hierarchy?'group_tree':'groups',query,null,offset,LIMIT);
@@ -936,7 +960,7 @@ function init(showConfirmation){
   const key=auditKey();
   if(audit.loaded&&auditRendered?.key===key)return;
   if(auditPending?.ticket===audit.ticket&&auditPending.key===key)return;
-  auditSelected.clear();clear(audit);audit.offset=0;
+  auditSelected.clear();clear(audit,auditVisible()&&canRetainAudit());audit.offset=0;
   if(!auditVisible()||event.isComposing||auditComposing)return;
   if(!workSearch.value.trim())return load(audit);
   audit.searchTimer=setTimeout(()=>{
@@ -972,41 +996,52 @@ function init(showConfirmation){
  function auditKey(){
   return JSON.stringify([...auditScope(U.scope),workSearch.value,$('groupAuditFrom').value,$('groupAuditTo').value,auditMode()]);
  }
+ function canRetainAudit(){
+  return auditRendered?.context===JSON.stringify(auditScope(U.scope));
+ }
  let mode='all',activity='any',showUnused=false;
  function auditMode(){return showUnused?'unused':activity==='any'?mode:mode+':'+activity;}
  function drawAuditToolbar(result,expected,checks){
   const ticket=audit.ticket;
   const matches=()=>ticket===audit.ticket&&result.key===auditKey()&&auditVisible()&&valid(expected);
   const tools=el('div',null,'audit-tools'),states=el('div',null,'audit-filters');
-  const chooseState=(name,selected,count,run)=>{
-   const control=button(count===undefined?name:name+' ('+count+')',()=>matches()&&run());control.setAttribute('aria-pressed',String(selected));if(count===0&&!selected)control.className+=' audit-zero';states.append(control);
+  const chooseState=(key,name,selected,count,run)=>{
+   const control=button(count===undefined?name:name+' ('+count+')',()=>matches()&&run());
+   control.dataset.auditFilter=key;
+   control.setAttribute('aria-pressed',String(selected));
+   if(count===0&&!selected)control.className+=' audit-zero';
+   states.append(control);
+   return control;
   };
-  const counts=result.counts;
-  if(!showUnused){
-   chooseState('Без группы',mode==='ungrouped',counts?.ungrouped,()=>{
-    mode=mode==='ungrouped'?'all':'ungrouped';auditSelected.clear();return load(audit);
-   });
-   const label=el('label','Состояние'),select=el('select');
-   select.id='groupAuditActivity';
-   for(const [key,name] of Object.entries(activityNames)){
-    const count=counts?.[key==='any'?'all':key];
-    const option=el('option',count===undefined?name:name+' ('+count+')');
-    option.value=key;
-    option.disabled=count===0&&key!==activity;
-    select.append(option);
-   }
-   select.value=activity;
-   controls.add(select);
-   select.addEventListener('change',async()=>{
-    if(!matches())return;
-    activity=select.value;auditSelected.clear();
-    const loading=load(audit),ticket=audit.ticket;
-    await loading;
-    if(valid(expected)&&ticket===audit.ticket&&document.activeElement===document.body)$('groupAuditActivity')?.focus({preventScroll:true});
-   });
-   label.append(select);states.append(label);
+  const counts=showUnused?null:result.counts;
+  const ungrouped=chooseState('ungrouped','Без группы',!showUnused&&mode==='ungrouped',counts?.ungrouped,()=>{
+   if(showUnused)return;
+   mode=mode==='ungrouped'?'all':'ungrouped';auditSelected.clear();return load(audit);
+  });
+  const label=el('label','Состояние'),select=el('select');
+  select.id='groupAuditActivity';
+  for(const [key,name] of Object.entries(activityNames)){
+   const count=counts?.[key==='any'?'all':key];
+   const option=el('option',count===undefined?name:name+' ('+count+')');
+   option.value=key;
+   option.disabled=count===0&&key!==activity;
+   select.append(option);
   }
-  chooseState('Группы без выполнений',showUnused,undefined,()=>{
+  select.value=showUnused?'any':activity;
+  if(showUnused){
+   controls.delete(ungrouped);
+   ungrouped.disabled=select.disabled=true;
+   ungrouped.title=select.title='Фильтр доступен при проверке работ';
+  }else controls.add(select);
+  select.addEventListener('change',async()=>{
+   if(showUnused||!matches())return;
+   activity=select.value;auditSelected.clear();
+   const loading=load(audit),ticket=audit.ticket;
+   await loading;
+   if(valid(expected)&&ticket===audit.ticket&&document.activeElement===document.body)$('groupAuditActivity')?.focus({preventScroll:true});
+  });
+  label.append(select);states.append(label);
+  chooseState('unused','Группы без выполнений',showUnused,undefined,()=>{
    showUnused=!showUnused;auditSelected.clear();return load(audit);
   });
   states.append(button('Сбросить фильтры',()=>{
@@ -1170,9 +1205,9 @@ function init(showConfirmation){
   return U.request({...scope,...range,selectedNames:[],selectedKeys:[],allNames:true});
  }
  audit.fetch=async(_expected,offset)=>{
-  const request=auditRequest(),mode=auditMode(),search=workSearch.value,key=auditKey();
+  const request=auditRequest(),mode=auditMode(),search=workSearch.value,key=auditKey(),context=JSON.stringify(auditScope(U.scope));
   const page=await api.unifiedGroupAuditPage(request,mode,search,offset,LIMIT);
-  return {...page,request,mode,search,key};
+  return {...page,request,mode,search,key,context};
  };
  function showWorkMode(mode){
   if(mode===workMode)return false;

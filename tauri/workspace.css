@@ -29,9 +29,8 @@
     & :is(#s1,#s2) :is(.down,.numeric-fall) { color: var(--desktop-fall); }
   }
   #refRoot #sharedHeader .app-header { border-color: var(--workspace-rule) }
-  /* Reserve space between the header and management tabs for active notices. */
-  #refRoot[data-management-open] .desktop-notices,
-  #refRoot #sharedHeader:has(#appActivity:not([hidden])) + .desktop-notices {
+  /* Management errors must leave the Back button accessible. */
+  #refRoot[data-management-open] .desktop-notices {
     position: relative;
     inset: auto;
     margin-inline: auto;

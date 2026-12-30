@@ -16,8 +16,8 @@ test('Preview release gate checks an independent pin and the exact reviewed dige
     fs.copyFileSync(path.join(__dirname, '..', name), path.join(dir, name));
   }
   // The only pin written by this test is in the disposable copy.
-  const {manual, upgrade, newKey, oldKey} = require('./fixtures/preview-rotation.cjs').vectors();
-  const sample = config.version === manual.document.version ? manual : upgrade;
+  const {candidate: sample, upgrade, newKey, oldKey} = require('./fixtures/preview-rotation.cjs').vectors();
+  assert.equal(sample.document.version, config.version);
   const pin = path.join(dir, 'src-tauri/preview-v2.sha256');
   const payload = path.join(dir, 'synthetic.bin');
   fs.writeFileSync(payload, sample.body);
@@ -30,6 +30,11 @@ test('Preview release gate checks an independent pin and the exact reviewed dige
   assert.equal(result.sha256, sha(sample.body));
   assert.throws(() => check(oldKey, sha(sample.body)), /ключ/);
   assert.throws(() => check(newKey, sha('another build')), /SHA-256/);
+  // A valid signature and digest from Preview 16 cannot approve this release.
+  const previous = path.join(dir, 'previous.bin');
+  fs.writeFileSync(previous, upgrade.body);
+  assert.throws(() => verifyPreviewRelease(previous, newKey, upgrade.signature, upgrade.document,
+    sha(upgrade.body)), /Манифест/);
   fs.writeFileSync(pin, 'PENDING_INDEPENDENT_APPROVAL');
   assert.throws(() => check(newKey, sha(sample.body)), /ключ/);
 });

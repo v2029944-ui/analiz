@@ -69,15 +69,14 @@
     period.textContent = scope ? (separatePeriod ? 'Период раздела ' : 'Общий период ') + interval(scope.from, end(scope.to)) +
       (scope.dataLabel ? ' · Данные: '+scope.dataLabel : '') : unavailable;
     base.hidden = !(scope?.baseFrom && scope.baseTo && ['structurePanel','comparison','regularityPanel','overviewPanel'].includes(key));
-    const before = key === 'comparison' && $('comparisonMode').value === 'periods' ? comparisonBase(scope) : null;
-    if (key === 'comparison' && !before) base.hidden = true;
+    if (key === 'comparison') base.classList.toggle('detail-base-inactive', $('comparisonMode').value !== 'periods');
     if (key==='regularityPanel') {
       const caption=$('regularityUseBaseline')?.nextSibling;
       if(caption)caption.textContent=scope?.baseFrom && scope.baseTo
         ? ' Сравнивать с периодом '+interval(scope.baseFrom,end(scope.baseTo)) : ' Сравнивать с базовым периодом';
     }
     if (!base.hidden) {
-      const from = before?.from || scope.baseFrom, to = before?.to || scope.baseTo;
+      const from = scope.baseFrom, to = scope.baseTo;
       const separateBase = shared && (from !== shared.baseFrom || to !== shared.baseTo);
       base.textContent = (separateBase ? 'Локальная база ' : 'База ') + interval(from, end(to));
     }
@@ -123,39 +122,8 @@
     }
   }
 
-  let comparisonOrigin = '', localBase = null;
-  function comparisonBase(scope) {
-    if (!scope?.baseFrom || !scope.baseTo) return null;
-    const origin = JSON.stringify([window.sharedWorkspace?.state?.workspace_token, scope.revision,
-      scope.source, scope.displayType, scope.from, scope.to]);
-    if (comparisonOrigin !== origin) { localBase = null; comparisonOrigin = origin; }
-    return localBase || {from:scope.baseFrom, to:scope.baseTo};
-  }
   function visibleEnd(scope, date) {
     return scope.source === 'daily' ? date : window.unifiedOriginal.periodEnd(date,scope.displayType);
-  }
-  let comparisonDateTicket=0;
-  function compareDates() {
-    const ticket=++comparisonDateTicket;
-    const scope = window.unifiedUI.scope, before = comparisonBase(scope);
-    if (!$('refComparisonDates')) buildComparisonToolbar();
-    const root = $('refComparisonDates');
-    root.hidden = !before || $('comparisonMode').value !== 'periods';
-    if (root.hidden) return;
-    const last = visibleEnd(scope,before.to), lengths = root.querySelector('[data-lengths]');
-    lengths.textContent = '';
-    window.analysisSummary.periodSpan(window.unifiedUI.api,scope,before).then(({days,baseDays}) => {
-      if (ticket !== comparisonDateTicket) return;
-      lengths.textContent = 'Дней в базе: ' + baseDays + ' · в анализируемом периоде: ' + days +
-        (days === baseDays ? '' : ' · Интервалы разной длительности.');
-    },error => {
-      if (ticket === comparisonDateTicket) lengths.textContent = window.analizUserError?.(error) || 'Не удалось проверить длину периодов.';
-    });
-    for (const [i,date] of [before.from,last].entries()) {
-      const field = root.querySelector('[data-compare-date="'+i+'"]');
-      field.textContent = window.referenceCalendar.stamp(date);
-      field.setAttribute('aria-label', (i ? 'Базовый период · По · ' : 'Базовый период · С · ') + field.textContent);
-    }
   }
   function selectButtons(id, groupId, showLabel = true) {
     const select = $(id);
@@ -194,58 +162,10 @@
     select.addEventListener('change', sync);
     sync();
   }
-  function buildComparisonToolbar() {
-    const root = document.createElement('div'); root.id = 'refComparisonDates';
-    const editor = document.createElement('details'), toggle = document.createElement('summary');
-    toggle.dataset.editBase = ''; toggle.textContent = 'Изменить базу сравнения'; editor.append(toggle);
-    const group = document.createElement('div'); group.className = 'ref-comparison-card';
-    for (const [index,label] of ['С','По'].entries()) {
-      const field = document.createElement('div'), caption = document.createElement('span');
-      caption.textContent = label;
-      const button = document.createElement('button');
-      button.type = 'button'; button.dataset.compareDate = String(index); button.setAttribute('aria-haspopup','dialog');
-      button.onclick = () => {
-        const scope = window.unifiedUI.scope, before = comparisonBase(scope);
-        if (!before) return;
-        const unit = scope.source === 'daily' ? 'day' : scope.displayType;
-        const calendar=window.referenceCalendar, weekly=unit==='week';
-        const initial=index ? before.to : before.from;
-        const weekday=calendar.dateOf(initial).getUTCDay();
-        const current=()=>scope===window.unifiedUI.scope;
-        const spanFor=(date,kind)=>calendar.period(date,kind,weekday);
-        const weeksForDay=weekly?calendar.savedWeeksForDay(window.unifiedUI.api,scope.revision,current):undefined;
-        calendar.open({anchor:button, title:'Базовый период · '+label, unit, initial, spanFor, weeksForDay,
-          apply(value,kind,weekStart) {
-            if (!current()) return;
-            const start=weekStart||spanFor(value,kind)[0];
-            if(weekly&&calendar.dateOf(start).getUTCDay()!==weekday){
-              localBase={from:start,to:start};
-              if(index?start>before.from:start<before.to)window.unifiedUI.notice('Открыта неделя с другим днём начала. Для диапазона выберите вторую неделю с тем же днём начала.');
-            }else{
-              localBase=index ? {from:before.from < start ? before.from : start,to:start}
-                : {from:start,to:before.to > start ? before.to : start};
-            }
-            compareDates();scopeLine('comparison');window.unifiedExtended.openComparison();
-          }});
-      };
-      field.append(caption,button);group.append(field);
-    }
-    const reset = document.createElement('button');reset.type = 'button';reset.className = 'button secondary';
-    reset.textContent = 'Использовать общую базу'; reset.dataset.resetBase = '';
-    reset.onclick = () => {
-      localBase = null;editor.open = false;compareDates();scopeLine('comparison');toggle.focus();
-      window.unifiedExtended.openComparison();
-    };
-    group.append(reset);editor.append(group);
-    const lengths = document.createElement('p');lengths.dataset.lengths = '';lengths.className = 'muted small';
-    editor.append(lengths);root.append(editor);$('periodComparisonFilters').before(root);
-    $('comparisonMode').addEventListener('change',() => {compareDates();scopeLine('comparison');});
-  }
   function currentComparison() {
     const scope = window.unifiedUI.scope;
-    if (active !== 'comparison') return null;
-    const before = comparisonBase(scope);
-    return before ? {before,after:{from:scope.from,to:scope.to}} : null;
+    if (active !== 'comparison' || !scope?.baseFrom || !scope.baseTo) return null;
+    return {before:{from:scope.baseFrom,to:scope.baseTo},after:{from:scope.from,to:scope.to}};
   }
 
   function node(tag, text, className) {
@@ -520,11 +440,11 @@
       const bar=panel.querySelector('.sectionbar');
       $('chartHeightLabel').after($('chartOrientationLabel'));
       bar.append($('chartOrgScopeLabel'),$('chartSeriesLayoutLabel'));
-      settings.append(bar);
+      settings.append(bar, $('chartSinglePeriodHint'));
     } else if(key==='comparison') {
       const extras=$('comparisonMetrics').closest('fieldset');
       extras.classList.add('detail-comparison-options');
-      settings.append(panel.querySelector('.section-filter-row'),$('periodComparisonFilters'),$('orgComparisonFilters'));
+      settings.append(panel.querySelector('.section-filter-row'),$('periodComparisonFilters'));
       const summary=node('section','','detail-comparison-totals');
       summary.id='referenceComparisonTotals';
       summary.hidden=true;
@@ -533,8 +453,10 @@
       box.after(summary,preview);
       preview.after($('comparisonCharts'),$('comparisonTable'));
       window.periodDynamics?.mount(panel,settings,()=>window.unifiedExtended.openComparison());
-      // The view switch precedes both sets of options, also in keyboard order.
-      settings.append(extras);
+      $('comparisonMode').addEventListener('change', () => scopeLine('comparison'));
+      const totals = node('div', '', 'detail-totals-settings');
+      totals.append(extras,$('orgComparisonFilters'));
+      settings.append(totals);
     } else {
       const lead=panel.querySelector(':scope > p.muted'), fields=panel.querySelector('.extended-filters');
       const guide=panel.querySelector(':scope > .quick-help');
@@ -582,8 +504,7 @@
     window.unifiedUI.onScope(() => {
       if (!active) return;
       scopeLine(active);
-      if (active === 'comparison') compareDates();
-      else resetEmpty(active);
+      if (active !== 'comparison') resetEmpty(active);
       if (active === 'chartPanel') {
         singlePeriodChart = false;
         chartButtons();
@@ -609,7 +530,7 @@
     scopeLine(key);
     const analytic = analyticPanels.includes(key);
     if (!analytic || window.unifiedUI.snapshot?.reports === 0) resetEmpty(key);
-    if(key==='comparison'){selectButtons('comparisonMode','refComparisonModes',false);compareDates();}
+    if (key === 'comparison') selectButtons('comparisonMode','refComparisonModes',false);
     const advanced = $('advancedAnalytics');
     advanced.open = analytic;
     $('analyticsDetails').hidden = true;
